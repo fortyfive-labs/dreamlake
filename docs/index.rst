@@ -41,6 +41,7 @@ Python SDK for ML experiment tracking and data storage.
    connections
    memos
    links
+   asset-search
    notes-diffs
    note-archive
    release-notes

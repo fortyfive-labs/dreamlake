@@ -900,3 +900,6 @@ __all__ += ["SavedLinks", "links", "new_link_id"]
 
 from .api.link_file import encode_link_file, parse_link_file
 __all__ += ["encode_link_file", "parse_link_file"]
+
+from .api.bundle_search import Bundles, BundleSearchError, AssetSearchPage, AssetHit, PhysicalEvidence, IndexedVersion
+__all__ += ["Bundles", "BundleSearchError", "AssetSearchPage", "AssetHit", "PhysicalEvidence", "IndexedVersion"]

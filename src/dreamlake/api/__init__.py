@@ -162,3 +162,6 @@ __all__ += ["PreviewRef", "parse_viewer_ref", "format_viewer_ref", "viewer_direc
 
 from .saved_links import SavedLinks, links, new_link_id
 __all__ += ["SavedLinks", "links", "new_link_id"]
+
+from .bundle_search import Bundles, BundleSearchError, AssetSearchPage, AssetHit, PhysicalEvidence, IndexedVersion
+__all__ += ["Bundles", "BundleSearchError", "AssetSearchPage", "AssetHit", "PhysicalEvidence", "IndexedVersion"]

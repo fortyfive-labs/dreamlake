@@ -107,6 +107,12 @@ class DreamLakeClient:
         return Libraries(self)
 
     @property
+    def bundles(self):
+        """Read-only search inside one bundle's published index, pinned to a version."""
+        from .bundle_search import Bundles
+        return Bundles(self)
+
+    @property
     def folders(self):
         """Ordinary folder visibility by stable Node ID."""
         from .folder_visibility import FolderVisibility
