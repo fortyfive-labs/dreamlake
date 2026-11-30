@@ -183,6 +183,7 @@ class AssetHit:
         return {
             "entry": self.entry, "kind": self.kind,
             "indexedRef": self.indexed_ref, "ref": self.ref,
+            "effectiveHash": self.effective_hash,
             "match": _withhold_urls(self.match), "score": self.score,
             "native": _withhold_urls({"title": self.title, "description": self.description, **self.native}),
             "generated": _withhold_urls(self.generated),

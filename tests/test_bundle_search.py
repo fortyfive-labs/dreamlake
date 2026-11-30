@@ -94,6 +94,7 @@ def test_agent_output_separates_provenance_and_withholds_signed_urls():
     assert item['native']['license'] is None and item['native']['tags'] == ['container']
     assert item['native']['importedFrom'] == 'https://example.com/assets'
     assert item['native']['extra'] == {'download': '[url withheld]'}
+    assert item['effectiveHash'] == 'sha256:aa'
     assert item['generated']['summary'] == 'A plastic storage bin.' and 'summary' not in item['native']
     assert item['unknown'] == ['dimensionsM', 'massKg', 'upAxis', 'rigidBodyCount', 'license']
     assert out['hasMore'] is True and out['indexedVersion'] == 4 and out['generatedLabelsUsed'] is True
@@ -212,11 +213,16 @@ def test_iteration_stops_on_a_replaced_index_or_a_looping_cursor():
         list(looping.iter_search('fortyfive', 'simready'))
 
 
-def test_documented_inventory_example_is_read_only_and_pinned(capsys):
+def _load_inventory_example():
     path = Path(__file__).resolve().parents[1] / 'examples' / 'robot_task_asset_inventory.py'
     spec = importlib.util.spec_from_file_location('robot_task_asset_inventory', path)
     example = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(example)
+    return example
+
+
+def test_documented_inventory_example_is_read_only_and_pinned(capsys):
+    example = _load_inventory_example()
     seen = []
 
     def handle(request):
@@ -231,5 +237,109 @@ def test_documented_inventory_example_is_read_only_and_pinned(capsys):
     assert report['indexed'] == {'version': 4, 'latestVersion': 5, 'stale': True}
     candidate = report['roles']['item']['candidates'][0]
     assert candidate['indexedRef'] == 'fortyfive/simready@4#small_box'
+    assert candidate['effectiveHash'] == 'sha256:aa'
     assert candidate['unknown'] == ['massKg', 'rigidBodyCount']
     assert 'X-Amz' not in json.dumps(report) and 'caller' not in json.dumps(report)
+
+
+def test_inventory_example_materializes_pinned_hits_and_verifies_hash(tmp_path):
+    from subprocess import CompletedProcess
+
+    example = _load_inventory_example()
+
+    def handle(request):
+        body = json.loads(request.content)
+        if body['q'] == 'missing':
+            return httpx.Response(200, json=page([]))
+        name = body['q'].replace(' ', '_')
+        return httpx.Response(200, json=page([hit(name, indexedRef=f'fortyfive/simready@4#{name}', effectiveHash=f'blake3:{name}')]))
+
+    report = example.inventory(bundles(handle), 'fortyfive', 'simready', {'bin': 'storage bin', 'empty': 'missing'})
+    invocations = []
+
+    def fake_runner(cmd, *, env, capture_output, text, check):
+        invocations.append((cmd, env))
+        assert 'secret-token' not in cmd
+        assert env['DREAMLAKE_API_KEY'] == 'secret-token'
+        assert env['DREAMLAKE_REMOTE'] == 'https://api.invalid'
+        return CompletedProcess(cmd, 0, stdout=json.dumps({
+            'ref': 'fortyfive/simready@3#storage_bin',
+            'version': 4,
+            'rootHash': 'blake3:root',
+            'effectiveHash': 'blake3:storage_bin',
+            'output': str(tmp_path / 'bin'),
+            'files': 5,
+            'lazyFiles': 0,
+        }), stderr='')
+
+    materialized = example.materialize_inventory(
+        report, tmp_path, lazy=True, remote='https://api.invalid', token='secret-token', cli='/usr/bin/dl', runner=fake_runner
+    )
+    assert len(invocations) == 1
+    assert invocations[0][0] == ['/usr/bin/dl', 'bundle', 'pull', 'fortyfive/simready@4#storage_bin', '-o', str(tmp_path / 'bin'), '--json', '--lazy']
+    assert materialized['bin'] == {
+        'status': 'materialized',
+        'indexedRef': 'fortyfive/simready@4#storage_bin',
+        'ref': 'fortyfive/simready@3#storage_bin',
+        'version': 4,
+        'effectiveHash': 'blake3:storage_bin',
+        'rootHash': 'blake3:root',
+        'verifiedEffectiveHash': True,
+        'output': str(tmp_path / 'bin'),
+        'files': 5,
+        'lazyFiles': 0,
+    }
+    assert materialized['empty'] == {'status': 'unfilled', 'reason': 'no_candidates'}
+
+
+def test_materialize_pinned_accepts_asset_hit_and_fails_closed(tmp_path):
+    from subprocess import CompletedProcess
+
+    example = _load_inventory_example()
+    found = bundles(lambda r: httpx.Response(200, json=page([
+        hit('bin_a', indexedRef='fortyfive/simready@4#bin_a', effectiveHash='blake3:good')
+    ]))).search('fortyfive', 'simready', 'bin').hits[0]
+
+    def ok_runner(cmd, **kwargs):
+        return CompletedProcess(cmd, 0, stdout=json.dumps({
+            'ref': 'fortyfive/simready@3#bin_a', 'version': 4, 'rootHash': 'blake3:root',
+            'effectiveHash': 'blake3:good', 'output': str(tmp_path / 'bin_a'), 'files': 2, 'lazyFiles': 0,
+        }), stderr='')
+
+    out = example.materialize_pinned(found, tmp_path / 'bin_a', cli='/usr/bin/dl', runner=ok_runner)
+    assert out['verifiedEffectiveHash'] is True and out['effectiveHash'] == 'blake3:good'
+
+    # Unpinned hit (older index generation) is refused; never falls back to `ref`.
+    unpinned = bundles(lambda r: httpx.Response(200, json=page([hit('bin_a')]))).search('fortyfive', 'simready', 'bin').hits[0]
+    with pytest.raises(ValueError, match='indexedRef is missing'):
+        example.materialize_pinned(unpinned, tmp_path / 'unpinned', cli='/usr/bin/dl', runner=ok_runner)
+
+    # Effective hash mismatch stops materialization and reports both hashes.
+    def wrong_hash(cmd, **kwargs):
+        return CompletedProcess(cmd, 0, stdout=json.dumps({
+            'ref': 'fortyfive/simready@3#bin_a', 'version': 4, 'effectiveHash': 'blake3:other',
+        }), stderr='')
+
+    with pytest.raises(RuntimeError, match='blake3:good.*blake3:other'):
+        example.materialize_pinned(found, tmp_path / 'bad_hash', cli='/usr/bin/dl', runner=wrong_hash)
+
+    # Version mismatch stops materialization.
+    def wrong_version(cmd, **kwargs):
+        return CompletedProcess(cmd, 0, stdout=json.dumps({
+            'ref': 'fortyfive/simready@3#bin_a', 'version': 5, 'effectiveHash': 'blake3:good',
+        }), stderr='')
+
+    with pytest.raises(RuntimeError, match='version mismatch'):
+        example.materialize_pinned(found, tmp_path / 'bad_ver', cli='/usr/bin/dl', runner=wrong_version)
+
+    # CLI failure redacts any token from stderr.
+    def failing(cmd, **kwargs):
+        return CompletedProcess(cmd, 1, stdout='', stderr='auth failed for tok-secret')
+
+    with pytest.raises(RuntimeError) as err:
+        example.materialize_pinned(found, tmp_path / 'err', token='tok-secret', cli='/usr/bin/dl', runner=failing)
+    assert 'tok-secret' not in str(err.value) and '[redacted]' in str(err.value)
+
+    # Path traversal in role name is refused before running any CLI command.
+    with pytest.raises(ValueError, match='unsafe role name'):
+        example.materialize_inventory({'roles': {'../escape': {'candidates': [found.to_agent_dict()]}}}, tmp_path, cli='/usr/bin/dl', runner=ok_runner)

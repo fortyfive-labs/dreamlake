@@ -80,11 +80,12 @@ if the index is replaced mid-way it raises, and the search starts again.
 ## Output for a model
 
 `page.to_agent_dict()` and `hit.to_agent_dict()` return JSON for a prompt or a
-tool result: native and generated text under separate keys, `physicalEvidence`
-with its `source`, and the `unknown` list. They leave out `thumbnail_url` (a
-short-lived signed URL) and the cursor, and replace any URL in metadata that
-carries a query, fragment or user info with `[url withheld]`. No token appears
-in any result. Use `hit.thumbnail_url` in code only; `repr()` does not show it.
+tool result: native and generated text under separate keys, `indexedRef` and
+`effectiveHash` for pinned identity, `physicalEvidence` with its `source`, and
+the `unknown` list. They leave out `thumbnail_url` (a short-lived signed URL)
+and the cursor, and replace any URL in metadata that carries a query, fragment
+or user info with `[url withheld]`. No token appears in any result. Use
+`hit.thumbnail_url` in code only; `repr()` does not show it.
 
 ## Credentials and errors
 
@@ -97,7 +98,7 @@ when there is one. A public bundle can be searched without a token.
 |---|---|---|
 | 404 | `not_found` | The bundle is missing, hidden, or not readable with these credentials. |
 | 409 | `search_not_available` | The bundle has no published index. |
-| 409 | other | The index is not of the requested `version`; the code is the server's. |
+| 409 | `indexed_version_mismatch` | The index is not of the requested `version`. |
 | 409 | `cursor_expired` | The index changed; search again without the cursor. |
 | 400 | `invalid_cursor` | The cursor is not from this search. |
 | 502 | `invalid_bundle_search_response` | The answer was malformed (for example a pinned reference of another version). It is refused, not repaired. |
@@ -106,13 +107,38 @@ when there is one. A public bundle can be searched without a token.
 Invalid arguments raise `ValueError` before any request. Requests are not
 retried and redirects are not followed.
 
-## Example: inventory for a robot task
+## Materializing a pinned hit
+
+`client.bundles.search` is read-only and downloads nothing; native Python
+`bundles.fetch` is not yet part of this release. To materialize a selected hit's
+declared `uses` prefixes and `refs` closure locally with BLAKE3 verification,
+pass `hit.indexed_ref` to the standalone DreamLake CLI (`dl bundle pull`) and
+confirm that the pulled `effectiveHash` matches `hit.effective_hash`:
+
+```bash
+dl bundle pull fortyfive/simready@7#storage_bin -o ./work/bin --json
+```
+
+Refuse to materialize a hit whose `indexed_ref` is `None` rather than falling
+back to the older displayed `hit.ref` or `@latest`.
+
+## Example: inventory and materialization for a robot task
 
 `examples/robot_task_asset_inventory.py` lists candidates for each role of a
-task from one indexed version and prints JSON with pinned references, evidence
-and unknowns. It reads only.
+task from one indexed version and prints JSON with pinned references,
+`effectiveHash`, evidence and unknowns. By default it reads only:
 
 ```bash
 python examples/robot_task_asset_inventory.py fortyfive/simready \
     --need "bin=storage bin" --need "item=small cardboard box" --version 7
+```
+
+Pass `--materialize ./work` (and optionally `--lazy`) to pull the top pinned
+hit for each role into `./work/<role>` via `dl bundle pull` and verify that the
+materialized version and `effectiveHash` match the search hit:
+
+```bash
+python examples/robot_task_asset_inventory.py fortyfive/simready \
+    --need "bin=storage bin" --need "item=small cardboard box" --version 7 \
+    --materialize ./work
 ```
