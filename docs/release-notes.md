@@ -1,5 +1,17 @@
 # Release notes
 
+## 0.64.0 — Asset search in one bundle
+
+`client.bundles.search` and `iter_search` read one bundle's published search
+index and return typed hits: a reference pinned to the indexed version
+(`indexed_ref`), content identity (`effective_hash`), physical evidence
+(`PhysicalEvidence`) and the facts the index did not establish. An optional
+`version` requires the index of exactly that bundle version. `to_agent_dict()`
+keeps native and generated text apart and leaves out signed URLs. Includes a
+robot-task inventory example that pairs typed search with verified
+`dl bundle pull` materialization. Read-only; needs a server with bundle search.
+See [Asset search in one bundle](asset-search.md).
+
 ## 0.63.0 — Standalone dreamlake-dash recording
 
 Move the migrated ml-dash experiment recording implementation into separately
