@@ -115,6 +115,10 @@ bundles.add("fortyfive/kitchen@5#mug", required=["models/mug.xml"])
 bundles.pull()
 ```
 
+Use `bundles.init()` to create an authoring directory. Use `bundles.why()`
+to see dependency paths. Use `bundles.update()` to change a pin. Use
+`bundles.remove()` to remove a pin.
+
 The working directory is the consuming project. Pass `project=...` to run
 against another directory. See the [bundle lifecycle guide](https://cli.dreamlake.ai/bundles/lifecycle)
 for authoring, publishing, and shared storage across versions.
