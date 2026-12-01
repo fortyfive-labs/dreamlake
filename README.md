@@ -28,7 +28,7 @@ A simple and flexible SDK for ML experiment tracking and data storage.
 <td>
 
 ```shell
-uv add dreamlake@0.64.0
+uv add dreamlake@0.65.0
 ```
 
 </td>
