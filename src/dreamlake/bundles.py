@@ -7,26 +7,47 @@ from pathlib import Path
 from typing import BinaryIO
 
 
-def init(directory: str | Path, *, name: str | None = None, cli: str = "dl") -> None:
-    """Create the bundle authoring manifest and entries directory."""
-    command = [cli, "bundle", "init", str(directory)]
-    if name is not None:
-        command.extend(["--name", name])
-    subprocess.run(command, check=True)
-
-
-def add(
-    ref: str,
-    directory: str | None = None,
+def init(
+    directory: str | Path,
     *,
-    required: Iterable[str] = (),
+    name: str | None = None,
+    namespace: str | None = None,
+    prefix: str | Path | None = None,
+    root: bool = False,
     project: str | Path = ".",
     cli: str = "dl",
 ) -> None:
-    """Save an exact entry pin and regenerate the project's bundles.lock.json."""
-    command = [cli, "bundle", "add", ref]
+    """Create the bundle authoring scaffold in the project."""
+    command = [cli, "bundle", "init", str(directory)]
+    if name is not None:
+        command.extend(["--name", name])
+    if namespace is not None:
+        command.extend(["--namespace", namespace])
+    if prefix is not None:
+        command.extend(["--prefix", str(prefix)])
+    if root:
+        command.append("--root")
+    subprocess.run(command, cwd=project, check=True)
+
+
+def add(
+    ref: str | Iterable[str],
+    directory: str | None = None,
+    *,
+    required: Iterable[str] = (),
+    prefix: str | Path | None = None,
+    project: str | Path = ".",
+    cli: str = "dl",
+) -> None:
+    """Add and materialize one or more refs, including backend selectors."""
+    refs = [ref] if isinstance(ref, str) else list(ref)
+    if not refs:
+        raise ValueError("add requires at least one entry ref")
+    command = [cli, "bundle", "add", *refs]
     if directory is not None:
         command.extend(["--directory", directory])
+    if prefix is not None:
+        command.extend(["--prefix", str(prefix)])
     paths = list(required)
     if paths:
         command.extend(["--required", *paths])
@@ -34,15 +55,40 @@ def add(
 
 
 def pull(*, project: str | Path = ".", cli: str = "dl") -> None:
-    """Materialize all locked entry closures under the project's bundles directory."""
+    """Materialize the project's locked entries using the legacy pull command."""
     subprocess.run([cli, "bundle", "pull"], cwd=project, check=True)
 
 
-def update(ref: str, to: int, *, project: str | Path = ".", cli: str = "dl") -> None:
-    """Replace one project pin with an exact bundle version."""
-    subprocess.run(
-        [cli, "bundle", "update", ref, "--to", str(to)], cwd=project, check=True
-    )
+def sync(*, project: str | Path = ".", cli: str = "dl") -> None:
+    """Restore exactly the entry closures in the project lockfile."""
+    subprocess.run([cli, "bundle", "sync", "--locked"], cwd=project, check=True)
+
+
+def update(
+    ref: str,
+    to: int | str | None = None,
+    *,
+    latest: bool = False,
+    stable: bool = False,
+    project: str | Path = ".",
+    cli: str = "dl",
+) -> None:
+    """Update a pin to an exact release or the latest or stable release."""
+    if sum((to is not None, latest, stable)) > 1:
+        raise ValueError("choose one of to, latest, and stable")
+    command = [cli, "bundle", "update", ref]
+    if to is not None:
+        command.extend(["--to", str(to)])
+    if latest:
+        command.append("--latest")
+    if stable:
+        command.append("--stable")
+    subprocess.run(command, cwd=project, check=True)
+
+
+def install(ref: str, *, project: str | Path = ".", cli: str = "dl") -> None:
+    """Run the pinned entry's local pre-install and install commands."""
+    subprocess.run([cli, "bundle", "install", ref], cwd=project, check=True)
 
 
 def remove(ref: str, *, project: str | Path = ".", cli: str = "dl") -> None:
