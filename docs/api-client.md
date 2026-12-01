@@ -101,3 +101,20 @@ attach-ticket calls. It shares the CLI's create-only and attach-only contracts;
 see [Named tmux sessions](tmux.md) for reference syntax, idempotent retry IDs and
 the explicit gateway transport. These sessions are distinct from saved Codex
 and Claude conversation records.
+
+## Project bundles
+
+The `dreamlake.bundles` helpers call the installed DreamLake CLI. Use a CLI
+release with `dl bundle add` and project bundle pulls.
+
+```python
+from dreamlake import bundles
+
+bundles.add("fortyfive/kitchen@4#mug", required=["models/mug.xml"])
+bundles.add("fortyfive/kitchen@5#mug", required=["models/mug.xml"])
+bundles.pull()
+```
+
+The working directory is the consuming project. Pass `project=...` to run
+against another directory. See the [bundle lifecycle guide](https://cli.dreamlake.ai/bundles/lifecycle)
+for authoring, publishing, and shared storage across versions.
