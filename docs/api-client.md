@@ -101,3 +101,39 @@ attach-ticket calls. It shares the CLI's create-only and attach-only contracts;
 see [Named tmux sessions](tmux.md) for reference syntax, idempotent retry IDs and
 the explicit gateway transport. These sessions are distinct from saved Codex
 and Claude conversation records.
+
+## Project bundles
+
+The `dreamlake.bundles` helpers call the installed DreamLake CLI. Use a CLI
+release that includes `dl bundle sync --locked`.
+
+```python
+from dreamlake import bundles
+
+ref = "example-lab/tabletop@v1.0.0#pick-block:mjlab"
+bundles.add(ref)
+bundles.sync()
+bundles.install(ref)  # Run the entry's declared local install steps.
+bundles.update("example-lab/tabletop#pick-block:mjlab", stable=True)
+```
+
+Use `bundles.init()` to create an authoring directory and `bundles.why()`
+to see dependency paths. `bundles.update()` takes an exact snapshot or tag
+through `to=`, or selects a moving release through `latest=True` or
+`stable=True`. Use `bundles.remove()` to remove a pin.
+
+The working directory is the consuming project. Pass `project=...` to run
+against another directory. See the [bundle lifecycle guide](https://cli.dreamlake.ai/bundles/lifecycle)
+for authoring, publishing, and shared storage across versions.
+
+
+To fetch files when you need them, first pull the manifests and the index.
+
+```python
+view = bundles.fetch("fortyfive/kitchen@5#mug", "scratch/mug", lazy=True)
+with bundles.open_file(view, "models/mug.xml") as file:
+    xml = file.read()
+```
+
+Use `bundles.materialize_file()` to get a local path. Use a full pull for
+a simulator that opens its own model and mesh files.

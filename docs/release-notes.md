@@ -1,5 +1,12 @@
 # Release notes
 
+## 0.65.0 — Bundle project workflow
+
+Use `dreamlake.bundles` to add multiple entries to a project, restore locked
+dependencies, select a task backend, install a bundled project, and update to an
+exact, latest, or stable release. The project commands use DreamLake CLI 0.157.0
+or later.
+
 ## 0.64.0 — Asset search in one bundle
 
 `client.bundles.search` and `iter_search` read one bundle's published search
