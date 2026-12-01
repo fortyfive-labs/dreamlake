@@ -122,3 +122,15 @@ to see dependency paths. Use `bundles.update()` to change a pin. Use
 The working directory is the consuming project. Pass `project=...` to run
 against another directory. See the [bundle lifecycle guide](https://cli.dreamlake.ai/bundles/lifecycle)
 for authoring, publishing, and shared storage across versions.
+
+
+To fetch files when you need them, first pull the manifests and the index.
+
+```python
+view = bundles.fetch("fortyfive/kitchen@5#mug", "scratch/mug", lazy=True)
+with bundles.open_file(view, "models/mug.xml") as file:
+    xml = file.read()
+```
+
+Use `bundles.materialize_file()` to get a local path. Use a full pull for
+a simulator that opens its own model and mesh files.

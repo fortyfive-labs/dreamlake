@@ -1,8 +1,10 @@
 """Pin and materialize project bundle dependencies through the DreamLake CLI."""
 
+import json
 import subprocess
 from collections.abc import Iterable
 from pathlib import Path
+from typing import BinaryIO
 
 
 def init(directory: str | Path, *, name: str | None = None, cli: str = "dl") -> None:
@@ -57,3 +59,29 @@ def why(ref: str, *, project: str | Path = ".", cli: str = "dl") -> str:
         capture_output=True,
         text=True,
     ).stdout
+
+
+def fetch(ref: str, dest: str | Path, *, lazy: bool = False, cli: str = "dl") -> Path:
+    """Pull a bundle or entry. With lazy=True, fetch only manifests and the index."""
+    directory = Path(dest).absolute()
+    command = [cli, "bundle", "pull", ref, "-o", str(directory)]
+    if lazy:
+        command.append("--lazy")
+    subprocess.run(command, check=True)
+    return directory
+
+
+def materialize_file(dest: str | Path, relative: str, *, cli: str = "dl") -> Path:
+    """Fetch one file listed in a bundle checkout index and return its path."""
+    result = subprocess.run(
+        [cli, "bundle", "fetch", str(Path(dest).absolute()), relative, "--json"],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    return Path(json.loads(result.stdout)["path"])
+
+
+def open_file(dest: str | Path, relative: str, *, cli: str = "dl") -> BinaryIO:
+    """Open one indexed file for binary reading, fetching it when necessary."""
+    return materialize_file(dest, relative, cli=cli).open("rb")
