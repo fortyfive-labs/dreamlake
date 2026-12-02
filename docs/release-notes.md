@@ -1,5 +1,10 @@
 # Release notes
 
+## 0.67.0 — Native Memo streams
+
+- Add `stream_insert` over one authenticated native RTC session, with a reviewed cursor, Unicode chunk bounds, per-chunk receipts and explicit partial-failure evidence.
+- Default Memo writes and patches to collaborative merge; exact mode remains opt-in. A stopped stream preserves accepted text and never reconnects or replays automatically.
+
 ## 0.65.0 — Bundle project workflow
 
 Use `dreamlake.bundles` to add multiple entries to a project, restore locked
