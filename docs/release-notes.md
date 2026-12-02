@@ -1,9 +1,49 @@
 # Release notes
 
-## 0.62.0
+## 0.66.0 — Native Memo streams
 
 - Add `stream_insert` over one authenticated native RTC session, with a reviewed cursor, Unicode chunk bounds, per-chunk receipts and explicit partial-failure evidence.
 - Default Memo writes and patches to collaborative merge; exact mode remains opt-in. A stopped stream preserves accepted text and never reconnects or replays automatically.
+
+## 0.65.0 — Bundle project workflow
+
+Use `dreamlake.bundles` to add multiple entries to a project, restore locked
+dependencies, select a task backend, install a bundled project, and update to an
+exact, latest, or stable release. The project commands use DreamLake CLI 0.157.0
+or later.
+
+## 0.64.0 — Asset search in one bundle
+
+`client.bundles.search` and `iter_search` read one bundle's published search
+index and return typed hits: a reference pinned to the indexed version
+(`indexed_ref`), content identity (`effective_hash`), physical evidence
+(`PhysicalEvidence`) and the facts the index did not establish. An optional
+`version` requires the index of exactly that bundle version. `to_agent_dict()`
+keeps native and generated text apart and leaves out signed URLs. Includes a
+robot-task inventory example that pairs typed search with verified
+`dl bundle pull` materialization. Read-only; needs a server with bundle search.
+See [Asset search in one bundle](asset-search.md).
+
+## 0.63.0 — Standalone dreamlake-dash recording
+
+Move the migrated ml-dash experiment recording implementation into separately
+released `dreamlake-dash` 0.1.0. Existing `dreamlake` imports alias its canonical
+modules, preserving exception/enum identities and private import compatibility.
+The standalone package includes local/native recording, scoped job credentials,
+metrics, tracks, files, buffering, lifecycle and the historical managed writer.
+It needs no umbrella SDK; media helpers remain optional. No automatic capture,
+indexing, provisioning or backend migration is introduced.
+
+## 0.62.0 — Local CI/CT test suites and decision graphs
+
+`dreamlake.cict.Suite` defines stable test and decision nodes with explicit
+alternative edges. `Run` records statuses, finite metrics, JSON attributes and
+ordered runtime events. Export static definitions, runtime snapshots and NDJSON
+without capturing console output or uploading. Includes a CPU-only example and
+`.dreamrc` heatmap configuration. See [CI/CT harness](cict.md).
+
+Platform workflow examples use the canonical `blacksmith-4vcpu-gpu-<type>-ubuntu-2404`
+labels; existing platform labels remain server compatibility aliases.
 
 ## 0.61.0 — Share a Project with another namespace
 

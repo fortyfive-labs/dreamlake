@@ -39,18 +39,7 @@ def _saved_remote() -> str | None:
         return None
 
 
-class _BorrowedTransport(httpx.BaseTransport):
-    """Let short-lived HTTP clients share a transport owned by their caller."""
-
-    def __init__(self, transport: httpx.BaseTransport):
-        self._transport = transport
-
-    def handle_request(self, request: httpx.Request) -> httpx.Response:
-        return self._transport.handle_request(request)
-
-    def close(self) -> None:
-        # Only the caller that supplied the transport controls its lifetime.
-        pass
+from dreamlake_dash._shared import _BorrowedTransport
 
 
 class BindrMembershipError(RuntimeError):
@@ -116,6 +105,12 @@ class DreamLakeClient:
         """Caller-authorized Library catalog, search, images and file downloads."""
         from .libraries import Libraries
         return Libraries(self)
+
+    @property
+    def bundles(self):
+        """Read-only search inside one bundle's published index, pinned to a version."""
+        from .bundle_search import Bundles
+        return Bundles(self)
 
     @property
     def folders(self):
@@ -200,6 +195,13 @@ class DreamLakeClient:
         """DreamLake-native project Experiments and logging."""
         from .experiments import Experiments
         return Experiments(self)
+
+    @property
+    def threads(self):
+        """Read and update your personal Thread order."""
+        from .threads import Threads
+
+        return Threads(self)
 
     @property
     def sessions(self):
