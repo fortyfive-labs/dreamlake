@@ -108,7 +108,14 @@ def why(ref: str, *, project: str | Path = ".", cli: str = "dl") -> str:
 
 
 def fetch(ref: str, dest: str | Path, *, lazy: bool = False, cli: str = "dl") -> Path:
-    """Pull a bundle or entry. With lazy=True, fetch only manifests and the index."""
+    """Pull a bundle or entry into ``dest``, preserving its published paths.
+
+    A flattened asset-zoo payload typically has sibling ``robots/``,
+    ``entities/``, and ``scenes/`` directories. Asset subtrees stay intact,
+    and shared layers can live in ``layers/``. Use the entry manifest for
+    actual root-relative paths. With ``lazy=True``, fetch only manifests
+    and the index.
+    """
     directory = Path(dest).absolute()
     command = [cli, "bundle", "pull", ref, "-o", str(directory)]
     if lazy:
@@ -118,7 +125,10 @@ def fetch(ref: str, dest: str | Path, *, lazy: bool = False, cli: str = "dl") ->
 
 
 def materialize_file(dest: str | Path, relative: str, *, cli: str = "dl") -> Path:
-    """Fetch one file listed in a bundle checkout index and return its path."""
+    """Fetch a file by its root-relative checkout path and return its path.
+
+    For example, use ``robots/arm/arm.usda`` if that path is in the index.
+    """
     result = subprocess.run(
         [cli, "bundle", "fetch", str(Path(dest).absolute()), relative, "--json"],
         capture_output=True,
