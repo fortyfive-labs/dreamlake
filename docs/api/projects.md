@@ -373,3 +373,26 @@ For the deployed REST, GraphQL, built-in tool and local MCP boundaries, see
 [Project interface coverage](https://docs.dreamlake.ai/workspaces/project-access#interface-coverage).
 Namespace owners retain ADMIN/recovery. Independent resource shares remain
 separate, and revoking one grant leaves any other surviving access paths.
+
+## Mount and list Sources
+
+Use the Project slug, Source database ID, and either a folder Node ID or an
+exact Bindr name. `source_path` is relative to the selected Source.
+
+```python
+client.projects.mount_source(
+    "acme", "research", source_id, folder_id=folder_id, source_path="datasets/train",
+)
+client.projects.mount_source(
+    "acme", "research", source_id, bindr_name="Training", source_path="datasets/train",
+)
+page = client.projects.list_sources("acme", "research", bindr_name="Training")
+```
+
+Pass the returned `nextCursor` as `cursor` to fetch the next page. A Bindr mount
+first establishes the Project binding. If the second request fails,
+`SourceBindrMountError.project_mount` carries the confirmed Project receipt.
+Pass `source_path=""` to set the mount to the Source root. Omitting the path
+preserves an existing mount's directory. The mount uses the Source's existing
+access controls. Folder placements and subtree paths require the corresponding
+DreamLake server support.
