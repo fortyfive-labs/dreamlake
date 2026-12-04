@@ -19,7 +19,7 @@ def main(argv=None):
                                      description='Plan, launch, evaluate and analyse DreamLake experiment sweeps '
                                                  '(generate → commit → launch → evaluate → review → analyse).')
     sub = parser.add_subparsers(dest='command', required=True)
-    init = sub.add_parser('init', help='copy the template (generator, plan, launcher, analysis.py, plain train.py/play.py, README, .dashrc) into DIR')
+    init = sub.add_parser('init', help='copy the template (generator, plan, launcher, analysis.py, plain train.py/play.py, README, .dreamrc) into DIR')
     init.add_argument('dir')
     for name, help_text in (('status', 'print the server contract counts and diagnostics'),
                             ('export', 'write results/runs.jsonl (one line per attempt) from the server contract')):

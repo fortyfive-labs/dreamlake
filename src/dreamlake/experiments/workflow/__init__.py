@@ -302,15 +302,18 @@ class ExperimentFolder:
                 checkpoint: Optional[str] = None, step: Optional[int | float] = None, params: Optional[Mapping[str, Any]] = None,
                 config: Optional[str] = None, seed: Any = None, provenance: Optional[Mapping[str, Any]] = None,
                 command: Optional[list[str]] = None, cwd: Optional[str] = None,
+                dreamrc: str | os.PathLike | None = None,
                 dashrc: str | os.PathLike | None = None) -> 'Attempt':
         """Open one attempt of logical run ``run`` (the plan slug) as a native run in this folder.
 
         * ``kind='fresh'`` starts a new attempt; earlier ones keep their data and become superseded.
         * ``kind='resume'`` continues ``parent`` (an attempt id) from ``checkpoint`` at absolute ``step``.
-        * ``dashrc`` is uploaded as the run's own ``.dashrc`` (Dash's per-run chart configuration).
+        * ``dreamrc`` is uploaded as the run's chart configuration. ``dashrc`` is an alias for older launchers.
         * ``attempt_id=`` reconnects: if that attempt exists, the same run is reopened (nothing is created or
           overwritten); a conflicting record is refused. Pre-assigning ids (e.g. from a job id) makes retries idempotent.
         """
+        if dreamrc is not None and dashrc is not None:
+            raise ValueError('Pass either dreamrc or dashrc')
         if not _SLUG.match(run):
             raise ValueError(f'run {run!r} is not a plan slug')
         if kind not in ('fresh', 'resume'):
@@ -327,7 +330,7 @@ class ExperimentFolder:
                        resume={'step': step, 'checkpoint': checkpoint} if kind == 'resume' else None,
                        params=dict(params or {}), config=config, seed=seed,
                        provenance=dict(provenance) if provenance is not None else collect_provenance(command=command, cwd=cwd),
-                       dashrc=dashrc)
+                       dreamrc=dreamrc if dreamrc is not None else dashrc)
 
     def attach(self, run: str, attempt_id: str, *, dashrc: str | os.PathLike | None = None) -> 'Attempt':
         """Reconnect to an EXISTING attempt by id, taking its kind, parent, resume, config, seed and params from the
@@ -449,8 +452,9 @@ class Attempt:
             for name, text in files.items():
                 (Path(tmp) / name).write_text(text)
                 self.project.files.upload(self.run_id, Path(tmp) / name, prefix='/experiment')
-        if self.record.get('dashrc'):
-            self.project.files.upload(self.run_id, self.record['dashrc'], prefix='/', name='.dashrc')
+        config = self.record.get('dreamrc') or self.record.get('dashrc')
+        if config:
+            self.project.files.upload(self.run_id, config, prefix='/', name='.dreamrc')
 
     def sync_metric(self, name: str, rows: list[Mapping[str, Any]], *, batch: int = 500) -> int:
         """Append ``rows[n:]`` where ``n`` is what the run already holds for ``name``: a reconnect that re-reads the

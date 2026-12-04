@@ -136,7 +136,7 @@ def test_reproduce_script_does_not_claim_exactness_with_untracked_files(tmp_path
 
 def test_init_copies_the_template(tmp_path):
     assert cli(['init', str(tmp_path / 'sweep')]) == 0
-    assert {'train.py', 'play.py', 'analysis.py', 'ppo_lr_generate.py', 'ppo_experiment_lr_launch.py', 'README.md', '.dashrc'} <= {p.name for p in (tmp_path / 'sweep').iterdir()}
+    assert {'train.py', 'play.py', 'analysis.py', 'ppo_lr_generate.py', 'ppo_experiment_lr_launch.py', 'README.md', '.dreamrc'} <= {p.name for p in (tmp_path / 'sweep').iterdir()}
 
 
 class Refused(Exception):
