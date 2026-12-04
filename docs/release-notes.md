@@ -1,5 +1,11 @@
 # Release notes
 
+## 0.67.0
+
+Mount and list Project Sources through `client.projects`. A folder or Bindr
+mount can open at a Source-relative directory. See [Mount and list Sources](api/projects.md#mount-and-list-sources).
+
+
 ## 0.65.0 — Bundle project workflow
 
 Use `dreamlake.bundles` to add multiple entries to a project, restore locked
