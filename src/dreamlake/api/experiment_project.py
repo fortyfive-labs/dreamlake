@@ -19,6 +19,15 @@ def _query(**fields):
             for k, v in fields.items() if v is not None}
 
 
+def _run_name(key, name):
+    if key is not None and name is not None:
+        raise ValueError('Pass either name or key')
+    path = name if name is not None else key
+    if not isinstance(path, str) or not path.strip('/'):
+        raise ValueError('A nonempty project-relative run name is required')
+    return path.strip('/')
+
+
 class ExperimentProject:
     """One namespace/project's runs, directories, data, files, writers and jobs."""
     def __init__(self, api, namespace, project):
@@ -53,17 +62,18 @@ class ExperimentProject:
         return NativeConnection(client.dl_url, self.namespace, self.project,
                                 lambda: client._token, transport=client._transport, **options)
 
-    def run(self, key, **options):
-        """A full recording context, including buffering, files and timestamped tracks."""
+    def run(self, key=None, *, name=None, **options):
+        """Record a run at a project-relative name such as ``cartpole/native/seed-100``."""
         from dreamlake.experiments import Experiment
         import os
+        path = _run_name(key, name)
+        prefix = f'{self.namespace}/{self.project}/{path}'
         if any(k in os.environ for k in ('DREAMLAKE_EXPERIMENT_BROKER', 'DREAMLAKE_EXPERIMENT_BROKER_TOKEN')):
-            return Experiment(prefix=f'{self.namespace}/{self.project}/{key}', **options)
+            return Experiment(prefix=prefix, **options)
         writer = {k: options.pop(k) for k in ('workload_id', 'idempotency_key', 'run_id', 'auto_create_project') if k in options}
         if 'write_protected' in options:
             options['_write_protected'] = options.pop('write_protected')
-        return Experiment(prefix=f'{self.namespace}/{self.project}/{key}',
-                          connection=self.connection(**writer), **options)
+        return Experiment(prefix=prefix, connection=self.connection(**writer), **options)
 
     def by_path(self, path):
         return self._request('GET', '/by-path/' + quote(path.strip('/'), safe='/'))
@@ -98,8 +108,10 @@ class _Resource:
 
 
 class ProjectRuns(_Resource):
-    def create(self, key, **metadata):
-        return self.p._request('PUT', '/run-paths/' + quote(key.strip('/'), safe='/'), body=metadata)['experiment']
+    def create(self, key=None, *, name=None, **metadata):
+        """Create or get a run by its project-relative name, including any folders."""
+        path = _run_name(key, name)
+        return self.p._request('PUT', '/run-paths/' + quote(path, safe='/'), body=metadata)['experiment']
 
     def list(self, *, cursor=None, limit=50, include_archived=False):
         return self.p._api.list_runs(self.p.namespace, self.p.project, cursor=cursor, limit=limit, include_archived=include_archived)

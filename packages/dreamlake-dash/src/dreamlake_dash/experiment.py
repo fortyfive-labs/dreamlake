@@ -155,6 +155,7 @@ class Experiment:
     self,
     prefix: Optional[str] = None,
     *,
+    name: Optional[str] = None,
     readme: Optional[str] = None,
     # Instance-only: not propagated to the RUN namespace
     tags: Optional[List[str]] = None,
@@ -189,6 +190,8 @@ class Experiment:
                 - project: Second segment (e.g., project name)
                 - path: Remaining segments form the folder path
                 - name: Derived from last segment (may be a seed/id, not always meaningful)
+        name: Qualified run name, for example "lab/research/cartpole/native/seed-100".
+              An alternative to prefix.
         readme: Optional experiment readme/description
         tags: Optional list of tags
         bindrs: Optional list of bindrs
@@ -207,6 +210,11 @@ class Experiment:
         - dash_url + dash_root: Hybrid mode (local + remote)
         - dash_url + dash_root=None: Remote-only mode
     """
+    if prefix is None:
+      prefix = name
+    elif name is not None:
+      run_params["name"] = name
+
     if connection is not None:
       if managed is not None:
         raise ValueError("Pass connection or managed, not both")
@@ -1683,13 +1691,13 @@ class Experiment:
     return self._experiment_data
 
 
-def experiment(prefix: str, **kwargs) -> Callable:
+def experiment(prefix: Optional[str] = None, **kwargs) -> Callable:
   """
   Decorator for wrapping functions with an ML-Dash experiment.
 
   Args:
       prefix: Full experiment path like "owner/project/folder.../name"
-      **kwargs: Additional arguments passed to Experiment constructor
+      **kwargs: Arguments for Experiment, including `name` as an alternative to `prefix`.
 
   Usage:
       @experiment(

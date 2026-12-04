@@ -167,7 +167,7 @@ def main():
                '--train.out', str(out), '--train.fail-at', str(Launch.fail_at), *(['--train.resume', str(checkpoint)] if resume else [])]
         attempt = folder.attempt(row['slug'], kind=Launch.kind, attempt_id=attempt_id, parent=Launch.parent or None,
                                  checkpoint=str(checkpoint) if resume else None, step=Launch.step if resume else None,
-                                 params=row['params'], config=row['config'], seed=row['seed'], dashrc=HERE / '.dashrc',
+                                 params=row['params'], config=row['config'], seed=row['seed'], dreamrc=HERE / '.dreamrc',
                                  command=cmd, cwd=str(HERE)).open()
         if attempt.reconnected:
             raise SystemExit(f'attempt {attempt_id} already exists; use --launch.sync-only to finish uploading it, '

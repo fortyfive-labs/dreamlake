@@ -7,6 +7,28 @@ from dreamlake import Experiment, NativeConnection
 ROOT = "/native-experiments/ns/lab/projects/research"
 RUN_ID = "a" * 24
 
+def test_project_run_accepts_a_qualified_name(monkeypatch):
+    from dreamlake.api.experiment_project import ExperimentProject
+
+    calls = []
+
+    class Api:
+        def _base(self, namespace, project):
+            assert (namespace, project) == ('lab', 'research')
+            return ROOT
+
+        def _request(self, method, path, **options):
+            calls.append((method, path))
+            return {'experiment': {'id': RUN_ID}}
+
+    project = ExperimentProject(Api(), 'lab', 'research')
+    monkeypatch.setattr(project, 'connection', lambda **kwargs: None)
+    name = 'cartpole/native/seed-100'
+    assert project.run(name=name).run.prefix == f'lab/research/{name}'
+    assert project.run(name).run.prefix == f'lab/research/{name}'
+    assert project.runs.create(name=name)['id'] == RUN_ID
+    assert calls == [('PUT', f'{ROOT}/run-paths/{name}')]
+
 def test_native_experiment_writes_only_native_routes_with_project_sessions(monkeypatch):
     calls, issued, rejected = [], [0], []
 
