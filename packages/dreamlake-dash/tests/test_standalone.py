@@ -31,11 +31,19 @@ def test_standalone_import_and_local_round_trip(tmp_path, monkeypatch):
 
 
 def test_decorator_retains_return_value(tmp_path):
-    @experiment(prefix="team/project/decorated", root=tmp_path)
+    @experiment(name="team/project/cartpole/native/seed-100", root=tmp_path)
     def trial(experiment):
+        assert experiment.run.prefix == "team/project/cartpole/native/seed-100"
         experiment.params.set(seed=3)
         return 3
     assert trial() == 3
+    with Experiment(prefix="team/project/cartpole/native/seed-100", root=tmp_path) as run:
+        assert run.params.get()["seed"] == 3
+
+
+def test_prefix_template_can_still_use_name(tmp_path):
+    with Experiment(prefix="team/project/cartpole/{name}", name="seed-100", root=tmp_path) as run:
+        assert run.run.prefix == "team/project/cartpole/seed-100"
 
 
 def test_native_credentials_remain_project_scoped_and_transport_borrowed():
