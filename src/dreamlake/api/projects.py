@@ -2,12 +2,22 @@
 from urllib.parse import quote
 import re
 
+import httpx
+
 
 class ProjectAccessError(Exception):
     def __init__(self, status, code):
         super().__init__(code)
         self.status = status
         self.code = code
+
+
+class SourceBindrMountError(ProjectAccessError):
+    """The Project mount is confirmed and the Bindr mount is unconfirmed."""
+
+    def __init__(self, project_mount, cause):
+        super().__init__(cause.status, cause.code)
+        self.project_mount = project_mount
 
 
 class Projects:
@@ -104,6 +114,64 @@ class Projects:
             if value is not None:
                 params[key] = value
         return self._request(namespace, project, suffix="/resources", params=params)
+
+    def list_sources(self, namespace, project, *, folder_id=None, bindr_name=None,
+                     cursor=None, limit=None):
+        """List one page of Sources in the Project, a folder, or a Bindr."""
+        if folder_id is not None and bindr_name is not None:
+            raise ValueError("Choose a folder or a Bindr")
+        suffix = "/sources" if bindr_name is None else "/bindrs/" + quote(bindr_name, safe="") + "/sources"
+        params = {key: value for key, value in (
+            ("folderId", folder_id), ("cursor", cursor), ("limit", limit),
+        ) if value is not None}
+        return self._request(namespace, project, suffix=suffix, params=params)
+
+    def mount_source(self, namespace, project, source_id, *, folder_id=None,
+                     bindr_name=None, source_path=None):
+        """Mount a Source in a Project, a folder, a Bindr, or both destinations.
+
+        source_path is a Source-relative starting directory. Pass an empty
+        string for the root, or omit it to preserve an existing mount path.
+        """
+        if not isinstance(source_id, str) or not re.fullmatch(r"[a-fA-F0-9]{24}", source_id):
+            raise ValueError("A Source database ID is required")
+        if folder_id is not None and not re.fullmatch(r"[a-fA-F0-9]{24}", folder_id):
+            raise ValueError("A folder Node ID is required")
+        if bindr_name is not None and not bindr_name.strip():
+            raise ValueError("A Bindr name is required")
+
+        if source_path is not None and source_path != "":
+            if (not isinstance(source_path, str)
+                    or re.search(r"[\\\x00-\x1f\x7f-\x9f]", source_path)
+                    or len(source_path.encode("utf-8")) > 1024
+                    or any(segment in ("", ".", "..") or len(segment.encode("utf-8")) > 255
+                           for segment in source_path.split("/"))):
+                raise ValueError("Enter a canonical Source-relative folder path such as datasets/train")
+
+        def put(suffix, path, folder=None):
+            params = {}
+            if folder is not None:
+                params["folderId"] = folder.lower()
+            if path is not None:
+                params["sourcePath"] = path
+            result = self._request(
+                namespace, project, "PUT", suffix + "/sources/" + quote(source_id, safe=""),
+                params=params,
+            )
+            if path is not None and (not isinstance(result, dict) or result.get("sourcePath") != path):
+                raise ProjectAccessError(503, "SOURCE_MOUNT_PATH_UNCONFIRMED")
+            return result
+
+        project_mount = put("", source_path if bindr_name is None or folder_id is not None else None, folder_id)
+        if bindr_name is None:
+            return project_mount
+        try:
+            return put("/bindrs/" + quote(bindr_name, safe=""), source_path)
+        except ProjectAccessError as cause:
+            raise SourceBindrMountError(project_mount, cause) from cause
+        except httpx.RequestError as cause:
+            error = ProjectAccessError(503, "SOURCE_BINDR_MOUNT_UNCONFIRMED")
+            raise SourceBindrMountError(project_mount, error) from cause
 
     def grants(self, namespace, project):
         return self._request(namespace, project, suffix="/grants")
