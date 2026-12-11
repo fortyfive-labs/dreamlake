@@ -9,7 +9,7 @@ from dreamlake import Episode
 def train_simple_model():
     with Episode(prefix="tutorials/simple-training",
         tags=["tutorial"],
-        local_path=".dreamlake"
+        root=".dreamlake"
     ) as episode:
         episode.params.set(
             learning_rate=0.001,

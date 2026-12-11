@@ -1,105 +1,39 @@
-# Deployment
+# Connect the SDK to a development server
 
-Remote mode requires a backend server with MongoDB, S3-compatible storage, and JWT authentication.
+Local episodes write to the directory passed as `root`. To exercise remote
+mode, use the API from a DreamLake workspace checkout.
 
-## Docker Compose
-
-```yaml
-version: '3.8'
-
-services:
-  dreamlake-server:
-    image: dreamlake/server:latest
-    ports:
-      - "3000:3000"
-    environment:
-      PORT: 3000
-      NODE_ENV: production
-      MONGODB_URI: mongodb://mongo:27017/dreamlake
-      S3_ENDPOINT: http://minio:9000
-      S3_ACCESS_KEY: minioadmin
-      S3_SECRET_KEY: minioadmin
-      S3_BUCKET: dreamlake-files
-      S3_REGION: us-east-1
-      JWT_SECRET: change-this-in-production
-      JWT_EXPIRATION: 30d
-    depends_on:
-      - mongo
-      - minio
-
-  mongo:
-    image: mongo:6.0
-    ports:
-      - "27017:27017"
-    volumes:
-      - mongo-data:/data/db
-
-  minio:
-    image: minio/minio:latest
-    ports:
-      - "9000:9000"
-      - "9001:9001"
-    volumes:
-      - minio-data:/data
-    environment:
-      MINIO_ROOT_USER: minioadmin
-      MINIO_ROOT_PASSWORD: minioadmin
-    command: server /data --console-address ":9001"
-
-  minio-setup:
-    image: minio/mc:latest
-    depends_on:
-      - minio
-    entrypoint: >
-      /bin/sh -c "
-      until /usr/bin/mc alias set myminio http://minio:9000 minioadmin minioadmin; do sleep 1; done;
-      /usr/bin/mc mb myminio/dreamlake-files || true;
-      exit 0;
-      "
-
-volumes:
-  mongo-data:
-  minio-data:
-```
+From the workspace root, start the checked-in development dependencies:
 
 ```bash
-docker-compose up -d
-curl http://localhost:3000/health
+docker compose -f docker/docker-compose.yml up -d
 ```
 
-## Environment Variables
-
-| Variable | Required | Default | Description |
-|----------|----------|---------|-------------|
-| `MONGODB_URI` | Yes | — | MongoDB connection string |
-| `S3_ACCESS_KEY` | Yes | — | S3 access key |
-| `S3_SECRET_KEY` | Yes | — | S3 secret key |
-| `S3_BUCKET` | Yes | — | S3 bucket name |
-| `JWT_SECRET` | Yes | — | JWT signing secret |
-| `PORT` | No | 3000 | Server port |
-| `S3_ENDPOINT` | No | — | S3 endpoint (for MinIO) |
-| `S3_REGION` | No | us-east-1 | S3 region |
-| `JWT_EXPIRATION` | No | 30d | Token expiration |
-| `MAX_FILE_SIZE` | No | 100MB | Max upload size |
-
-## Authentication
-
-Generate a strong JWT secret:
+The default Compose stack provides a MongoDB replica set on port 27018,
+Redis on 6399, MinIO on 9000 and Qdrant on 6333. The API runs separately.
+Follow the [server setup guide](https://github.com/dreamlake-ai/dreamlake-workspace/blob/main/dreamlake-server/README.md)
+to configure the server and start it on port 3001. Its Prisma connection
+uses `DATABASE_URL`. Its object storage client uses `S3_BUCKET`,
+`AWS_REGION` and the AWS credential chain. The local MinIO endpoint is
+configured with `AWS_ENDPOINT`.
 
 ```bash
-openssl rand -base64 64
+curl http://localhost:3001/health
+export DREAMLAKE_REMOTE=http://localhost:3001
 ```
 
-**Development:** `user_name` auto-generates JWT tokens from the username. The SDK and server must share the same `JWT_SECRET`.
+Sign in against that server or supply an API token for it through
+`DREAMLAKE_API_KEY`. The SDK reads the saved login or token. Server signing
+secrets belong on the server. See [Authentication](authentication.md).
 
-**Production:** Use a proper auth service and pass real JWT tokens via `api_key`.
+```python
+import os
+from dreamlake import Episode
 
-## Backups
-
-```bash
-# MongoDB
-mongodump --uri="mongodb://localhost:27017/dreamlake" --out=/backup/$(date +%Y%m%d)
-
-# S3
-aws s3 sync s3://dreamlake-files s3://dreamlake-files-backup
+with Episode(prefix="my-project/demo", root=None, url=os.environ["DREAMLAKE_REMOTE"]) as episode:
+    episode.log("Remote SDK connection is working")
 ```
+
+Use a project and namespace your login can write to. For the exact server
+settings, see the [server environment template](https://github.com/dreamlake-ai/dreamlake-workspace/blob/main/dreamlake-server/.env.example)
+and the [Compose configuration](https://github.com/dreamlake-ai/dreamlake-workspace/blob/main/docker/docker-compose.yml).

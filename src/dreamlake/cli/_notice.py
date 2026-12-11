@@ -2,9 +2,8 @@
 
 The CLI has been replaced by the standalone DreamLake CLI
 (https://github.com/dreamlake-ai/dreamlake-cli), installed with
-``curl -fsSL https://dl.dreamlake.ai/install.sh | bash`` — every
-subcommand, including ``artifact push`` and the ``workflow`` group, lives
-there now, plus environment switching (``dreamlake env use``). This
+``curl -fsSL https://dl.dreamlake.ai/install.sh | bash``. Use
+``dl --help`` for the current command tree. This
 package no longer registers a console script; this pointer only fires for
 stale ``dreamlake`` bins left behind by older installs.
 
@@ -62,18 +61,19 @@ def migration_notice(
         # never add noise to a machine contract.
         return None
 
-    if command:
-        equivalent = f"dreamlake {command}"
+    if command in ("vectorize", "video"):
+        equivalent = "dreamlake --help"
+    elif command:
+        equivalent = f"dreamlake {command} ..."
     else:
-        equivalent = "dreamlake"
+        equivalent = "dreamlake ..."
 
     return (
         "dreamlake: DEPRECATED — this Python CLI has been replaced by the\n"
         "standalone DreamLake CLI. Install the latest version with:\n"
         "    curl -fsSL https://dl.dreamlake.ai/install.sh | bash\n"
-        f"then run:  {equivalent} ...\n"
-        "Same commands, flags, and env vars (DREAMLAKE_REMOTE / DREAMLAKE_API_KEY /\n"
-        "plus environment switching (`dreamlake env use`).\n"
+        f"then run:  {equivalent}\n"
+        "Use `dreamlake --help` for available commands and options.\n"
         "New releases of the `dreamlake` Python package no longer install this\n"
         "console script."
     )

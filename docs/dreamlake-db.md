@@ -109,7 +109,7 @@ Platform annotations are created through presets — `Annotation.create("name")`
 in `dreamlake.annotation` — which internally: authenticate with your
 `dreamlake login` / `DREAMLAKE_API_KEY` identity, register the catalog row
 in your namespace (what the web UI lists and dispatches viewers on), obtain
-temporary S3 credentials scoped to that annotation's folder (~12 h), and open
+temporary S3 credentials scoped to that annotation's folder (the broker determines the expiry), and open
 the space directly against the bucket. Data never flows through the API
 server. See `docs/robot-annotations.md`.
 

@@ -25,7 +25,7 @@ def main():
 
     print("\n" + "=" * 60)
     print("Check your data:")
-    print("  cat tutorial_data/tutorials/hello-dreamlake/logs.jsonl")
+    print("  cat tutorial_data/tutorials/hello-dreamlake/logs/logs.jsonl")
     print("  cat tutorial_data/tutorials/hello-dreamlake/parameters.json")
     print("=" * 60)
 

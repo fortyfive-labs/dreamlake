@@ -22,10 +22,9 @@ def compare_architectures():
     results = {}
     for arch in ["cnn", "resnet", "vit"]:
         with Episode(
-            name=f"comparison-{arch}",
-            workspace="architecture-comparison",
+            prefix=f"architecture-comparison/comparison-{arch}",
             tags=["comparison", arch, "cifar10"],
-            local_path=".dreamlake"
+            root=".dreamlake"
         ) as episode:
             episode.params.set(
                 architecture=arch, dataset="cifar10",

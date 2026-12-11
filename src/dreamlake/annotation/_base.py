@@ -14,7 +14,7 @@ Names are ``"name"`` (the login's own namespace) or ``"namespace/name"``
 
 Write semantics are append-only and write-once per (anchor, track) — see
 ``_track``. Concurrency: one writer per annotation (every append advances the
-``main`` ref; concurrent writers lose updates). Credentials are a 12h lease
+``main`` ref; concurrent writers lose updates). Platform credentials use a broker-issued lease
 brokered at open; a stale handle raises with ``ds.reload()`` as the fix.
 """
 
@@ -494,7 +494,7 @@ class Annotation:
         fields mirror, and re-broker the credential lease (HTTP token auth —
         works after the S3 lease expired). Track handles reference this
         annotation, so they all survive. The fix for the two documented
-        stalenesses: another process's add_track, and the 12h lease."""
+        stalenesses: another process's add_track, and an expired credential lease."""
         from dreamlake import _platform
 
         qualified = self._qualified()

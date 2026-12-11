@@ -1,10 +1,13 @@
 """
 Remote API client for dreamlake server.
 
-Episodes are addressed through their namespace + project:
+Episodes are addressed through their namespace + project::
+
     POST /namespaces/{namespace}/projects/{project}/episodes
+
 Episode-scoped resources (logs, parameters, files, tracks) are addressed
-by episode id:
+by episode id::
+
     POST /episodes/{episode_id}/logs
 """
 
@@ -254,23 +257,23 @@ class RemoteClient:
         Supports both single log and multiple logs via array.
 
         Args:
-            episode_id: Episode ID (Snowflake ID)
-            logs: List of log entries, each with fields:
+            episode_id: Episode node ID
+            logs: List of log entries, each with these fields.
+
                 - timestamp: ISO 8601 string
-                - level: "debug"|"info"|"warn"|"error" (the current server
-                  rejects "fatal": its route schema only allows "critical",
-                  while its service only allows "fatal")
+                - level: one of ``debug``, ``info``, ``warn``, ``error`` or ``fatal``
                 - message: Log message string
                 - metadata: Optional dict
 
         Returns:
-            Response dict:
-            {
-                "created": 1,
-                "startSequence": 42,
-                "endSequence": 42,
-                "episodeId": "123456789"
-            }
+            Response dict::
+
+                {
+                    "created": 1,
+                    "startSequence": 42,
+                    "endSequence": 42,
+                    "episodeId": "123456789"
+                }
 
         Raises:
             httpx.HTTPStatusError: If request fails
@@ -293,20 +296,21 @@ class RemoteClient:
         Always merges with existing parameters (upsert behavior).
 
         Args:
-            episode_id: Episode ID (Snowflake ID)
+            episode_id: Episode node ID
             data: Flattened parameter dict with dot notation
                 Example: {"model.lr": 0.001, "model.batch_size": 32}
 
         Returns:
-            Response dict:
-            {
-                "id": "snowflake_id",
-                "episodeId": "episode_id",
-                "data": {...},
-                "version": 2,
-                "createdAt": "...",
-                "updatedAt": "..."
-            }
+            Response dict::
+
+                {
+                    "id": "parameter_id",
+                    "episodeId": "episode_id",
+                    "data": {...},
+                    "version": 2,
+                    "createdAt": "...",
+                    "updatedAt": "..."
+                }
 
         Raises:
             httpx.HTTPStatusError: If request fails
@@ -323,7 +327,7 @@ class RemoteClient:
         Get parameters for a episode.
 
         Args:
-            episode_id: Episode ID (Snowflake ID)
+            episode_id: Episode node ID
 
         Returns:
             Flattened parameter dict with dot notation
@@ -354,7 +358,7 @@ class RemoteClient:
         Upload a file to a episode.
 
         Args:
-            episode_id: Episode ID (Snowflake ID)
+            episode_id: Episode node ID
             file_path: Local file path
             prefix: Logical path prefix
             filename: Original filename
@@ -410,7 +414,7 @@ class RemoteClient:
         List files in a episode.
 
         Args:
-            episode_id: Episode ID (Snowflake ID)
+            episode_id: Episode node ID
             prefix: Optional prefix filter
             tags: Optional tags filter
 
@@ -439,8 +443,8 @@ class RemoteClient:
         Get file metadata.
 
         Args:
-            episode_id: Episode ID (Snowflake ID)
-            file_id: File ID (Snowflake ID)
+            episode_id: Episode node ID
+            file_id: File ID
 
         Returns:
             File metadata dict
@@ -462,8 +466,8 @@ class RemoteClient:
         Download a file from a episode.
 
         Args:
-            episode_id: Episode ID (Snowflake ID)
-            file_id: File ID (Snowflake ID)
+            episode_id: Episode node ID
+            file_id: File ID
             dest_path: Optional destination path (defaults to original filename)
 
         Returns:
@@ -507,8 +511,8 @@ class RemoteClient:
         Delete a file (soft delete).
 
         Args:
-            episode_id: Episode ID (Snowflake ID)
-            file_id: File ID (Snowflake ID)
+            episode_id: Episode node ID
+            file_id: File ID
 
         Returns:
             Dict with id and deletedAt
@@ -532,8 +536,8 @@ class RemoteClient:
         Update file metadata.
 
         Args:
-            episode_id: Episode ID (Snowflake ID)
-            file_id: File ID (Snowflake ID)
+            episode_id: Episode node ID
+            file_id: File ID
             description: Optional description
             tags: Optional tags
             metadata: Optional metadata
@@ -572,7 +576,7 @@ class RemoteClient:
         Append a single data point to a track.
 
         Args:
-            episode_id: Episode ID (Snowflake ID)
+            episode_id: Episode node ID
             track_name: Track name (unique within episode)
             data: Data point (flexible schema)
             description: Optional track description
@@ -613,7 +617,7 @@ class RemoteClient:
         Append multiple data points to a track in batch.
 
         Args:
-            episode_id: Episode ID (Snowflake ID)
+            episode_id: Episode node ID
             track_name: Track name (unique within episode)
             data_points: List of data points
             description: Optional track description
@@ -665,7 +669,7 @@ class RemoteClient:
         Read data points from a track.
 
         Args:
-            episode_id: Episode ID (Snowflake ID)
+            episode_id: Episode node ID
             track_name: Track name
             start_index: Starting index (default 0)
             limit: Max points to read (default 1000, max 10000)
@@ -711,7 +715,7 @@ class RemoteClient:
         Get track statistics and metadata.
 
         Args:
-            episode_id: Episode ID (Snowflake ID)
+            episode_id: Episode node ID
             track_name: Track name
 
         Returns:
@@ -734,7 +738,7 @@ class RemoteClient:
         List all tracks in a episode.
 
         Args:
-            episode_id: Episode ID (Snowflake ID)
+            episode_id: Episode node ID
 
         Returns:
             List of track summaries

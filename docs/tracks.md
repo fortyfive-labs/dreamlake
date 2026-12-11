@@ -10,7 +10,7 @@ Time-series metrics — loss, accuracy, robot state, or any structured data that
 from dreamlake import Episode
 
 with Episode(prefix="project/my-experiment",
-        local_path=".dreamlake") as episode:
+        root=".dreamlake") as episode:
     episode.track("train").append(loss=0.5, epoch=1)
     episode.track("metrics").append(accuracy=0.85, learning_rate=0.001, epoch=1)
 ```
@@ -123,7 +123,7 @@ Use `/` to organize tracks:
 episode.track("robot/position/left-camera").append(x=1.0, y=2.0)
 episode.track("robot/position/right-camera").append(x=1.1, y=2.1)
 
-tracks = episode.tracks.list()
+names = sorted(track["name"] for track in episode.tracks.list())
 # ["robot/position/left-camera", "robot/position/right-camera"]
 ```
 

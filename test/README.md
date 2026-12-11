@@ -2,38 +2,12 @@
 
 This directory contains the pytest test suite for the Dreamlake Python SDK.
 
-## Test Files
+See [Testing the Python SDK](../docs/testing.md) for local and remote setup. Use
+`uv run pytest test/ --collect-only` to list the cases in this checkout.
 
-- **`conftest.py`** - Pytest configuration and fixtures
-- **`test_basic_episode.py`** - Basic episode operations (7 tests)
-- **`test_logging.py`** - Logging functionality (7 tests)
-- **`test_parameters.py`** - Parameter tracking (7 tests)
-- **`test_tracks.py`** - Time-series metrics tracking (10 tests)
-- **`test_files.py`** - File upload operations (10 tests)
-- **`test_integration.py`** - End-to-end integration workflows (6 tests)
-
-**Total: 47 tests**
-
-## Running Tests
-
-### Run all tests
 ```bash
-uv run pytest test/
-```
-
-### Run specific test file
-```bash
-uv run pytest test/test_basic_episode.py
-```
-
-### Run with verbose output
-```bash
-uv run pytest test/ -v
-```
-
-### Run specific test
-```bash
-uv run pytest test/test_logging.py::test_basic_logging
+uv run pytest test/test_basic_session.py
+uv run pytest test/test_logging.py::TestBasicLogging
 ```
 
 ## Test Coverage
@@ -71,7 +45,7 @@ Factory function to create local-mode episodes with default configuration.
 Usage:
 ```python
 def test_example(local_episode, temp_workspace):
-    with local_episode(name="my-episode", workspace="test") as episode:
+    with local_episode(prefix="test/my-episode") as episode:
         episode.log("Test message")
 ```
 
@@ -87,11 +61,9 @@ Factory function to create remote-mode episodes. Requires `DREAMLAKE_URL` and
 
 ## Environment Variables
 
-Live-server tests are opt-in via environment variables. With none of these
-set, the suite passes on a machine with nothing running.
+The remote Episode fixtures use the following environment settings. Other integration suites can require additional services or optional dependencies.
 
-- `DREAMLAKE_URL` - dreamlake-server URL (dev default: `http://localhost:10334`);
-  unset = skip remote tests. Note: port 3000 is the frontend, not the server.
+- `DREAMLAKE_URL` - dreamlake-server URL. The development server defaults to port 3001 and the isolated test Compose stack exposes port 3000. Unset to skip remote Episode fixtures.
 - `DREAMLAKE_API_KEY` - API token for remote mode; unset = skip remote tests
 - `DREAMLAKE_BSS_URL` - BSS URL for the `test_api.py` integration tests;
   unset = skip integration tests
@@ -107,67 +79,13 @@ The namespace comes from the API token (`GET /auth/me`) unless the prefix has
 three segments (`namespace/project/name`); missing projects are auto-created
 on first episode open.
 
-1. Start dreamlake-server (it reads `dreamlake-server/.env`, which points at
-   the shared Atlas dev cluster and sets the dev `JWT_SECRET`):
+Follow the [SDK testing guide](../docs/testing.md) to start the test server. Configure its MongoDB and S3-compatible storage before running the remote file and track cases. Export a valid test account token in `DREAMLAKE_API_KEY` and set `DREAMLAKE_URL` to the server you started.
 
-   ```bash
-   cd ../dreamlake-server && pnpm dev   # listens on :10334
-   ```
+```bash
+DREAMLAKE_URL=http://localhost:3000 uv run pytest test/test_logging.py
+```
 
-2. Mint a JWT signed with the server's `JWT_SECRET` (the committed dev value
-   is `your-secret-key-change-this-in-production`). Any `sub` works; the
-   `username` claim becomes the namespace slug:
-
-   ```python
-   import time, jwt
-   token = jwt.encode(
-       {
-           "sub": "sdk-remote-test",
-           "email": "sdk-remote-test@localhost",
-           "name": "SDK Remote Test",
-           "username": "sdk-remote-test",
-           "iat": int(time.time()),
-           "exp": int(time.time()) + 7 * 24 * 3600,
-       },
-       "your-secret-key-change-this-in-production",
-       algorithm="HS256",
-   )
-   ```
-
-   The first authenticated request (e.g. `GET /auth/me`) registers the user
-   and allocates their personal namespace — no manual DB seeding needed.
-
-   Alternatively, run the server with `SKIP_AUTH=true` to disable token
-   verification entirely (a stub `dev-user` is injected on every request).
-
-   Note: the file tests need the server's S3 bucket (`S3_BUCKET` in
-   `dreamlake-server/.env`) to actually exist — file binaries are streamed
-   to S3, so uploads 500 without it (track appends only touch S3 at the
-   1000-point chunk flush, and a failed flush is non-fatal). If the bucket
-   is unreachable, run a local MinIO and point the server at it:
-
-   ```bash
-   docker run -d -p 19000:9000 \
-     -e MINIO_ROOT_USER=minioadmin -e MINIO_ROOT_PASSWORD=minioadmin \
-     minio/minio server /data
-   mc alias set local http://localhost:19000 minioadmin minioadmin
-   mc mb local/amzn-s3-ml-logger-test    # the S3_BUCKET name from .env
-   cd ../dreamlake-server && env -u AWS_PROFILE \
-     AWS_ENDPOINT=http://localhost:19000 S3_FORCE_PATH_STYLE=true \
-     AWS_ACCESS_KEY_ID=minioadmin AWS_SECRET_ACCESS_KEY=minioadmin \
-     pnpm dev
-   ```
-
-3. Run the suite:
-
-   ```bash
-   DREAMLAKE_URL=http://localhost:10334 DREAMLAKE_API_KEY=<token> uv run pytest test/
-   ```
-
-## Known Server Bugs (Gated Remote Tests)
-
-All known-server-bug gates are lifted — no remote test is skipped
-unconditionally anymore.
+## Historical server fixes
 
 Fixed by dreamlake-server#61 (PR #65, verified live — gates removed):
 
@@ -194,7 +112,7 @@ are removed):
   ending with `/`, or containing characters outside alphanumeric/`/`/`-`/
   `_`) now returns 400 instead of being accepted
 
-The only remaining skips are environment-gated, not bug-gated:
+Examples of environment-dependent skips include:
 
 - `DREAMLAKE_URL` / `DREAMLAKE_API_KEY` unset - all remote tests skip
 - `DREAMLAKE_BSS_URL` + `TEST_VIDEO_ID` unset - the BSS video integration
@@ -204,7 +122,7 @@ The only remaining skips are environment-gated, not bug-gated:
 
 ## Notes
 
-- All tests use temporary directories and are automatically cleaned up
+- Local Episode fixtures use pytest temporary directories
 - Remote tests are skipped if `DREAMLAKE_URL` is not configured
 - `read_by_time` is local-only: the server no longer exposes a by-time track
   read route, so remote-only episodes raise `NotImplementedError`; hybrid

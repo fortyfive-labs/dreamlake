@@ -10,7 +10,7 @@ Upload experiment artifacts — models, plots, configs, results. Files are check
 from dreamlake import Episode
 
 with Episode(prefix="project/my-experiment",
-        local_path=".dreamlake") as episode:
+        root=".dreamlake") as episode:
     episode.files.upload("model.pth", path="/models")
     episode.files.upload("loss_curve.png", path="/visualizations")
     episode.files.upload("config.json", path="/config",
@@ -29,7 +29,7 @@ import torch
 from dreamlake import Episode
 
 with Episode(prefix="cv/resnet-training",
-        local_path=".dreamlake") as episode:
+        root=".dreamlake") as episode:
     best_accuracy = 0.0
 
     for epoch in range(100):
@@ -55,7 +55,7 @@ with Episode(prefix="cv/resnet-training",
 
 files = episode.files.list()
 for file in files:
-    print(f"{file['prefix']}{file['filename']}")
+    print(file["path"], file["filename"])
 ```
 
 ## Storage

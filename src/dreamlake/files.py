@@ -17,12 +17,13 @@ class FilesBuilder:
     """
     Fluent interface for files operations (plural).
 
-    Usage:
+    .. code-block:: python
+
         # Upload file
-        episode.files().upload("./model.pt", path="/models")
+        episode.files.upload("./model.pt", path="/models")
 
         # List files
-        files = episode.files().list()
+        files = episode.files.list()
     """
 
     def __init__(self, episode: 'Episode'):
@@ -56,9 +57,10 @@ class FilesBuilder:
         Returns:
             File metadata dict with id, path, filename, checksum, etc.
 
-        Examples:
-            result = episode.files().upload("./model.pt", path="/models")
-            result = episode.files().upload("./config.json", path="/config", tags=["config"])
+        .. code-block:: python
+
+            result = episode.files.upload("./model.pt", path="/models")
+            result = episode.files.upload("./config.json", path="/config", tags=["config"])
         """
         if not self._episode._is_open:
             raise RuntimeError("Episode not open. Use episode.open() or context manager.")
@@ -113,8 +115,8 @@ class FilesBuilder:
             List of file metadata dicts
 
         Examples:
-            files = episode.files().list()  # All files
-            files = episode.files().list(path="/models")  # Filter by path
+            files = episode.files.list()  # All files
+            files = episode.files.list(path="/models")  # Filter by path
         """
         if not self._episode._is_open:
             raise RuntimeError("Episode not open. Use episode.open() or context manager.")
@@ -129,7 +131,8 @@ class FileBuilder:
     """
     Fluent interface for file operations.
 
-    Usage:
+    .. code-block:: python
+
         # Upload file
         episode.file(file_path="./model.pt", prefix="/models").save()
 
@@ -181,7 +184,8 @@ class FileBuilder:
             ValueError: If file_path not provided or file doesn't exist
             ValueError: If file size exceeds 5GB limit
 
-        Examples:
+        .. code-block:: python
+
             result = episode.file(file_path="./model.pt", prefix="/models").save()
             # Returns: {"id": "123", "path": "/models", "filename": "model.pt", ...}
         """
@@ -266,7 +270,8 @@ class FileBuilder:
             ValueError: If file_id not provided
             ValueError: If checksum verification fails
 
-        Examples:
+        .. code-block:: python
+
             # Download to current directory with original filename
             path = episode.file(file_id="123").download()
 
@@ -295,7 +300,8 @@ class FileBuilder:
             RuntimeError: If episode is not open or write-protected
             ValueError: If file_id not provided
 
-        Examples:
+        .. code-block:: python
+
             result = episode.file(file_id="123").delete()
         """
         if not self._episode._is_open:
@@ -320,7 +326,8 @@ class FileBuilder:
             RuntimeError: If episode is not open or write-protected
             ValueError: If file_id not provided
 
-        Examples:
+        .. code-block:: python
+
             result = episode.file(
                 file_id="123",
                 description="Updated description",

@@ -154,19 +154,21 @@ class LocalStorage:
     """
     Local filesystem storage backend.
 
-    Directory structure:
-    <root>/
-      <workspace>/
-        <episode_name>/
-          episode.json        # Episode metadata
-          logs/
-            logs.jsonl        # Log entries
-            .log_sequence     # Sequence counter
-          tracks/
-            <track_name>.jsonl
-          files/
-            <uploaded_files>
-          parameters.json     # Flattened parameters
+    Directory structure::
+
+        <root>/
+          <workspace>/
+            <episode_name>/
+              episode.json        # Episode metadata
+              logs/
+                logs.jsonl        # Log entries
+                .log_sequence     # Sequence counter
+              tracks/
+                <track_name>/data.msgpack
+                <track_name>/metadata.json
+              files/
+                <uploaded_files>
+              parameters.json     # Flattened parameters
     """
 
     def __init__(self, root_path: Path):
@@ -361,12 +363,13 @@ class LocalStorage:
         """
         Write/merge parameters. Always merges with existing parameters.
 
-        File format:
-        {
-          "version": 2,
-          "data": {"model.lr": 0.001, "model.batch_size": 32},
-          "updatedAt": "2024-01-15T10:30:00Z"
-        }
+        File format::
+
+            {
+              "version": 2,
+              "data": {"model.lr": 0.001, "model.batch_size": 32},
+              "updatedAt": "2024-01-15T10:30:00Z"
+            }
 
         Args:
             workspace: Workspace name
@@ -807,10 +810,11 @@ class LocalStorage:
         """
         Append a single data point to a track in local storage.
 
-        Storage format:
-        .dreamlake/{workspace}/{episode}/tracks/{track_name}/
-            data.msgpack  # Data points (one msgpack object per line)
-            metadata.json  # Track metadata (name, description, tags, stats)
+        Storage format::
+
+            .dreamlake/{workspace}/{episode}/tracks/{track_name}/
+                data.msgpack  # Data points (one msgpack object per line)
+                metadata.json  # Track metadata (name, description, tags, stats)
 
         Args:
             workspace: Workspace name

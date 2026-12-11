@@ -1,8 +1,8 @@
 """Tests for the ``dreamlake`` console-script deprecation pointer.
 
 The CLI moved to the standalone DreamLake CLI (installed via
-``dl.dreamlake.ai/install.sh``, same ``dreamlake`` bin); every subcommand
-is ported, so every console-script invocation gets the pointer. The two
+``dl.dreamlake.ai/install.sh``, same ``dreamlake`` bin); console-script
+invocations receive a migration pointer. The two
 exemptions: programmatic ``python -m dreamlake.cli`` (argv[0] gating) and
 the internal ``append-local`` canonical-writer calls spawned by
 dreamlake-server.
@@ -75,8 +75,6 @@ def test_every_command_is_named_in_the_pointer():
         "create",
         "delete",
         "update",
-        "vectorize",
-        "video",
         "artifact",
         "workflow",
     ]:
@@ -95,3 +93,9 @@ def test_unknown_command_falls_back_to_the_bare_pointer():
     )
     assert notice is not None
     assert "dreamlake ..." in notice
+
+
+def test_removed_commands_direct_users_to_available_commands():
+    for command in ("vectorize", "video"):
+        notice = migration_notice("dreamlake", [command])
+        assert "then run:  dreamlake --help" in notice

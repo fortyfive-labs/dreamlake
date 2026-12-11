@@ -49,7 +49,7 @@ def read_msgpack_track_file(file_path):
 # Configuration
 #
 # Remote tests are opt-in: set DREAMLAKE_URL to a running dreamlake-server
-# (dev default: http://localhost:10334) to enable them. When DREAMLAKE_URL is
+# (dev default: http://localhost:3001) to enable them. When DREAMLAKE_URL is
 # unset or the server is unreachable, all remote tests are skipped so the
 # suite passes on a machine with nothing running.
 REMOTE_SERVER_URL = os.environ.get("DREAMLAKE_URL")
@@ -88,7 +88,7 @@ def remote_server_available():
 
 REMOTE_SKIP_REASON = (
     "Remote server not available (set DREAMLAKE_URL to a running dreamlake-server, "
-    "e.g. http://localhost:10334, and DREAMLAKE_API_KEY to enable remote tests)"
+    "e.g. http://localhost:3001, and DREAMLAKE_API_KEY to enable remote tests)"
 )
 
 

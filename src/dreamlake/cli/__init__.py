@@ -23,7 +23,7 @@ def print_help():
         {BOLD}DreamLake CLI{RESET} - Experiment data management
 
         {BOLD}Usage:{RESET}
-            dreamlake <command> [options]
+            python -m dreamlake.cli <command> [options]
 
         {BOLD}Commands:{RESET}
             {CYAN}login{RESET}       Authenticate with DreamLake (device auth flow)
@@ -34,8 +34,8 @@ def print_help():
             {CYAN}source{RESET}      Managed DreamDB video sources (create/collection/push)
 
         {BOLD}Moved:{RESET}
-            {YELLOW}upload, download, list, create, delete, update and vectorize now live in{RESET}
-            {YELLOW}the standalone `dreamlake` CLI:{RESET}
+            {YELLOW}Use upload, download, list, create, delete and update with{RESET}
+            {YELLOW}the standalone `dl` CLI:{RESET}
                 curl -fsSL https://dl.dreamlake.ai/install.sh | bash
 
         {BOLD}Examples:{RESET}
@@ -49,7 +49,7 @@ def print_help():
             {YELLOW}DREAMLAKE_REMOTE{RESET}      Default server URL
             {YELLOW}DREAMLAKE_API_KEY{RESET}     Default API token
 
-        Use '{CYAN}dreamlake <command> --help{RESET}' for more information.
+        Use '{CYAN}python -m dreamlake.cli <command> --help{RESET}' for more information.
     """).strip())
 
 
@@ -109,7 +109,11 @@ def main():
     # vectorize) were removed — they live in the standalone DreamLake CLI now.
     # `_notice._KNOWN_COMMANDS` still names them on purpose, so a stale
     # `dreamlake` bin left by an old install prints the right pointer.
-    elif command in ("upload", "download", "list", "create", "delete", "update", "vectorize"):
+    elif command == "vectorize":
+        print("The vectorize command was removed. Run dl --help for supported commands.", file=sys.stderr)
+        return 1
+
+    elif command in ("upload", "download", "list", "create", "delete", "update"):
         print(
             f"{RED}removed:{RESET} `dreamlake {command}` now lives in the standalone "
             f"DreamLake CLI.\n"

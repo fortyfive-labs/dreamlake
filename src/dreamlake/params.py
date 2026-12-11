@@ -15,7 +15,8 @@ class ParametersBuilder:
     """
     Fluent interface for parameter operations.
 
-    Usage:
+    .. code-block:: python
+
         episode.parameters().set(model={"lr": 0.001}, optimizer="adam")
         params = episode.parameters().get()
         params_nested = episode.parameters().get(flatten=False)
@@ -48,7 +49,8 @@ class ParametersBuilder:
             RuntimeError: If episode is not open
             RuntimeError: If episode is write-protected
 
-        Examples:
+        .. code-block:: python
+
             # Set nested parameters
             episode.parameters().set(
                 model={"lr": 0.001, "batch_size": 32},
@@ -93,7 +95,8 @@ class ParametersBuilder:
         Raises:
             RuntimeError: If episode is not open
 
-        Examples:
+        .. code-block:: python
+
             # Get flattened parameters
             params = episode.parameters().get()
             # → {"model.lr": 0.001, "model.batch_size": 32, "optimizer": "adam"}
