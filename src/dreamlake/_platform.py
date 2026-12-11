@@ -20,7 +20,7 @@ import os
 from dreamlake import _session
 from dreamlake import db as _db
 
-DEFAULT_DURATION_SECONDS = 43200  # 12h credential lease
+DEFAULT_DURATION_SECONDS = 43200  # Request up to 12 hours
 _DEFAULT_REGION = "us-east-1"
 
 
@@ -41,8 +41,7 @@ class AnnotationNotFoundError(PlatformError):
 def split_qualified(name) -> "tuple[str | None, str]":
     """``(namespace | None, bare_name)`` from an annotation name.
 
-    No ``/`` means the caller's own namespace (resolved from the login) —
-    the fully backward-compatible form. Exactly one ``/`` means
+    No ``/`` selects the effective SDK namespace. Exactly one ``/`` means
     ``namespace/name``, e.g. an org the caller is a member of; the server
     is the authority on whether they may touch it (403/404). The namespace
     segment tolerates a leading ``@`` — the frontend's display form leaks

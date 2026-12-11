@@ -17,21 +17,22 @@ class TrackBuilder:
 
     Provides fluent API for appending, reading, and querying track data.
 
-    Usage:
+    .. code-block:: python
+
         # Append single data point
-        episode.track(name="train_loss").append(value=0.5, step=100)
+        episode.track("train_loss").append(value=0.5, step=100)
 
         # Append batch
-        episode.track(name="train_loss").append_batch([
+        episode.track("train_loss").append_batch([
             {"value": 0.5, "step": 100},
             {"value": 0.45, "step": 101}
         ])
 
         # Read data
-        data = episode.track(name="train_loss").read(start_index=0, limit=100)
+        data = episode.track("train_loss").read(start_index=0, limit=100)
 
         # Get statistics
-        stats = episode.track(name="train_loss").stats()
+        stats = episode.track("train_loss").stats()
     """
 
     def __init__(self, episode: 'Episode', name: str, description: Optional[str] = None,
@@ -70,7 +71,8 @@ class TrackBuilder:
         Returns:
             self for method chaining
 
-        Examples:
+        .. code-block:: python
+
             # Auto-generated timestamp
             episode.track("loss").append(value=0.5, epoch=1)
 
@@ -114,7 +116,8 @@ class TrackBuilder:
         Returns:
             self for method chaining
 
-        Examples:
+        .. code-block:: python
+
             # ML-Dash style metrics
             episode.metrics("train/loss").log(value=0.5, epoch=1)
             episode.metrics("train/accuracy").log(value=0.85, epoch=1)
@@ -131,8 +134,9 @@ class TrackBuilder:
         Returns:
             Dict with trackId, startIndex, endIndex, count, bufferedDataPoints, chunkSize
 
-        Example:
-            result = episode.track(name="metrics").append_batch([
+        .. code-block:: python
+
+            result = episode.track("metrics").append_batch([
                 {"loss": 0.5, "acc": 0.8, "step": 1},
                 {"loss": 0.4, "acc": 0.85, "step": 2},
                 {"loss": 0.3, "acc": 0.9, "step": 3}
@@ -160,7 +164,8 @@ class TrackBuilder:
         Returns:
             Result from backend (trackId, startIndex, endIndex, count, ...) or None if no data
 
-        Example:
+        .. code-block:: python
+
             # Append and flush
             episode.track("robot/state").append(q=[0.1, 0.2], _ts=1.0)
             episode.track("robot/state").append(v=[0.01, 0.02], _ts=1.0)
@@ -195,8 +200,9 @@ class TrackBuilder:
             - total: Number of points returned
             - hasMore: Whether more data exists beyond this range
 
-        Example:
-            result = episode.track(name="train_loss").read(start_index=0, limit=100)
+        .. code-block:: python
+
+            result = episode.track("train_loss").read(start_index=0, limit=100)
             for point in result['data']:
                 print(f"Index {point['index']}: {point['data']}")
         """
@@ -235,7 +241,8 @@ class TrackBuilder:
             - total: Number of points returned
             - hasMore: Whether more data exists beyond this range
 
-        Example:
+        .. code-block:: python
+
             # Query last 10 seconds
             t_now = time.time()
             result = episode.track("robot/pose").read_by_time(
@@ -284,8 +291,9 @@ class TrackBuilder:
             - createdAt: Track creation time
             - updatedAt: Last update time
 
-        Example:
-            stats = episode.track(name="train_loss").stats()
+        .. code-block:: python
+
+            stats = episode.track("train_loss").stats()
             print(f"Total points: {stats['totalDataPoints']}")
             print(f"Buffered: {stats['bufferedDataPoints']}, Chunked: {stats['chunkedDataPoints']}")
         """
@@ -309,8 +317,9 @@ class TrackBuilder:
             - totalDataPoints: Total data points
             - createdAt: Creation timestamp
 
-        Example:
-            tracks = episode.track().list_all()
+        .. code-block:: python
+
+            tracks = episode.tracks.list()
             for track in tracks:
                 print(f"{track['name']}: {track['totalDataPoints']} points")
         """

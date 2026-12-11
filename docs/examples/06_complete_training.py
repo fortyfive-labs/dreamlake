@@ -202,7 +202,7 @@ def main():
     print(f"Best validation accuracy: {best_val_acc:.4f} at epoch {best_epoch}")
     print(f"\nAll data saved to: tutorial_data/tutorials/complete-training-demo/")
     print("\nExplore your results:")
-    print("  - Logs: cat tutorial_data/tutorials/complete-training-demo/logs.jsonl")
+    print("  - Logs: cat tutorial_data/tutorials/complete-training-demo/logs/logs.jsonl")
     print("  - Parameters: cat tutorial_data/tutorials/complete-training-demo/parameters.json")
     print("  - Tracks: ls tutorial_data/tutorials/complete-training-demo/tracks/")
     print("  - Files: ls tutorial_data/tutorials/complete-training-demo/files/")

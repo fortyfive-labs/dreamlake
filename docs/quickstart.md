@@ -3,7 +3,7 @@
 ## Installation
 
 ```bash
-pip install dreamlake=={VERSION}
+pip install dreamlake
 ```
 
 ## Local Mode
@@ -14,7 +14,7 @@ pip install dreamlake=={VERSION}
 from dreamlake import Episode
 
 with Episode(prefix="tutorial/my-first-experiment",
-        local_path=".dreamlake") as episode:
+        root=".dreamlake") as episode:
     episode.log("Training started")
     episode.params.set(learning_rate=0.001, batch_size=32, epochs=10)
 
@@ -32,7 +32,7 @@ Data is saved to `.dreamlake/tutorial/my-first-experiment/`:
 └── tutorial/
     └── my-first-experiment/
         ├── logs/logs.jsonl
-        ├── parameters/parameters.json
+        ├── parameters.json
         └── tracks/train/data.msgpack
 ```
 
@@ -47,13 +47,13 @@ from dreamlake import Episode
 
 with Episode(prefix="team-project/my-experiment",
     url="http://your-server:3000",
-    user_name="your-name"
+    root=None
 ) as episode:
     episode.log("Running on remote server")
     episode.params.set(learning_rate=0.001)
 ```
 
-The API is identical — just add `url` and `user_name`.
+Use a saved DreamLake login or set `DREAMLAKE_API_KEY`. Setting both `url` and a local `root` enables hybrid storage.
 
 ## Next Steps
 

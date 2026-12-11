@@ -70,7 +70,7 @@ def main():
     print("\n✓ All logs saved!")
     print("\n" + "=" * 60)
     print("View logs:")
-    print("  cat tutorial_data/tutorials/logging-demo/logs.jsonl")
+    print("  cat tutorial_data/tutorials/logging-demo/logs/logs.jsonl")
     print("=" * 60)
 
 if __name__ == "__main__":

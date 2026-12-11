@@ -10,7 +10,7 @@ Track events and progress with timestamps, levels, and optional metadata.
 from dreamlake import Episode
 
 with Episode(prefix="project/my-experiment",
-        local_path=".dreamlake") as episode:
+        root=".dreamlake") as episode:
     episode.log("Training started")
     episode.log("GPU memory low", level="warn")
     episode.log("Failed to load checkpoint", level="error")
@@ -36,7 +36,7 @@ episode.log(
 :linenos:
 
 with Episode(prefix="ml/mnist-training",
-        local_path=".dreamlake") as episode:
+        root=".dreamlake") as episode:
     episode.log("Starting training")
 
     for epoch in range(10):

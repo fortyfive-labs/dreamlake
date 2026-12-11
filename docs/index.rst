@@ -13,7 +13,7 @@ Python SDK for ML experiment tracking and data storage.
 
    from dreamlake import Episode
 
-   with Episode(prefix="robotics/data-collection", local_path=".dreamlake") as ep:
+   with Episode(prefix="robotics/data-collection", root=".dreamlake") as ep:
        ep.log("Recording started")
        ep.params.set(robot="UR5", frequency=100)
        ep.track("robot/joint_pos").append(q=[0.1, 0.2, 0.3], _ts=1.0)
@@ -33,6 +33,14 @@ Python SDK for ML experiment tracking and data storage.
    files
    cli
    api-client
+   api/modules
+   projects
+   api/projects
+   api/sources
+   api/ownership
+   robot-annotations
+   reconstruction-schema
+   dreamlake-db
    authentication
    sessions
    tmux
@@ -53,6 +61,7 @@ Python SDK for ML experiment tracking and data storage.
    api/annotations
    infrastructure
    vault-import
+   vault-passwords
    vault-key-rotation
    vault-kms
    vault-operations

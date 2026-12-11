@@ -1,68 +1,27 @@
-# Testing
+# Testing the Python SDK
 
-## Running Tests
+From the SDK checkout, install the development extra. The `test/` directory includes Episode and storage fixtures. The `tests/` directory includes API, transport and resource contract tests.
 
 ```bash
-cd dreamlake-py
 uv sync --extra dev
-
-# Local tests only (no server needed)
-uv run pytest test/ -v -m "not url"
-
-# All tests (requires test environment)
-uv run pytest test/ -v
+uv run pytest test/test_basic_session.py tests/test_client_session_transport.py
+uv run pytest test/ tests/ --import-mode=importlib
 ```
 
-## Test Environment
+Use `--import-mode=importlib` when collecting both directories because some modules share a filename. Individual tests can require an optional SDK extra or external service.
 
-Start the test stack:
+## Remote Episode fixtures
 
-```bash
-cd docker
-docker compose -f docker-compose.test.yml up -d
-```
+With `DREAMLAKE_URL` unset, the remote Episode fixture skips its remote cases. To run them, point it at a test server and supply a valid token in `DREAMLAKE_API_KEY`. The fixture checks for a JSON health response with `status: ok`.
 
-This starts MongoDB (port 27018), MinIO (ports 9002/9003), and the DreamLake server (port 3000) — all on non-default ports to avoid conflicts with dev services.
+The workspace's `docker/docker-compose.test.yml` publishes the test server on 3000, MongoDB on 27018 and MinIO on 9002/9003. The default development stack also uses MongoDB port 27018. Run the test stack with its ports available.
 
 ```bash
-# Verify
+# From the DreamLake workspace root
+docker compose -f docker/docker-compose.test.yml up -d
 curl http://localhost:3000/health
-
-# Run all tests
-cd ../dreamlake-py && uv run pytest test/ -v
-
-# Tear down
-cd docker && docker compose -f docker-compose.test.yml down -v
+cd dreamlake-py
+DREAMLAKE_URL=http://localhost:3000 uv run pytest test/test_logging.py
 ```
 
-## Running Specific Tests
-
-```bash
-uv run pytest test/test_files.py -v           # by file
-uv run pytest test/test_logging.py::TestBasicLogging -v  # by class
-uv run pytest test/ -v -m local_only          # by marker
-uv run pytest test/ -v -k "rapid or frequent" # stress tests
-```
-
-## Development Workflow
-
-1. Make changes in `src/dreamlake/`
-2. Run local tests: `uv run pytest test/ -v -m "not url"`
-3. Start test env, run remote tests: `uv run pytest test/ -v -m url`
-4. Run full suite before committing: `uv run pytest test/ -v`
-
-## Troubleshooting
-
-**401 Unauthorized:** JWT secret mismatch between server and SDK. Check `dreamlake-server/.env.test` matches the hardcoded secret in `src/dreamlake/episode.py`.
-
-**500 Internal Server Error:** Check `docker compose -f docker-compose.test.yml logs dreamlake-server --tail 100`.
-
-**Clean reset:**
-
-```bash
-cd docker
-docker compose -f docker-compose.test.yml down -v
-docker compose -f docker-compose.test.yml up -d
-sleep 15
-cd ../dreamlake-py && uv run pytest test/ -v
-```
+A 401 requires a credential accepted by the selected server. SDK clients do not need the server's JWT signing secret. For local-only checks select a local fixture such as `test/test_basic_session.py`.

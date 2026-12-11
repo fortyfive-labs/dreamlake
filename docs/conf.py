@@ -61,6 +61,8 @@ extensions = [
 ]
 
 # MyST parser configuration
+myst_heading_anchors = 4
+
 myst_enable_extensions = [
     "colon_fence",
     "deflist",

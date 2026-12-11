@@ -10,7 +10,7 @@ Track hyperparameters and configuration. Parameters are static key-value pairs s
 from dreamlake import Episode
 
 with Episode(prefix="project/my-experiment",
-        local_path=".dreamlake") as episode:
+        root=".dreamlake") as episode:
     episode.params.set(
         learning_rate=0.001,
         batch_size=32,

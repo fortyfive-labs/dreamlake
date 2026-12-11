@@ -24,10 +24,9 @@ def hyperparameter_search():
 
     for lr, bs in product(learning_rates, batch_sizes):
         with Episode(
-            name=f"search-lr{lr}-bs{bs}",
-            workspace="hyperparameter-search",
+            prefix=f"hyperparameter-search/search-lr{lr}-bs{bs}",
             tags=["grid-search", f"lr-{lr}", f"bs-{bs}"],
-            local_path=".dreamlake"
+            root=".dreamlake"
         ) as episode:
             episode.params.set(learning_rate=lr, batch_size=bs, optimizer="sgd", epochs=10)
             final_accuracy = train_with_config(lr, bs, episode)
@@ -50,8 +49,8 @@ if __name__ == "__main__":
 for i in range(20):
     lr = 10 ** random.uniform(-4, -1)
     bs = random.choice([16, 32, 64, 128])
-    with Episode(name=f"random-{i}", workspace="random-search",
-        local_path=".dreamlake") as episode:
+    with Episode(prefix=f"random-search/random-{i}",
+        root=".dreamlake") as episode:
         episode.params.set(learning_rate=lr, batch_size=bs)
         # ...
 ```
@@ -63,8 +62,8 @@ for i in range(20):
 
 for trial in range(100):
     params = optimizer.suggest()
-    with Episode(name=f"trial-{trial}", workspace="bayes-opt",
-        local_path=".dreamlake") as episode:
+    with Episode(prefix=f"bayes-opt/trial-{trial}",
+        root=".dreamlake") as episode:
         episode.params.set(**params)
         accuracy = train_and_evaluate(params, episode)
         optimizer.register(params, accuracy)

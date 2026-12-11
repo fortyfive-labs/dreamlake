@@ -937,7 +937,7 @@ class Episode:
             data = episode.track("train_loss").read(start_index=0, limit=100)
 
             # Get statistics
-            stats = episode.track(name="train_loss").stats()
+            stats = episode.track("train_loss").stats()
         """
         from .track import TrackBuilder
 

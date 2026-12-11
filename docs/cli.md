@@ -6,7 +6,7 @@ The user-facing CLI is the **standalone DreamLake CLI**, not this package:
 curl -fsSL https://dl.dreamlake.ai/install.sh | bash
 ```
 
-`upload`, `download`, `list`, `create`, `delete`, `update` and `vectorize`
+`upload`, `download`, `list`, `create`, `delete` and `update`
 have been removed from the Python package — install the standalone CLI and
 run them there. This package installs no `dreamlake` console script.
 
@@ -37,7 +37,7 @@ Failure is exit 1 and one JSON line on stdout as well — errors are *not*
 routed to stderr, because the server parses the last non-empty line of
 stdout and treats stderr only as a fallback blob.
 
-```jsonc
+```javascript
 // workflow append-local, success
 {"version": 3, "meta": {"description": "", "stageCount": 2, "nodeCount": 5, "edgeCount": 4}}
 
@@ -49,6 +49,8 @@ stdout and treats stderr only as a fallback blob.
 {"error": "validation", "problems": ["version: must be the literal 1", "..."]}
 {"error": "open_failed", "message": "..."}
 ```
+
+The bundled workflow schema in SDK 0.67.0 predates `presentation.clips`. When `jsonschema` is installed, the writer rejects a spec containing that property, even if the standalone CLI accepts it.
 
 Do not reformat either writer's output, and do not add prints around it.
 
@@ -105,9 +107,8 @@ python -m dreamlake.cli source push ...
 ## Environment variables
 
 ```bash
-export DREAMLAKE_REMOTE="http://localhost:10334"   # API server
+export DREAMLAKE_REMOTE="http://localhost:3001"    # default workspace API server
 export DREAMLAKE_API_KEY="your-jwt-token"
 ```
 
-`--debug` as a global flag points `DREAMLAKE_REMOTE` at the localhost
-default.
+`--debug` as a global flag selects the Python module’s legacy local target, `http://localhost:10334`. Use the explicit remote above for the workspace stack.

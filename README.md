@@ -28,14 +28,14 @@ A simple and flexible SDK for ML experiment tracking and data storage.
 <td>
 
 ```shell
-uv add dreamlake@0.67.0
+uv add dreamlake@0.67.1
 ```
 
 </td>
 <td>
 
 ```shell
-pip install dreamlake==0.67.0
+pip install dreamlake==0.67.1
 ```
 
 </td>
@@ -64,14 +64,13 @@ hostname is being corrected.
 The Python CLI bundled in this package is **deprecated**, and this package
 no longer installs a `dreamlake` console script. Install the standalone
 [DreamLake CLI](https://github.com/dreamlake-ai/dreamlake-cli) instead —
-same commands, flags, and env vars, plus environment switching
-(`dreamlake env use`):
+use `dl --help` for its commands and `dl auth env use <name>` to switch environments:
 
 ```shell
 curl -fsSL https://dl.dreamlake.ai/install.sh | bash
 ```
 
-`upload`, `download`, `list`, `create`, `delete`, `update` and `vectorize`
+`upload`, `download`, `list`, `create`, `delete` and `update`
 have been **removed** from this package; they live in the standalone CLI.
 What is still here, reachable through `python -m dreamlake.cli`:
 
@@ -125,10 +124,9 @@ not registered in `[project.scripts]`, on purpose: the `dreamlake` name on
 from dreamlake import Episode
 
 with Episode(
-    name="my-experiment",
-    workspace="my-workspace",
-    remote="https://cu3thurmv3.us-east-1.awsapprunner.com",
-    api_key="your-jwt-token"
+    prefix="my-workspace/my-experiment",
+    url="https://api.dreamlake.ai",
+    root=None
 ) as episode:
     print(f"Episode ID: {episode.id}")
 ```
@@ -139,9 +137,8 @@ with Episode(
 from dreamlake import Episode
 
 with Episode(
-    name="my-experiment",
-    workspace="my-workspace",
-    local_path=".dreamlake"
+    prefix="my-workspace/my-experiment",
+    root=".dreamlake"
 ) as episode:
     pass  # Your code here
 ```

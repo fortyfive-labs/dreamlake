@@ -117,8 +117,7 @@ Rules the order implies:
 - **There is no index-build step.** Vector indexes are maintained on append —
   `search()` works the moment `embed`/`add_search_vectors` returns, and
   finds whatever exists so far.
-- Platform credentials live ~12 h per handle; for longer sessions call
-  `VideoAnnotation.open(name)` again.
+- The SDK requests a 12-hour lease. Delegated or chained STS sessions last at most one hour. Call `ann.reload()` to refresh an open platform handle.
 
 ## Function reference
 
@@ -419,7 +418,7 @@ CLI's `schema.ts`):
 One JSON row per episode (one track rather than many scalars, so listing a
 annotation is a single column read):
 
-```jsonc
+```javascript
 {
   "episode_id": "Ceramics",          // stable id — key your pipeline off this, not gid
   "task": "throw a ceramic bowl",    // only if passed via meta=
@@ -520,7 +519,7 @@ holds the document.
 
 ### `joints_pose`
 
-```jsonc
+```javascript
 {
   "width": 1920, "height": 1080,   // REQUIRED: pixel space (original video, upright)
   "src_fps": 29.987,               // REQUIRED: true rate; frame k renders at k/src_fps
@@ -540,7 +539,7 @@ full body, or a manipulator arm all fit.
 
 ### `subtasks`
 
-```jsonc
+```javascript
 {
   "task": "wash the dishes",           // optional, NOT copied to episode meta — pass meta={"task": ...}
   "labeled_subtasks": [                // REQUIRED; gaps are fine
@@ -598,9 +597,9 @@ npx http-server /data/annotations/wash-the-dishes -p 8791 --cors
 open 'http://localhost:3000/annotation-debug?space=http://localhost:8791/refs/main'
 ```
 
-The TypeScript CLI reads and writes the same annotations
-(`dreamlake dataset ls|info`) — same schema contract
-(`dreamlake-cli src/cli/dataset/schema.ts`; change one, change both).
+Use `dl annotation list --namespace <slug>` to browse catalog entries and
+`dl annotation get <name> --namespace <slug>` to inspect one. Use the Python
+annotation handle to read or write episode tracks and labels.
 
 ## Constraints worth knowing up front
 
