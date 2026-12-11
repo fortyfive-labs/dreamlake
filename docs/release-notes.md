@@ -1,5 +1,9 @@
 # Release notes
 
+## 0.67.1
+
+Updated SDK examples and API documentation. The Python compatibility CLI now points users of removed command groups to the standalone CLI help.
+
 ## 0.67.0
 
 Mount and list Project Sources through `client.projects`. A folder or Bindr
