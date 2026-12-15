@@ -2,7 +2,7 @@
 
 A profile selects your account and server. A namespace selects the workspace
 used by resource paths without an explicit namespace. You can use `fortyfive`
-and `dyna-robotics` with one account if that account belongs to both
+and `acme-robotics` with one account if that account belongs to both
 organizations. Selecting a namespace never grants membership or switches identity.
 
 Python 0.57.0 shares profiles with the standalone DreamLake CLI:
@@ -16,7 +16,7 @@ auth.status(verify=True)        # Verify identity with the server
 auth.switch("work")             # Select a previously saved profile
 auth.namespaces()               # Personal namespace + organization memberships
 auth.set_default_namespace("fortyfive")
-auth.set_default_namespace("dyna-robotics")
+auth.set_default_namespace("acme-robotics")
 auth.clear_default_namespace()  # Return to personal namespace fallback
 ```
 
@@ -83,7 +83,7 @@ A repository can select its workspace directly in `.dreamrc`:
 
 ```yaml
 # Robotics project
-namespace: dyna-robotics
+namespace: acme-robotics
 ```
 
 Only the top-level namespace is used for this selection. Credentials, server
@@ -95,8 +95,8 @@ from dreamlake.auth import Auth
 
 auth = Auth(cwd="/path/to/repository")
 auth.set_default_namespace("fortyfive", scope="global")
-auth.set_default_namespace("dyna-robotics", scope="local")
-assert auth.get_namespace() == "dyna-robotics"
+auth.set_default_namespace("acme-robotics", scope="local")
+assert auth.get_namespace() == "acme-robotics"
 assert auth.get_namespace(scope="global") == "fortyfive"
 status = auth.status(verify=True)
 # status["namespaceSource"] == "local"
