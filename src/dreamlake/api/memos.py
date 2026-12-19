@@ -1431,6 +1431,20 @@ def list_memos(
     return [_ref(row, namespace) for row in r.json().get("notes", [])]
 
 
+_MEMO_SEARCH = "/memos/search"
+
+
+def _memo_search(http: Any, params: dict[str, Any]) -> Any:
+    """``GET /memos/search``, the one Memo search route for every SDK caller.
+
+    ``namespace`` alone selects that namespace's Memo rows; ``resultType="hit"``
+    selects body hits; ``scope="all"`` selects every readable namespace. The
+    catalog listing (``/namespaces/<slug>/notes``) is not search and takes no
+    ``q``. ``None`` values are dropped; httpx encodes the rest.
+    """
+    return http.get(_MEMO_SEARCH, params={k: v for k, v in params.items() if v is not None})
+
+
 def search_memos(
     query: str,
     *,
@@ -1464,11 +1478,16 @@ def search_memos(
     `shared_with_me()` for notes other people sent you.
     """
     c = client or get_client()
+    # MemoRef carries metadata and `.matches` only, so only snippets are asked
+    # for; projects and bindrs would be fetched and dropped.
     with c.http() as http:
-        r = http.get(
-            f"/namespaces/{_seg(namespace)}/notes",
-            params={"q": query, "limit": limit, "includeArchived": str(include_archived).lower()},
-        )
+        r = _memo_search(http, {
+            "namespace": namespace,
+            "q": query,
+            "limit": limit,
+            "includeArchived": str(include_archived).lower(),
+            "include": "snippets",
+        })
     _raise_for(r, f"search memos in {namespace}")
     return [_ref(row, namespace) for row in r.json().get("notes", [])]
 
@@ -1519,7 +1538,8 @@ def grep_memos(
     occurrence.
     """
     c = client or get_client()
-    params: dict[str, Any] = {"limit": min(limit, 200), "context": context,
+    params: dict[str, Any] = {"resultType": "hit", "namespace": namespace,
+                              "limit": min(limit, 200), "context": context,
                               "includeArchived": str(include_archived).lower()}
     if query is not None:
         params["q"] = query
@@ -1550,7 +1570,7 @@ def grep_memos(
         if next_cursor:
             page_params["cursor"] = next_cursor
         with c.http() as http:
-            r = http.get(f"/namespaces/{_seg(namespace)}/notes/search", params=page_params)
+            r = _memo_search(http, page_params)
         _raise_for(r, f"search memos in {namespace}")
         d = r.json()
 

@@ -1,5 +1,13 @@
 # Release notes
 
+## 0.68.0 — Unified Memo search (breaking)
+
+`search_memos` and `grep_memos` call the unified `GET /memos/search`
+(`namespace=` rows with `include=snippets`; `resultType=hit&namespace=` hits).
+The removed search routes are not used and there is no fallback, so this
+release requires a server that serves `/memos/search`. `list_memos` stays on
+the catalog listing. Function signatures and results are unchanged.
+
 ## 0.67.1
 
 Updated SDK examples and API documentation. The Python compatibility CLI now points users of removed command groups to the standalone CLI help.

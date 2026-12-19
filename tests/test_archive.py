@@ -57,6 +57,11 @@ def test_catalog_and_search_preserve_filter_and_legacy_metadata(include, search)
     def handler(req):
         assert req.url.params["includeArchived"] == str(include).lower()
         assert req.url.params.get("q") == ("draft" if search else None)
+        if search:
+            assert req.url.path == "/memos/search"
+            assert req.url.params["namespace"] == "ns"
+        else:
+            assert req.url.path == "/namespaces/ns/notes"
         return httpx.Response(200, json={"notes": [{"id": NOTE, "archivedAt": STAMP}, {"id": "legacy"}]})
     c = client(handler)
     refs = dl.search_notes("draft", namespace="ns", include_archived=include, client=c) if search else dl.list_notes("ns", include_archived=include, client=c)
@@ -130,7 +135,7 @@ def test_grep_cursor_shared_and_descendants_keep_archive_filter(include):
     def handler(req):
         calls.append(req)
         assert req.url.params["includeArchived"] == str(include).lower()
-        if req.url.path.endswith("/notes/search"):
+        if req.url.path == "/memos/search" and req.url.params.get("resultType") == "hit":
             if not req.url.params.get("cursor"):
                 return httpx.Response(200, json={"hits": [], "nextCursor": "page-two"})
             assert req.url.params["cursor"] == "page-two"

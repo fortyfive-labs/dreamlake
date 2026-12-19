@@ -83,7 +83,7 @@ class Server:
         if "/sections/" in path and request.method == "DELETE":
             self.etag = ETAG2
             return httpx.Response(200, json={"etag": ETAG2, "sizeBytes": 10})
-        if path.endswith("/notes") and request.method == "GET":
+        if (path.endswith("/notes") and "q" not in request.url.params or path == "/memos/search") and request.method == "GET":
             return httpx.Response(
                 200,
                 json={
@@ -364,8 +364,15 @@ class TestLookup:
         assert got[0].namespace == "acme"
 
     def test_search_passes_the_query_through(self, server):
-        search_notes("design", namespace="acme", client=server.client())
-        assert server.calls[-1].url.params["q"] == "design"
+        got = search_notes("design & co", namespace="acme", client=server.client())
+        url = server.calls[-1].url
+        assert url.path == "/memos/search"
+        assert url.params["q"] == "design & co"
+        assert url.params["namespace"] == "acme"
+        # MemoRef needs metadata and matches only.
+        assert url.params["include"] == "snippets"
+        assert "scope" not in url.params and "resultType" not in url.params
+        assert got[0].matches[0].anchor == "install"
 
     def test_shared_with_me_carries_the_owner(self, server):
         got = shared_with_me(client=server.client())
