@@ -1,5 +1,15 @@
 # Release notes
 
+## 0.69.0 — Artifact search
+
+New `Artifacts.search(namespace, query, ...)` returns one page of artifact
+metadata from `GET /artifacts/search`: a case-insensitive match in the title,
+artifactId or a tag. `scope="me"` covers your own artifacts plus those shared
+with you, and `deleted=True` reads the Trash (namespace members only). Pass
+`nextCursor` back as `cursor` for the next page; `count="none"` skips the total.
+It needs a server that serves `/artifacts/search`. Existing artifact methods
+are unchanged.
+
 ## 0.68.0 — Unified Memo search (breaking)
 
 `search_memos` and `grep_memos` call the unified `GET /memos/search`
