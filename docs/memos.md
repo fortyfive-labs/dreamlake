@@ -33,6 +33,12 @@ Collection operations are `dl.memos.list(namespace="team")` and
 `memo`, `create_memo`, `list_memos`, `search_memos`, and `grep_memos` from either
 `dreamlake` or `dreamlake.api.memos`.
 
+`search_memos` and `grep_memos` call the unified `GET /memos/search`
+(`namespace=` for Memo rows with `include=snippets`, since `MemoRef` carries
+metadata and `.matches` only; `resultType=hit&namespace=` for body hits).
+`list_memos` stays on the catalog listing and sends no query. A server without
+`/memos/search` is not supported; the removed search routes are not used.
+
 ## Phased compatibility
 
 `dl.notes`, `client.notes`, `Note`, and the old function names remain aliases.

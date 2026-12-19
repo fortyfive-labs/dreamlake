@@ -26,6 +26,8 @@ class FakeHttp:
         return False
 
     def get(self, url, params=None):
+        # Only the unified hit search answers; a removed route would be a bug.
+        assert url == "/memos/search", url
         self._captured.append(dict(params or {}))
         page = self._pages.pop(0)
         return httpx.Response(200, json=page, request=httpx.Request("GET", url))
@@ -72,6 +74,18 @@ def page(hits, cursor=None, **over):
     }
     p.update(over)
     return p
+
+
+def test_every_page_uses_the_unified_hit_search_for_the_namespace():
+    c = FakeClient([page([hit_row(1)], cursor="c1"), page([hit_row(2)])])
+    grep_notes("a&b=c #d", namespace="acme team", limit=5, client=c)
+    assert len(c.captured) == 2
+    for sent in c.captured:
+        assert sent["resultType"] == "hit"
+        assert sent["namespace"] == "acme team"
+        assert sent["q"] == "a&b=c #d"
+        assert "scope" not in sent
+    assert c.captured[1]["cursor"] == "c1"
 
 
 def test_returns_hits_with_every_coordinate():
