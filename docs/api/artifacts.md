@@ -27,6 +27,33 @@ The importable Python CLI also accepts `--visibility unlisted` on
 `python -m dreamlake.cli artifact push`. The standalone CLI supports both push
 and `dreamlake artifact visibility report unlisted` starting with 0.104.8.
 
+## Search artifacts
+
+`search` reads one page of artifact metadata from `GET /artifacts/search`
+instead of downloading the whole catalog. It matches the query,
+case-insensitively, inside the title, artifact ID or a tag; it does not search
+descriptions or content.
+
+```python
+page = client.artifacts.search("my-team", "dashboard", limit=20)
+for row in page["artifacts"]:
+    print(row["artifactId"], row["title"])
+if page["hasMore"]:
+    page = client.artifacts.search("my-team", "dashboard", limit=20,
+                                   cursor=page["nextCursor"])
+
+mine = client.artifacts.search(scope="me", query="report")   # yours + shared with you
+trash = client.artifacts.search("my-team", deleted=True)      # members only
+```
+
+Outside your own namespaces only public artifacts are returned, the same as the
+catalog. Options: `kind`, `person` (`created`, `contributed`), `sort`
+(`recent`, `oldest`, `versions`, `name-az`, `name-za`), `limit` (1–200, server
+default 50), `count="none"` to skip the exact total, and `include` (`cover`,
+`facets`). Presigned cover URLs are returned only with `include=["cover"]`.
+Invalid arguments raise `ValueError` before any request; a refused request
+raises `ArtifactError`. It needs a server that serves `/artifacts/search`.
+
 ## Share only the most recent version
 
 Python 0.42.1 adds a metadata-only policy setter:
