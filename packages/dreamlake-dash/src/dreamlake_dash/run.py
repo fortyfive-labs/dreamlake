@@ -149,7 +149,7 @@ class RUN:
   project = "{user}/scratch"  # default project name
 
   prefix: str = (
-    EnvVar @ "DREAMLAKE_EXPERIMENT_PREFIX" @ "ML_DASH_PREFIX" | "{project}/{now:%Y/%m-%d}/{path_stem}/{job_name}"
+    EnvVar @ "DREAMLAKE_RUN_PREFIX" @ "ML_DASH_PREFIX" | "{project}/{now:%Y/%m-%d}/{path_stem}/{job_name}"
   )
   """Full experiment path: {owner}/{project}/path.../[name]"""
 
