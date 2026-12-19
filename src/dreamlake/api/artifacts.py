@@ -9,6 +9,10 @@ if TYPE_CHECKING:
     from ._client import DreamLakeClient
 
 ArtifactVisibility = Literal["private", "public", "unlisted"]
+ArtifactSearchSort = Literal["recent", "oldest", "versions", "name-az", "name-za"]
+_SEARCH_PATH = "/artifacts/search"
+_SORTS = ("recent", "oldest", "versions", "name-az", "name-za")
+_INCLUDES = ("cover", "facets")
 
 
 class ArtifactError(Exception):
@@ -55,6 +59,76 @@ class Artifacts:
     def list(self, namespace: str) -> dict[str, Any]:
         """List the caller-visible catalog; members retain their unlisted artifacts."""
         return self._request(namespace)
+
+    def search(self, namespace: str | None = None, query: str = "", *,
+               scope: Literal["namespace", "me"] = "namespace",
+               kind: str | None = None,
+               person: Literal["everyone", "created", "contributed"] = "everyone",
+               sort: ArtifactSearchSort = "recent",
+               limit: int | None = None,
+               cursor: str | None = None,
+               deleted: bool = False,
+               count: Literal["exact", "none"] = "exact",
+               include: tuple[str, ...] | list[str] = ()) -> dict[str, Any]:
+        """One page of artifact metadata: ``GET /artifacts/search``.
+
+        Matches ``query`` case-insensitively inside the title, artifactId or a
+        tag (never descriptions or content). ``scope="namespace"`` reads one
+        namespace with the catalog's own visibility; ``scope="me"`` reads your
+        artifacts plus those shared with you, optionally narrowed to one owner
+        ``namespace``. ``deleted=True`` reads the Trash (namespace members only).
+        Returns ``{"artifacts", "hasMore", "nextCursor", "total"?, "facets"?}``;
+        pass ``nextCursor`` back as ``cursor`` for the next page. No presigned
+        cover URLs unless ``include`` has ``"cover"``.
+        """
+        if scope not in ("namespace", "me"):
+            raise ValueError("scope must be namespace or me")
+        slug = namespace.lstrip("@") if isinstance(namespace, str) and namespace else None
+        if scope == "namespace" and not slug:
+            raise ValueError("namespace is required unless scope is me")
+        if slug is not None:
+            _segment(slug)
+        if scope == "me" and deleted:
+            raise ValueError("deleted (the Trash) needs scope namespace")
+        if not isinstance(query, str) or len(query.strip()) > 200:
+            raise ValueError("query must be a string of at most 200 characters")
+        if limit is not None and (isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 200):
+            raise ValueError("limit must be an integer from 1 to 200")
+        if cursor is not None and not re.fullmatch(r"[0-9]{1,9}", str(cursor)):
+            raise ValueError("cursor must be the decimal nextCursor of a previous page")
+        if sort not in _SORTS:
+            raise ValueError(f"sort must be one of {', '.join(_SORTS)}")
+        if person not in ("everyone", "created", "contributed"):
+            raise ValueError("person must be everyone, created or contributed")
+        if count not in ("exact", "none"):
+            raise ValueError("count must be exact or none")
+        includes = list(dict.fromkeys(include))
+        if any(item not in _INCLUDES for item in includes):
+            raise ValueError("include takes cover and/or facets")
+        params = {
+            "scope": "me" if scope == "me" else None,
+            "namespace": slug,
+            "q": query.strip() or None,
+            "deleted": "true" if deleted else None,
+            "kind": kind or None,
+            "person": None if person == "everyone" else person,
+            "sort": None if sort == "recent" else sort,
+            "limit": limit,
+            "cursor": cursor,
+            "count": "none" if count == "none" else None,
+            "include": ",".join(includes) or None,
+        }
+        with self.client.http() as http:
+            response = http.get(_SEARCH_PATH, params={k: v for k, v in params.items() if v is not None})
+        if not response.is_success:
+            raise ArtifactError(response.status_code, "ARTIFACT_SEARCH_FAILED")
+        try:
+            body = response.json()
+        except ValueError:
+            raise ArtifactError(response.status_code, "INVALID_ARTIFACT_RESPONSE") from None
+        if not isinstance(body, dict) or not isinstance(body.get("artifacts"), list):
+            raise ArtifactError(response.status_code, "INVALID_ARTIFACT_RESPONSE")
+        return body
 
     def get(self, namespace: str, artifact: str) -> dict[str, Any]:
         """Read one artifact's catalog metadata without altering sharing."""

@@ -144,3 +144,51 @@ def test_latest_only_uncertain_write_is_not_retried():
 def test_python_push_accepts_latest_only_flags(flag, tmp_path, capsys):
     assert cmd_push([str(tmp_path / 'missing.html'), flag]) == 1
     assert 'file not found' in capsys.readouterr().err
+
+
+def test_search_asks_the_search_route_for_one_page_with_defaults_omitted():
+    calls = []
+
+    def serve(request):
+        calls.append(request)
+        assert request.url.path == "/artifacts/search"
+        return httpx.Response(200, json={"artifacts": [{"artifactId": "report"}],
+                                         "hasMore": True, "nextCursor": "20"})
+
+    artifacts = api(serve)
+    page = artifacts.search("@team", "  dash & co ", limit=20, kind="html", count="none")
+    assert page["nextCursor"] == "20"
+    assert dict(calls[0].url.params) == {"namespace": "team", "q": "dash & co", "kind": "html",
+                                          "limit": "20", "count": "none"}
+    artifacts.search(scope="me", cursor="20", include=["cover", "facets", "cover"],
+                     sort="name-az", person="created")
+    assert dict(calls[1].url.params) == {"scope": "me", "person": "created", "sort": "name-az",
+                                          "cursor": "20", "include": "cover,facets"}
+    artifacts.search("team", deleted=True)
+    assert dict(calls[2].url.params) == {"namespace": "team", "deleted": "true"}
+
+
+@pytest.mark.parametrize("kwargs", [
+    {},
+    {"namespace": "team", "cursor": "next"},
+    {"namespace": "team", "limit": 0},
+    {"namespace": "team", "limit": 201},
+    {"namespace": "team", "query": "x" * 201},
+    {"namespace": "team", "sort": "newest"},
+    {"namespace": "team", "include": ["body"]},
+    {"scope": "me", "deleted": True},
+    {"scope": "all"},
+    {"namespace": "../team"},
+])
+def test_invalid_search_fails_without_network(kwargs):
+    def unexpected(request):
+        raise AssertionError("unexpected request")
+
+    with pytest.raises(ValueError):
+        api(unexpected).search(**kwargs)
+
+
+@pytest.mark.parametrize("status,body", [(401, {}), (403, {}), (200, {"rows": []})])
+def test_search_errors_raise(status, body):
+    with pytest.raises(ArtifactError):
+        api(lambda request: httpx.Response(status, json=body)).search("team", "x")
