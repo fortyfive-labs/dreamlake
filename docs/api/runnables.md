@@ -171,12 +171,14 @@ Inspection requires current Runnable read permission. Historical inspection
 does not establish that the target is still available.
 
 ```python
+import os
 from dreamlake.api.runnable_policies import RunnableOwnerPolicy
 
+policy_revision = os.environ["POLICY_REVISION"]
 policies = client.runnables.policies("acme", "recipes.process")
 pinned = client.runnables.policy("acme", "recipes.process", policy_revision)
 checked = client.runnables.check_policy_inputs(
-    "acme", "recipes.process", policy_revision, {"repeats": 2},
+    "acme", "recipes.process", policy_revision, {"piles": ["9-101"], "repeats": 2},
 )
 # Only when registering an explicitly reviewed document:
 document: RunnableOwnerPolicy = pinned["policy"]
@@ -185,7 +187,9 @@ registered = client.runnables.register_policy(
 )
 ```
 
-Use the complete lowercase revision from a reviewed record. There is no mutable
+Set `POLICY_REVISION` to the complete lowercase revision of a reviewed policy
+whose input contract accepts the example's `piles` and `repeats` fields.
+There is no mutable
 `latest` selection or prefix lookup. Listing returns `{"policies": [...]}` with
 at most 200 records, newest first; exact reads can retrieve older retained
 revisions. Keep the returned `canonical` string when recording identity.

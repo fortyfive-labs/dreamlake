@@ -166,9 +166,24 @@ def test_published_examples_execute_through_the_client_contract(monkeypatch):
     requests = []
     binding_vector = json.loads((Path(__file__).parent / "fixtures/runnable_execution.json").read_text())
     binding_record = {"executionDigest": binding_vector["executionDigest"], "binding": binding_vector["value"]}
+    policy_vector = json.loads((Path(__file__).parent / "fixtures/runnable_policy_vectors.json").read_text())["policy"]
+    policy_record = {"revision": policy_vector["revision"], "canonical": policy_vector["canonical"], "policy": policy_vector["value"]}
 
     def serve(request):
         requests.append(request)
+        if "/policies" in request.url.path:
+            base = "/namespaces/acme/runnables/recipes.process/policies"
+            if request.url.path.endswith("/check-inputs"):
+                assert request.method == "POST"
+                assert request.url.path == base + "/" + policy_record["revision"] + "/check-inputs"
+                assert json.loads(request.content) == {"inputs": {"piles": ["9-101"], "repeats": 2}}
+                return httpx.Response(200, json={"valid": True, "inputBytes": 31})
+            if request.method == "POST":
+                assert request.url.path == base
+                assert json.loads(request.content) == {"policy": policy_record["policy"], "revision": policy_record["revision"]}
+            else:
+                assert request.url.path in {base, base + "/" + policy_record["revision"]}
+            return httpx.Response(200, json={"policies": [policy_record]} if request.method == "GET" and request.url.path == base else policy_record)
         if "/executions" in request.url.path:
             if request.method == "POST":
                 assert json.loads(request.content) == {"binding": binding_record["binding"], "executionDigest": binding_record["executionDigest"]}
@@ -206,12 +221,15 @@ def test_published_examples_execute_through_the_client_contract(monkeypatch):
     for key in ["INSTRUCTION_NOTE_ID", "STYLE_NOTE_ID", "SKILLS_FOLDER_ID"]:
         monkeypatch.setenv(key, "000000000000000000000001")
     monkeypatch.setenv("EXECUTION_DIGEST", binding_record["executionDigest"])
+    monkeypatch.setenv("POLICY_REVISION", policy_record["revision"])
     document = Path(__file__).parents[1] / "docs/api/runnables.md"
     snippets = re.findall(r"```python\n(.*?)\n```", document.read_text(), re.DOTALL)
-    assert len(snippets) == 5
+    assert len(snippets) == 6
     scope = {}
     for snippet in snippets:
         exec(compile(snippet, str(document), "exec"), scope)
     assert len(saved) == 2
     assert scope["restored"]["archivedAt"] is None
+    assert scope["registered"] == policy_record
+    assert scope["checked"] == {"valid": True, "inputBytes": 31}
     assert all(request.url.host == "fixture.test" for request in requests)
