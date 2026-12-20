@@ -6,6 +6,48 @@ start a session. Available in [Python 0.40.0](https://pypi.org/project/dreamlake
 with the deployed runnable-content and archival backend. Older installed
 versions may not expose `client.runnables`.
 
+## Immutable execution bindings
+
+Requires Python SDK **0.70.0** or newer. These methods use existing backend
+routes; check the installed SDK before using them. A UDF source version identifies one
+module. An execution binding pins its complete archive, repository snapshot,
+entrypoint, locked runtime and runner. An invocation/attempt is separate.
+
+```python
+import os
+from dreamlake import DreamLakeClient
+
+client = DreamLakeClient()
+digest = os.environ["EXECUTION_DIGEST"]  # Full digest returned by an earlier bind.
+bindings = client.runnables.execution_bindings("acme", "recipes.process")
+pinned = client.runnables.execution_binding("acme", "recipes.process", digest)
+# Only when asked to register this already-prepared binding:
+stored = client.runnables.register_execution(
+    "acme", "recipes.process", pinned["binding"], execution_digest=digest,
+)
+assert stored["executionDigest"] == pinned["executionDigest"]
+```
+
+`execution_bindings` reads `GET /namespaces/{namespace}/runnables/{id}/executions`
+and returns `{"executions": [...]}`: at most 200 records, newest first, without
+pagination. It is not a complete history. `execution_binding` reads the exact
+full lowercase digest at `/executions/{digest}`, including older bindings not
+in the listing. No method selects a mutable latest pin.
+
+`register_execution` sends `POST /executions` with `binding` and an optional
+`executionDigest`. The server validates references and computes the canonical
+digest. Identical content reuses its immutable record; a different binding
+creates a different digest. An optional expected digest must match. The typed
+`RunnableExecutionRecord` preserves `canonical`, `binding`, IDs and creation
+time; `RunnableExecutionBinding` describes the stored contract.
+
+These methods do not upload code, install a runtime, launch work or retry a
+mutation. Server refusals remain `RunnableError` with their status/code. Reads
+require existing Runnable read authority and include private binding metadata;
+they are not partner run-only access. Registration retains its existing server
+permissions. For actual execution and receipts use the documented
+[bound execution workflow](https://cli.dreamlake.ai/bound-execution).
+
 ## Inline instructions
 
 ```python

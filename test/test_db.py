@@ -305,8 +305,10 @@ class TestCreatePlatformFlow:
             _platform.create_annotation("robo-set", object(), schema_type="robot")
         assert fake_dreamdb["create"] == []
 
-    def test_not_authenticated(self, monkeypatch, fake_dreamdb):
+    def test_not_authenticated(self, monkeypatch, fake_dreamdb, tmp_path):
         monkeypatch.delenv("DREAMLAKE_API_KEY", raising=False)
+        # A developer's active CLI projection must not supply this test's token.
+        monkeypatch.setattr("dreamlake.config.config.config_dir", tmp_path)
 
         class NoToken:
             def load(self, key):
