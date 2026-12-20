@@ -572,7 +572,7 @@ class TestPicksUpTheCliLogin:
     pointing at the cause.
     """
 
-    def test_the_storage_key_matches_the_one_login_writes(self, monkeypatch):
+    def test_the_storage_key_matches_the_one_login_writes(self, monkeypatch, tmp_path):
         from unittest.mock import Mock
 
         login_src = Path(__file__).parent.parent / "src/dreamlake/cli_commands/login.py"
@@ -580,6 +580,8 @@ class TestPicksUpTheCliLogin:
         storage = Mock()
         storage.load.return_value = "saved-login-token"
         monkeypatch.delenv("DREAMLAKE_API_KEY", raising=False)
+        # Exercise secure storage without an ambient CLI token taking precedence.
+        monkeypatch.setattr("dreamlake.config.config.config_dir", tmp_path)
         monkeypatch.setattr("dreamlake.auth.token_storage.get_token_storage", lambda: storage)
 
         assert DreamLakeClient()._token == "saved-login-token"

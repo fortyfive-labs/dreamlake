@@ -74,6 +74,86 @@ class RunnableDeleteResult(TypedDict):
     success: bool
 
 
+class ExecutionNamespace(TypedDict):
+    id: str
+
+
+class ExecutionUdf(TypedDict):
+    runnableId: str
+    name: str
+    versionId: str
+    version: str
+    sourceFile: str
+    entrypoint: str
+    archivePath: str
+
+
+class ExecutionRepo(TypedDict):
+    id: str
+    remote: str
+
+
+class ExecutionArchive(TypedDict):
+    sha256: str
+    format: Literal["dreamrc-mounts"]
+
+
+class ExecutionControlPlane(TypedDict):
+    origin: str
+    namespace: str
+    codeRepoId: str
+    commit: str
+    archiveKey: str
+    storageName: str
+
+
+class ExecutionRuntime(TypedDict):
+    environment: Literal["uv-sync-locked-v1"]
+    implementation: Literal["CPython"]
+    pythonVersion: str
+    projectPath: str
+    lockSha256: str
+    pyprojectSha256: str
+
+
+class ExecutionRunner(TypedDict):
+    protocol: Literal["dreamlake-bound-udf-v1"]
+
+
+class RunnableExecutionBinding(TypedDict):
+    """Existing immutable binding contract; contents are validated by the server."""
+    protocol: Literal["dreamlake-execution-binding-v1"]
+    namespace: ExecutionNamespace
+    udf: ExecutionUdf
+    repo: ExecutionRepo
+    repoSnapshot: ExecutionNamespace
+    archive: ExecutionArchive
+    controlPlane: ExecutionControlPlane
+    runtime: ExecutionRuntime
+    runner: ExecutionRunner
+
+
+class RunnableExecutionRecord(TypedDict):
+    id: str
+    namespaceId: str
+    runnableId: str
+    executionDigest: str
+    canonical: str
+    binding: RunnableExecutionBinding
+    createdAt: str
+
+
+class RunnableExecutionList(TypedDict):
+    executions: list[RunnableExecutionRecord]
+
+
+def _execution_digest(value: str) -> str:
+    import re
+    if not isinstance(value, str) or not re.fullmatch(r"[a-f0-9]{64}", value):
+        raise ValueError("Use the full lowercase execution digest")
+    return value
+
+
 class RunnableError(Exception):
     """A server refusal, exposing the status and error code without its body."""
 
@@ -197,6 +277,36 @@ class Runnables:
     def delete(self, namespace: str, runnable: str) -> RunnableDeleteResult | None:
         """Soft-delete and remove project filings; immutable versions are retained."""
         return cast(RunnableDeleteResult | None, self._request(namespace, "DELETE", runnable=runnable))
+
+    def execution_bindings(self, namespace: str, runnable: str) -> RunnableExecutionList:
+        """Read at most 200 bindings, newest first; not a paginated complete history.
+
+        Requires current Runnable read access. Includes private binding metadata;
+        this is not a caller-safe projection for a run-only partner.
+        """
+        return cast(RunnableExecutionList, self._request(
+            namespace, runnable=runnable, suffix="/executions"))
+
+    def execution_binding(self, namespace: str, runnable: str,
+                          execution_digest: str) -> RunnableExecutionRecord:
+        """Read one exact binding. Never submits or resolves a mutable latest pin."""
+        return cast(RunnableExecutionRecord, self._request(
+            namespace, runnable=runnable, suffix="/executions/" + _execution_digest(execution_digest)))
+
+    def register_execution(self, namespace: str, runnable: str,
+                           binding: RunnableExecutionBinding, *,
+                           execution_digest: str | None = None) -> RunnableExecutionRecord:
+        """Register existing snapshot/runtime references, without upload or execution.
+
+        The server validates references and computes the canonical digest. An
+        optional expected digest must match. Identical content reuses its record;
+        changed content creates a new binding. No automatic mutation retry.
+        """
+        payload: dict[str, Any] = {"binding": binding}
+        if execution_digest is not None:
+            payload["executionDigest"] = _execution_digest(execution_digest)
+        return cast(RunnableExecutionRecord, self._request(
+            namespace, "POST", runnable=runnable, suffix="/executions", payload=payload))
 
     def archive(self, namespace: str, runnable: str, *, expected_updated_at: str | None = None) -> Runnable:
         """Hide from the default catalog without changing instructions or filings."""

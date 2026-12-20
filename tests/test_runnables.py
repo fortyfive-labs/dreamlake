@@ -164,9 +164,15 @@ def test_published_examples_execute_through_the_client_contract(monkeypatch):
     saved = {}
     releases = {}
     requests = []
+    binding_vector = json.loads((Path(__file__).parent / "fixtures/runnable_execution.json").read_text())
+    binding_record = {"executionDigest": binding_vector["executionDigest"], "binding": binding_vector["value"]}
 
     def serve(request):
         requests.append(request)
+        if "/executions" in request.url.path:
+            if request.method == "POST":
+                assert json.loads(request.content) == {"binding": binding_record["binding"], "executionDigest": binding_record["executionDigest"]}
+            return httpx.Response(200, json={"executions": [binding_record]} if request.method == "GET" and request.url.path.endswith("/executions") else binding_record)
         if "/definition-versions" in request.url.path:
             prefix, suffix = request.url.path.split("/definition-versions")
             item = saved[prefix.rsplit("/", 1)[1]]
@@ -199,9 +205,10 @@ def test_published_examples_execute_through_the_client_contract(monkeypatch):
     monkeypatch.setattr(dreamlake, "DreamLakeClient", lambda: client)
     for key in ["INSTRUCTION_NOTE_ID", "STYLE_NOTE_ID", "SKILLS_FOLDER_ID"]:
         monkeypatch.setenv(key, "000000000000000000000001")
+    monkeypatch.setenv("EXECUTION_DIGEST", binding_record["executionDigest"])
     document = Path(__file__).parents[1] / "docs/api/runnables.md"
     snippets = re.findall(r"```python\n(.*?)\n```", document.read_text(), re.DOTALL)
-    assert len(snippets) == 4
+    assert len(snippets) == 5
     scope = {}
     for snippet in snippets:
         exec(compile(snippet, str(document), "exec"), scope)

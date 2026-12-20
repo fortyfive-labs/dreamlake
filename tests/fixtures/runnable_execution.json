@@ -1,0 +1,48 @@
+{
+  "value": {
+    "protocol": "dreamlake-execution-binding-v1",
+    "namespace": {
+      "id": "111111111111111111111111"
+    },
+    "udf": {
+      "runnableId": "222222222222222222222222",
+      "name": "cortixai.process_record",
+      "versionId": "333333333333333333333333",
+      "version": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "sourceFile": "cortixai_pipeline/fixture.py",
+      "entrypoint": "cortixai_pipeline.fixture:process_record",
+      "archivePath": "cortixai/cortixai_pipeline/fixture.py"
+    },
+    "repo": {
+      "id": "444444444444444444444444",
+      "remote": "https://github.com/dreamlake-ai/dreamlake-pipeline-examples.git"
+    },
+    "repoSnapshot": {
+      "id": "555555555555555555555555"
+    },
+    "archive": {
+      "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "format": "dreamrc-mounts"
+    },
+    "controlPlane": {
+      "origin": "https://cp.example",
+      "namespace": "fortyfive",
+      "codeRepoId": "666666666666666666666666",
+      "commit": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "archiveKey": "code/fortyfive/dreamrc-mounts/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb.tar.gz",
+      "storageName": "code-staging"
+    },
+    "runtime": {
+      "environment": "uv-sync-locked-v1",
+      "implementation": "CPython",
+      "pythonVersion": "3.12.13",
+      "projectPath": "cortixai",
+      "lockSha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+      "pyprojectSha256": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+    },
+    "runner": {
+      "protocol": "dreamlake-bound-udf-v1"
+    }
+  },
+  "executionDigest": "8c696a665f0b4187160564133b1634356bece66bc67c9432920dad74d88dbf90"
+}
