@@ -644,6 +644,26 @@ def test_pinned_layers_json_shape(tmp_path):
     assert builder["mujoco"] == mujoco.__version__
 
 
+def test_bundle_pin_is_the_recorded_provenance(tmp_path):
+    """Two entries of one bundle stay distinguishable in the artifact, and
+    the artifact's own stack loads again."""
+    scene = _write_env(tmp_path, "scene", SCENE_XML)
+    mug = _write_env(tmp_path, "mug", MUG_XML, entry="mug.xml")
+    report = _compose(tmp_path, [
+        _merge(scene / "scene.xml", pin="bundle:acme/kitchen@3#room"),
+        _attach(mug / "mug.xml", "m", joint="rigid",
+                pin="bundle:acme/kitchen@1#mug"),
+    ])
+    path = report.dir / "dreamlake.layers.json"
+    layers = json.loads(path.read_text())["layers"]
+    assert layers == report.layers
+    assert layers[0] == {"tag": "Merge", "src": "bundle:acme/kitchen@3#room"}
+    assert layers[1] == {"tag": "Attach", "src": "bundle:acme/kitchen@1#mug",
+                         "key": "m", "joint": "rigid"}
+    assert [layer.src for layer in load_stack(path).layers] == [
+        "bundle:acme/kitchen@3#room", "bundle:acme/kitchen@1#mug"]
+
+
 def test_nested_composed_env_is_consumed_depth_0(tmp_path):
     """A materialized composed env (artifact + its dreamlake.layers.json)
     works as an ordinary layer source: the engine reads the recorded entry
