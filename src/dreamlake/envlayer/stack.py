@@ -15,8 +15,9 @@ wrappers, no mode-specific sub-schemas. Five tags:
 * ``Patch``   ``{tag, src}`` -- sparse-MJCF opinions from a file or env.
 
 ``src`` is ONE string, ESM-style: a bare ``ns/name[@v]`` is a registry env
-ref; a string starting with ``./``, ``../`` or ``/`` is a local path (env
-directory or single MJCF file). Element addresses (``Update.key``,
+ref; ``bundle:ns/name[@v]#entry`` is one entry of a bundle; a string
+starting with ``./``, ``../`` or ``/`` is a local path (env directory or
+single MJCF file). Element addresses (``Update.key``,
 ``Remove.key``, ``Attach.at``) share one syntax: ``kind:name``, or a bare
 ``name`` when it is unambiguous across kinds; ``option`` alone addresses
 the singleton, ``visual:<sub>`` a visual sub-block.
@@ -25,7 +26,8 @@ Two forms share the schema:
 
 * **authored** -- ``src`` may be a registry ref and versions may float;
 * **resolved** -- every ``src`` is a local path (optionally carrying
-  ``"pin": "ns/name@N"`` recording where it was pulled from).
+  ``"pin": "ns/name@N"`` or ``"pin": "bundle:ns/name@N#entry"`` recording
+  exactly where it was pulled from).
 
 ``load_stack`` accepts both; the composition engine additionally calls
 :func:`require_resolved`, which rejects registry refs -- resolution
@@ -78,6 +80,27 @@ _TAG_KEYS = {
 _ENV_REF_RE = re.compile(r"^[^\s/@]+/[^\s/@]+(@\d+)?$")
 _PIN_RE = re.compile(r"^[^\s/@]+/[^\s/@]+@\d+$")
 
+#: Marks a src or pin that names a bundle entry instead of an env.
+BUNDLE_PREFIX = "bundle:"
+# Bundle grammar, kept equal to the DreamLake CLI's: lowercase names, a
+# version, one entry. A pin takes only an exact snapshot number; a src may
+# also float or name a release tag, "latest", "stable" or a content hash.
+_BUNDLE_NAME = r"[a-z0-9][a-z0-9._-]{0,63}"
+_BUNDLE_ENTRY = r"[a-z0-9][a-z0-9._-]{0,127}"
+_BUNDLE_NUMBER = r"[1-9][0-9]*"
+_BUNDLE_RELEASE = (
+    r"v(?:0|[1-9][0-9]*)(?:\.(?:0|[1-9][0-9]*)){2}"
+    r"(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?"
+    r"(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?"
+)
+_BUNDLE_PIN_RE = re.compile(
+    rf"{BUNDLE_PREFIX}{_BUNDLE_NAME}/{_BUNDLE_NAME}@{_BUNDLE_NUMBER}"
+    rf"#{_BUNDLE_ENTRY}")
+_BUNDLE_REF_RE = re.compile(
+    rf"{BUNDLE_PREFIX}{_BUNDLE_NAME}/{_BUNDLE_NAME}"
+    rf"(?:@(?:{_BUNDLE_NUMBER}|latest|stable|{_BUNDLE_RELEASE}"
+    rf"|blake3:[a-f0-9]{{64}}))?#{_BUNDLE_ENTRY}")
+
 _V2_MIGRATION = (
     "the v2 {source, compose} schema is superseded by the v3 component "
     "grammar; migrate mechanically: merge -> {\"tag\": \"Merge\", \"src\"}; "
@@ -107,6 +130,20 @@ def src_is_local(src: str) -> bool:
     """The ESM-style rule: local paths announce themselves with ``./``,
     ``../`` or an absolute prefix; every bare string is a registry ref."""
     return src.startswith(("./", "../")) or Path(src).is_absolute()
+
+
+def src_is_bundle(src: str) -> bool:
+    """True for a ``bundle:`` ref -- like an env ref, the CLI resolves it."""
+    return src.startswith(BUNDLE_PREFIX)
+
+
+def _is_pin(pin: object) -> bool:
+    """An exact version: ``ns/name@N`` or ``bundle:ns/name@N#entry``."""
+    if not isinstance(pin, str):
+        return False
+    if src_is_bundle(pin):
+        return _BUNDLE_PIN_RE.fullmatch(pin) is not None
+    return _PIN_RE.match(pin) is not None
 
 
 def parse_address(
@@ -146,8 +183,8 @@ class Layer:
 
     @property
     def pin(self) -> str | None:
-        """``"ns/name@N"`` on resolved stacks whose src came from the
-        registry."""
+        """``"ns/name@N"`` or ``"bundle:ns/name@N#entry"`` on resolved
+        stacks whose src came from the registry."""
         return self.data.get("pin")
 
     @property
@@ -223,15 +260,22 @@ def _validate_src(layer: dict, i: int) -> None:
     src = layer.get("src")
     if not isinstance(src, str) or not src:
         raise _err(f'{layer["tag"]} needs a non-empty "src" string', i)
-    if not src_is_local(src):
+    if src_is_bundle(src):
+        if not _BUNDLE_REF_RE.fullmatch(src):
+            raise _err(
+                f"src {src!r} is not a bundle entry ref "
+                "(bundle:ns/name[@v]#entry)", i)
+    elif not src_is_local(src):
         if not _ENV_REF_RE.match(src):
             raise _err(
                 f"src {src!r} is neither a registry ref (ns/name[@v]) nor a "
                 'local path -- local paths must start with "./", "../" or '
                 '"/"', i)
     pin = layer.get("pin")
-    if pin is not None and (not isinstance(pin, str) or not _PIN_RE.match(pin)):
-        raise _err(f'"pin" must be "ns/name@N", got {pin!r}', i)
+    if pin is not None and not _is_pin(pin):
+        raise _err(
+            '"pin" must be "ns/name@N" or "bundle:ns/name@N#entry", got '
+            f"{pin!r}", i)
     unpinned = layer.get("unpinned")
     if unpinned is not None and not isinstance(unpinned, bool):
         raise _err(f'"unpinned" must be a boolean, got {unpinned!r}', i)
