@@ -1,4 +1,4 @@
-"""Artifact catalog access and visibility, using the caller's existing identity."""
+"""Artifact catalog, rename and sharing operations."""
 from __future__ import annotations
 
 import re
@@ -33,25 +33,20 @@ class Artifacts:
         self.client = client
 
     def _request(self, namespace: str, artifact: str | None = None, *,
-                 visibility: ArtifactVisibility | None = None,
-                 share_latest_only: bool | None = None) -> dict[str, Any]:
+                 method: str = "GET", suffix: str = "",
+                 body: dict[str, Any] | None = None) -> dict[str, Any]:
         path = f"/namespaces/{_segment(namespace)}/artifacts"
         if artifact is not None:
             path += "/" + _segment(artifact)
-        payload: dict[str, Any] = {}
-        if visibility is not None:
-            payload["visibility"] = visibility
-        if share_latest_only is not None:
-            payload["shareLatestOnly"] = share_latest_only
         with self.client.http() as http:
-            response = (http.request("POST", path, json=payload) if payload
-                        else http.request("GET", path))
-        if not response.is_success:
-            raise ArtifactError(response.status_code, "ARTIFACT_REQUEST_FAILED")
+            response = http.request(method, path + suffix, **({"json": body} if body is not None else {}))
         try:
             body = response.json()
         except ValueError:
             raise ArtifactError(response.status_code, "INVALID_ARTIFACT_RESPONSE") from None
+        if not response.is_success:
+            code = body.get("error") if isinstance(body, dict) else None
+            raise ArtifactError(response.status_code, code if isinstance(code, str) else "ARTIFACT_REQUEST_FAILED")
         if not isinstance(body, dict):
             raise ArtifactError(response.status_code, "INVALID_ARTIFACT_RESPONSE")
         return body
@@ -134,6 +129,40 @@ class Artifacts:
         """Read one artifact's catalog metadata without altering sharing."""
         return self._request(namespace, artifact)
 
+    def set_title(self, namespace: str, artifact: str, title: str) -> dict[str, Any]:
+        """Update an existing artifact's display title with its observed identity."""
+        if not isinstance(title, str) or not title.strip():
+            raise ValueError("title must not be empty")
+        row = self.get(namespace, artifact)
+        resource_id, artifact_id = row.get("resourceId"), row.get("artifactId")
+        if not isinstance(resource_id, str) or not isinstance(artifact_id, str):
+            raise ArtifactError(501, "ARTIFACT_TITLE_UNSUPPORTED")
+        return self._request(namespace, artifact_id, method="POST",
+                             body={"title": title.strip(), "expectedResourceId": resource_id})
+
+    def rename_slug(self, namespace: str, artifact: str, slug: str, *,
+                    expected_resource_id: str, expected_slug: str,
+                    expected_revision: int) -> dict[str, Any]:
+        """Submit one rename using the original catalog snapshot. Old URLs resolve."""
+        if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}", slug):
+            raise ValueError("invalid artifact URL slug")
+        if (not re.fullmatch(r"[a-f0-9]{24}", expected_resource_id) or not expected_slug
+                or type(expected_revision) is not int or expected_revision < 0):
+            raise ValueError("slug changes require an observed resource ID, slug and revision")
+        return self._request(namespace, artifact, method="PATCH", suffix="/slug", body={
+            "slug": slug, "expectedResourceId": expected_resource_id,
+            "expectedSlug": expected_slug, "expectedRevision": expected_revision,
+        })
+
+    def rename(self, namespace: str, artifact: str, slug: str) -> dict[str, Any]:
+        """Read current catalog metadata and submit a guarded URL rename once."""
+        row = self.get(namespace, artifact)
+        resource_id, current_slug, revision = row.get("resourceId"), row.get("slug"), row.get("slugRevision")
+        if not isinstance(resource_id, str) or not isinstance(current_slug, str) or type(revision) is not int:
+            raise ArtifactError(501, "ARTIFACT_SLUG_UNSUPPORTED")
+        return self.rename_slug(namespace, artifact, slug, expected_resource_id=resource_id,
+                                expected_slug=current_slug, expected_revision=revision)
+
     def set_visibility(self, namespace: str, artifact: str,
                        visibility: ArtifactVisibility) -> dict[str, Any]:
         """Change existing artifact visibility without uploading a new version.
@@ -150,7 +179,7 @@ class Artifacts:
         resolved = row.get("artifactId")
         if not isinstance(resolved, str):
             raise ArtifactError(502, "INVALID_ARTIFACT_RESPONSE")
-        result = self._request(namespace, resolved, visibility=visibility)
+        result = self._request(namespace, resolved, method="POST", body={"visibility": visibility})
         if result.get("visibility") != visibility:
             raise ArtifactError(502, "INVALID_ARTIFACT_RESPONSE")
         return result
@@ -170,7 +199,7 @@ class Artifacts:
         resolved = row.get("artifactId")
         if not isinstance(resolved, str):
             raise ArtifactError(502, "INVALID_ARTIFACT_RESPONSE")
-        result = self._request(namespace, resolved, share_latest_only=enabled)
+        result = self._request(namespace, resolved, method="POST", body={"shareLatestOnly": enabled})
         if result.get("shareLatestOnly") is not enabled:
             raise ArtifactError(502, "INVALID_ARTIFACT_RESPONSE")
         return result
