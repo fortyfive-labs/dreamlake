@@ -35,7 +35,7 @@ uv add dreamlake@0.70.0
 <td>
 
 ```shell
-pip install dreamlake==0.70.0
+pip install dreamlake==0.70.1
 ```
 
 </td>
