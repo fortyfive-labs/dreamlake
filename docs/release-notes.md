@@ -1,5 +1,12 @@
 # Release notes
 
+## 0.70.2 — Bundle layers in composed scenes
+
+`dreamlake.envlayer` accepts an exact Bundle entry, `bundle:ns/name@N#entry`,
+as a layer pin and records it in the composed output. `dl scene compose` can
+now use Bundle entries as layers. Plain `ns/name@N` scene pins are unchanged.
+A `bundle:` pin without an entry is rejected.
+
 ## 0.69.0 — Artifact search
 
 New `Artifacts.search(namespace, query, ...)` returns one page of artifact
