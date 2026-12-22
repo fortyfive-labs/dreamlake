@@ -79,3 +79,21 @@ The importable Python CLI accepts `--latest-only` and `--no-latest-only` on
 policy. For an existing artifact without an upload, use the SDK method above or
 standalone CLI `dreamlake artifact share latest-only report on` (0.110.1+).
 After an uncertain write, call `get` to reconcile before retrying.
+
+## Change an artifact title or URL slug
+
+```python
+client.artifacts.set_title("my-team", "report", "Robot training report")
+client.artifacts.rename("my-team", "report", "training-report")
+assert client.artifacts.get("my-team", "report")["resourceId"] == (
+    client.artifacts.get("my-team", "training-report")["resourceId"]
+)
+```
+
+`set_title` resolves the artifact and sends a title-only edit guarded by the
+catalog ID. `rename` reads the current URL revision and submits one guarded
+write. To keep the revision observed when opening an editor, call
+`rename_slug` with `expected_resource_id`, `expected_slug`, and
+`expected_revision` from that snapshot. `ArtifactError` exposes the HTTP status
+and server error code. Read back the catalog before retrying a conflict or
+uncertain write.
