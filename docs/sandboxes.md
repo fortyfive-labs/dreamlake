@@ -8,8 +8,9 @@ A sandbox groups processes in a working directory. The only mode,
 resource limits or network policy.
 
 The synchronous and asynchronous sandbox APIs are available since `dreamlake`
-**0.70.3**. This release provides the [13 pipe operations](#operations) below;
-PTY and interactive input are not included.
+**0.70.3**. That release provides the 13 pipe [operations](#operations) below.
+[Terminals](#terminals-unreleased) are in this source tree only: no published
+`dreamlake` package includes them yet.
 
 ## Quickstart without credentials
 
@@ -137,13 +138,84 @@ accepted in its place.
 | `processes(id).logs(process_id, query)` | Read output. Query: `cursor`, `waitMs` (0–10000). |
 | `processes(id).wait(process_id, query)` | Watch for the end. Query: `timeoutMs` (0–30000). |
 | `processes(id).cancel(process_id)` | Ask the host to end the process. |
+| `processes(id).write_terminal(process_id, input)` | Unreleased. Send bytes to a [terminal](#terminals-unreleased). |
+| `processes(id).resize_terminal(process_id, input)` | Unreleased. Change the size of a [terminal](#terminals-unreleased). |
 
-`argv` is passed as written, without a shell. PTY, terminal size, stdin and
-interactive input are not supported.
+`argv` is passed as written, without a shell. A process on pipes, the default,
+has no stdin or interactive input.
 
 `sandbox_reference` and `sandbox_process_reference`, from `dreamlake.api`,
 validate plain `{namespace, sandboxId, processId}` references. A reference
 grants no access.
+
+## Terminals (unreleased)
+
+> Not in `dreamlake` 0.70.3 or any other published version. This client code is
+> tested with simulated replies and a local HTTP server only, not with a live
+> DreamLake server or host.
+
+Give `start` a `terminal` size to run the process on a PTY. The setting cannot
+be changed later. Without `terminal`, the process runs on pipes and the request
+is the same as before.
+
+```python
+import base64
+from dreamlake import DreamLakeClient
+
+def run_ls(sandbox_id, generation):
+    processes = DreamLakeClient().sandboxes("lab").processes(sandbox_id)
+    process = processes.start({
+        "requestId": "shell-1",
+        "generation": generation,
+        "argv": ["bash", "-l"],
+        "env": {"TERM": "xterm-256color"},
+        "terminal": {"cols": 80, "rows": 24},
+    })["process"]
+
+    processes.write_terminal(process["id"], {
+        "generation": generation,
+        "operationId": "shell-1-write-1",
+        "dataBase64": base64.b64encode(b"ls\n").decode(),
+    })
+    processes.resize_terminal(process["id"], {
+        "generation": generation,
+        "operationId": "shell-1-resize-1",
+        "cols": 160,
+        "rows": 50,
+    })
+
+    output = processes.logs(process["id"], {"waitMs": 1000})["output"]
+    if output["status"] != "available":
+        raise RuntimeError(output["reason"])
+    return b"".join(base64.b64decode(chunk["data"]) for chunk in output["chunks"])
+```
+
+`AsyncProcesses` has the same two methods; await them.
+
+| Field | Accepted |
+| --- | --- |
+| `cols`, `rows` | Integers, 1–500 and 1–300. Both are required. |
+| `generation` | Integer, 1–9007199254740991 |
+| `operationId` | Same format as `requestId`: 1–128 characters |
+| `dataBase64` | 1–16384 raw bytes as padded standard base64, as `base64.b64encode` writes it. The bytes can include NUL and need not be UTF-8. |
+
+- `accepted` means that the host took the operation. It does not mean that the program read the bytes or reacted to the size.
+- After a lost reply, a timeout or a cancelled task, the operation may have been applied. The client does not send it again or cancel the process. Any explicit replay must retain the **same** `operationId` and input; a new ID can deliver the bytes twice.
+- Writes and resizes of a process share one set of operation IDs. The server refuses an ID used again with different input with status 409 and `sandbox_terminal_operation_conflict`. `SandboxHttpError` preserves that fixed status and code.
+- `process["terminal"]` is `{"mode": "pty", "initialCols", "initialRows"}`. A resize does not change it. It is `None` for a process on pipes and absent from servers without terminal support, so read it with `.get("terminal")`.
+- Terminal output has one stream, `pty`, with stdout and stderr already merged. Join the decoded bytes before decoding text.
+- `TERM` is not set for you. There is no end-of-input operation and no text input field. To send Ctrl-D, write the byte `0x04`; the program decides what it means.
+
+The terminal contract replay runs without an account or host:
+
+```sh
+uv run pytest test/test_sandbox_pty_conformance.py -q
+```
+
+It runs all 111 shared cases in both modes. Six have a different outcome from
+the TypeScript client, listed in `DIALECT` in that file. For example, a
+successful reply that is not a JSON object raises `SandboxHttpError` with
+`invalid_response` here, where the TypeScript client returns it.
 
 ## Read the results correctly
 
