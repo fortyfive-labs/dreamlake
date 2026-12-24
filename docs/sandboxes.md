@@ -7,8 +7,69 @@ A sandbox groups processes in a working directory. The only mode,
 `host-workspace`, adds **no isolation**: no OS sandbox, path containment,
 resource limits or network policy.
 
-This family is implemented in the source tree. Its publication in a package
-release is pending, so an installed `dreamlake` may not have it yet.
+The synchronous and asynchronous sandbox APIs are available since `dreamlake`
+**0.70.3**. This release provides the [13 pipe operations](#operations) below;
+PTY and interactive input are not included.
+
+## Quickstart without credentials
+
+Install the published package in a local virtual environment:
+
+```sh
+python3 -m venv .venv
+.venv/bin/python -m pip install "dreamlake==0.70.3"
+```
+
+Save the following as `sandbox_golden.py`, then run
+`.venv/bin/python sandbox_golden.py`. It uses a fake token and an in-memory
+HTTP transport, so it makes no network request or provider call.
+
+```python
+import httpx
+from dreamlake import DreamLakeClient
+from dreamlake.api import SandboxRequestNotSent
+
+seen = []
+def reply(request):
+    seen.append((request.method, request.url.path))
+    return httpx.Response(200, json={"fixture": "ok"})
+
+with httpx.MockTransport(reply) as transport:
+    client = DreamLakeClient(
+        dl_url="https://example.invalid", token="local-test-only", transport=transport
+    )
+    sandboxes = client.sandboxes("demo")
+    try:
+        sandboxes.get("not-an-id")
+    except SandboxRequestNotSent:
+        pass
+    else:
+        raise AssertionError("invalid ID was accepted")
+    assert seen == [], "invalid input made a request"
+    assert sandboxes.capabilities() == {"fixture": "ok"}
+    assert seen == [("GET", "/namespaces/demo/sandboxes/capabilities")]
+print("PASS: invalid input refused; corrected call made exactly one mock request")
+```
+
+This is a local **fail → fix → repeat** loop: the invalid ID is refused before
+HTTP; the valid capabilities call makes exactly one mock GET. Rerun the script
+after a change and expect the same `PASS` line. To verify the check catches a
+regression, temporarily change the expected final method from `"GET"` to
+`"POST"`: the assertion fails. Restore `"GET"` and rerun to return to green.
+The mock response is deliberately synthetic; this checks client validation
+and request routing, not a live backend or host.
+
+For the complete portable contract replay in a source checkout, run:
+
+```sh
+uv run pytest test/test_sandboxes_conformance.py -q
+```
+
+The frozen pipe corpus covers 97 synchronous and 99 asynchronous cases; sync
+has no in-flight abort and therefore omits the two abort cases. These local
+fixtures need no account, host or provider credentials. See
+[timeouts and cancellation](#timeouts-and-cancellation) and
+[errors](#errors) before using the API with a real server.
 
 ## Run a process
 
