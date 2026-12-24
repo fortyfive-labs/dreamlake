@@ -1,5 +1,6 @@
 """All Python entry points select one identity and honor the API transport."""
 
+import asyncio
 import json
 from unittest.mock import Mock
 
@@ -190,3 +191,57 @@ def test_default_transports_are_closed_per_request(monkeypatch, fail_request):
             assert client.get_auth_me() == {"ok": True}
         assert transports
         assert all(transport.close_count == 1 for transport in transports)
+
+
+class AsyncCloseSensitiveTransport(httpx.AsyncBaseTransport):
+    def __init__(self, handler):
+        self.handler = handler
+        self.close_count = 0
+
+    async def handle_async_request(self, request):
+        assert not self.close_count, "Attempted to reuse a closed transport"
+        return self.handler(request)
+
+    async def aclose(self):
+        self.close_count += 1
+
+
+def test_sandbox_families_share_identity_and_borrow_separate_transports(isolated_session):
+    seen = []
+    def record(kind):
+        def handle(request):
+            seen.append((kind, request.url.host, request.headers["Authorization"]))
+            return httpx.Response(200, json={"id": "me"})
+        return handle
+    sync, asynchronous = CloseSensitiveTransport(record("sync")), AsyncCloseSensitiveTransport(record("async"))
+    def client(name):
+        return DreamLakeClient(f"https://{name}.invalid", None, name, sync, async_transport=asynchronous)
+    one, two = client("one"), client("two")
+    async def run():
+        for item in (one, two, one):
+            await item.async_sandboxes("lab").capabilities()
+        assert asynchronous.close_count == 0
+        await asynchronous.aclose()
+    asyncio.run(run())
+    for item in (one, two):
+        item.sandboxes("lab").capabilities()
+    assert one.get_auth_me() == {"id": "me"}
+    assert sync.close_count == 0 and asynchronous.close_count == 1
+    assert seen == [
+        (kind, f"{name}.invalid", f"Bearer {name}")
+        for kind, name in [("async", "one"), ("async", "two"), ("async", "one"), ("sync", "one"), ("sync", "two"), ("sync", "one")]
+    ]
+    isolated_session.load.assert_not_called()
+
+
+def test_async_sandboxes_never_bypass_an_injected_sync_transport():
+    from dreamlake.api import SandboxRequestNotSent
+    transport = CloseSensitiveTransport(lambda request: pytest.fail("Unexpected request"))
+    client = DreamLakeClient("https://api.invalid", token="explicit", transport=transport)
+    with pytest.raises(SandboxRequestNotSent, match="async_transport"):
+        asyncio.run(client.async_sandboxes("lab").capabilities())
+
+
+def test_async_transport_is_keyword_only():
+    with pytest.raises(TypeError):
+        DreamLakeClient("https://api.invalid", None, "explicit", None, httpx.AsyncBaseTransport())
