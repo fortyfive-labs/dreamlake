@@ -1,7 +1,8 @@
 """Sandboxes: durable records that group processes on one exact enrolled host.
 
-``host-workspace`` adds no isolation. This family covers the ``sandbox-pipe-v1``
-contract only: no PTY, terminal size, stdin or shell. Inputs and results are
+``host-workspace`` adds no isolation. This family covers ``sandbox-pipe-v1`` and
+the terminal start, write and resize of ``sandbox-pty-v1``. There is no stdin for
+a process on pipes, no end-of-input and no implied shell. Inputs and results are
 plain dicts with the documented camelCase wire fields.
 
 Each call sends at most one request; nothing here retries, paginates, waits or
@@ -11,6 +12,7 @@ before dispatch, so any other failure of a mutation may have been applied.
 
 from __future__ import annotations
 
+import base64
 import json
 import re
 from typing import TYPE_CHECKING, Any, Literal, NoReturn, NotRequired, TypedDict, Unpack
@@ -91,6 +93,19 @@ class Sandbox(TypedDict):
     deletedAt: str | None
 
 
+class SandboxTerminalSize(TypedDict):
+    cols: int  # 1 to 500
+    rows: int  # 1 to 300
+
+
+class SandboxProcessTerminal(TypedDict):
+    """The size the process was started with. A later resize does not change it."""
+
+    mode: Literal["pty"]
+    initialCols: int
+    initialRows: int
+
+
 class SandboxProcess(TypedDict):
     id: str
     sandboxId: str
@@ -100,6 +115,8 @@ class SandboxProcess(TypedDict):
     exitCode: int | None
     signal: int | None
     timeoutSeconds: int
+    # None on pipes. Absent from servers without terminal support.
+    terminal: NotRequired[SandboxProcessTerminal | None]
     leaderTerminationConfirmed: bool  # The started process only, never its children.
     descendantsMayRemain: Literal[True]
     createdAt: str
@@ -108,9 +125,12 @@ class SandboxProcess(TypedDict):
 
 
 class SandboxLogChunk(TypedDict):
-    """``data`` is its own base64 value: decode each chunk, then join bytes per stream."""
+    """``data`` is its own base64 value: decode each chunk, then join bytes per stream.
 
-    stream: Literal["stdout", "stderr"]
+    A process on a terminal has only ``pty``, where its output is already merged.
+    """
+
+    stream: Literal["stdout", "stderr", "pty"]
     data: str
 
 
@@ -206,6 +226,17 @@ class ProcessWaitResult(ProcessResult):
     timedOut: bool
 
 
+class SandboxTerminalOperation(TypedDict):
+    id: str
+    status: Literal["accepted"]
+
+
+class ProcessTerminalResult(ProcessResult):
+    """``accepted``: the host took the operation, not that the program read or acted on it."""
+
+    operation: SandboxTerminalOperation
+
+
 class ProcessList(TypedDict):
     processes: list[SandboxProcess]
     hasMore: Literal[False]
@@ -226,6 +257,18 @@ class SandboxProcessStartInput(TypedDict):
     cwd: NotRequired[str]
     env: NotRequired[dict[str, str]]
     timeoutSeconds: NotRequired[int]  # The process's own deadline on the host.
+    terminal: NotRequired[SandboxTerminalSize]  # Omit to run on pipes. No TERM is set.
+
+
+class SandboxTerminalWriteInput(TypedDict):
+    generation: int
+    operationId: str  # Stable, caller-owned. A new ID can deliver the bytes twice.
+    dataBase64: str  # 1 to 16384 raw bytes as canonical padded standard base64.
+
+
+class SandboxTerminalResizeInput(SandboxTerminalSize):
+    generation: int
+    operationId: str  # Stable, caller-owned. Writes and resizes share one set of IDs.
 
 
 class SandboxListQuery(TypedDict, total=False):
@@ -265,6 +308,7 @@ _WAIT_OVERHEAD_MS = 30_000  # Record and access checks run outside a server-side
 _DEFAULT_WAIT_MS = 30_000
 _ITEM_BYTES = 8192
 _INPUT_BYTES = 60_000
+_TERMINAL_INPUT_BYTES = 16_384
 
 
 def _refuse(message: str) -> NoReturn:
@@ -297,9 +341,9 @@ def _hex(value: Any, label: str, length: int) -> str:
     return value
 
 
-def _request_id(value: Any) -> str:
+def _request_id(value: Any, label: str = "requestId") -> str:
     if not isinstance(value, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,127}", value):
-        _refuse("requestId must be 1-128 letters, digits, '.', '_', ':' or '-', starting with a letter or digit")
+        _refuse(f"{label} must be 1-128 letters, digits, '.', '_', ':' or '-', starting with a letter or digit")
     return value
 
 
@@ -378,8 +422,49 @@ def _environment(value: Any) -> dict[str, str]:
     return env
 
 
+def _terminal_size(value: dict[str, Any], prefix: str = "") -> dict[str, int]:
+    return {
+        "cols": _integer(value.get("cols"), f"{prefix}cols", 1, 500),
+        "rows": _integer(value.get("rows"), f"{prefix}rows", 1, 300),
+    }
+
+
+def _canonical_base64(value: Any) -> bool:
+    """Whether value is the one standard encoding of 1 to 16384 bytes."""
+    if not isinstance(value, str) or not 0 < len(value) <= (_TERMINAL_INPUT_BYTES + 2) // 3 * 4:
+        return False
+    try:
+        data = base64.b64decode(value, validate=True)
+    except ValueError:  # Includes binascii.Error and non-ASCII text.
+        return False
+    # Encoding again catches unused pad bits, which decoding ignores.
+    return 0 < len(data) <= _TERMINAL_INPUT_BYTES and base64.b64encode(data).decode() == value
+
+
+def _terminal_operation(value: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "generation": _integer(value.get("generation"), "generation", 1, _MAX_SAFE_INTEGER),
+        "operationId": _request_id(value.get("operationId"), "operationId"),
+    }
+
+
+def _terminal_write_body(input: Any) -> bytes:
+    value = _fields(input, "Terminal write input", ("generation", "operationId", "dataBase64"))
+    body = _terminal_operation(value)
+    data = value.get("dataBase64")
+    if not _canonical_base64(data):
+        _refuse(f"dataBase64 must be 1 to {_TERMINAL_INPUT_BYTES} bytes as canonical padded standard base64")
+    return _dump({**body, "dataBase64": data})
+
+
+def _terminal_resize_body(input: Any) -> bytes:
+    value = _fields(input, "Terminal resize input", ("generation", "operationId", "cols", "rows"))
+    return _dump({**_terminal_operation(value), **_terminal_size(value)})
+
+
 def _start_body(input: Any) -> bytes:
-    value = _fields(input, "Process input", ("requestId", "generation", "argv", "cwd", "env", "timeoutSeconds"))
+    known = ("requestId", "generation", "argv", "cwd", "env", "timeoutSeconds", "terminal")
+    value = _fields(input, "Process input", known)
     body: dict[str, Any] = {
         "requestId": _request_id(value.get("requestId")),
         "generation": _integer(value.get("generation"), "generation", 1, _MAX_SAFE_INTEGER),
@@ -396,6 +481,8 @@ def _start_body(input: Any) -> bytes:
         body["env"] = _environment(value["env"])
     if "timeoutSeconds" in value:
         body["timeoutSeconds"] = _integer(value["timeoutSeconds"], "timeoutSeconds", 1, 1800)
+    if "terminal" in value:
+        body["terminal"] = _terminal_size(_fields(value["terminal"], "terminal", ("cols", "rows")), "terminal.")
     # The server measures the input with its default deadline filled in.
     if len(_dump({"timeoutSeconds": 600, **body})) > _INPUT_BYTES:
         _refuse(f"Process input must be at most {_INPUT_BYTES} bytes")
@@ -467,6 +554,14 @@ class _ProcessCalls:
     def _one(self, process_id: str) -> str:
         return f"{self._base}/{_hex(process_id, 'processId', 64)}"
 
+    def _write_terminal_call(self, process_id: str, input: Any, options: Any) -> SandboxCall:
+        path = f"{self._one(process_id)}/terminal/write"
+        return SandboxCall("POST", path, _timeout(options), content=_terminal_write_body(input))
+
+    def _resize_terminal_call(self, process_id: str, input: Any, options: Any) -> SandboxCall:
+        path = f"{self._one(process_id)}/terminal/resize"
+        return SandboxCall("POST", path, _timeout(options), content=_terminal_resize_body(input))
+
     def _logs_call(self, process_id: str, query: Any, options: Any) -> SandboxCall:
         value = _fields({} if query is None else query, "Logs query", ("cursor", "waitMs"))
         params: dict[str, str | int] = {}
@@ -515,6 +610,22 @@ class Processes(_ProcessCalls):
     ) -> ProcessWaitResult:
         """Watch only. The wait ending, or a client timeout, never cancels the process."""
         return send(self._client, self._wait_call(process_id, query, options))
+
+    def write_terminal(
+        self, process_id: str, input: SandboxTerminalWriteInput, **options: Unpack[SandboxRequestOptions]
+    ) -> ProcessTerminalResult:
+        """Send raw bytes to a process started with ``terminal``.
+
+        After an unknown outcome they may have been delivered. Nothing is resent automatically;
+        any explicit replay must retain the same operationId and input.
+        """
+        return send(self._client, self._write_terminal_call(process_id, input, options))
+
+    def resize_terminal(
+        self, process_id: str, input: SandboxTerminalResizeInput, **options: Unpack[SandboxRequestOptions]
+    ) -> ProcessTerminalResult:
+        """Change the current terminal size. The process record keeps its initial size."""
+        return send(self._client, self._resize_terminal_call(process_id, input, options))
 
     def cancel(self, process_id: str, **options: Unpack[SandboxRequestOptions]) -> ProcessResult:
         """Ask the host to end the process. Only a final state confirms that it ended."""
@@ -589,6 +700,22 @@ class AsyncProcesses(_ProcessCalls):
     ) -> ProcessWaitResult:
         """Watch only. Neither a timeout nor task cancellation cancels the process."""
         return await send_async(self._client, self._wait_call(process_id, query, options))
+
+    async def write_terminal(
+        self, process_id: str, input: SandboxTerminalWriteInput, **options: Unpack[SandboxRequestOptions]
+    ) -> ProcessTerminalResult:
+        """Send raw bytes to a process started with ``terminal``.
+
+        After an unknown outcome they may have been delivered. Nothing is resent automatically;
+        any explicit replay must retain the same operationId and input.
+        """
+        return await send_async(self._client, self._write_terminal_call(process_id, input, options))
+
+    async def resize_terminal(
+        self, process_id: str, input: SandboxTerminalResizeInput, **options: Unpack[SandboxRequestOptions]
+    ) -> ProcessTerminalResult:
+        """Change the current terminal size. The process record keeps its initial size."""
+        return await send_async(self._client, self._resize_terminal_call(process_id, input, options))
 
     async def cancel(self, process_id: str, **options: Unpack[SandboxRequestOptions]) -> ProcessResult:
         """Ask the host to end the process. Only a final state confirms that it ended."""
