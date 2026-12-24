@@ -1,5 +1,23 @@
 # Release notes
 
+## 0.70.3 — Synchronous and asynchronous sandbox pipe APIs
+
+Use `client.sandboxes(namespace)` or `client.async_sandboxes(namespace)` for
+13 ID-based sandbox and process operations. They preserve the existing HTTP
+request and response shapes and support explicit caller-owned transports.
+See [Sandbox pipe APIs](sandboxes.md) for examples and recovery rules.
+
+Synchronous calls use HTTP phase timeouts and do not abort in-flight requests.
+Asynchronous calls support a total deadline and task cancellation, join the
+request, and close its response stream without closing a borrowed transport.
+Transport failures remain uncertain: the SDK never retries a mutation
+implicitly. Error bodies are bounded and exceptions omit server payloads and
+credentials. Successful responses are not fully schema-validated.
+
+This release adds pipe operations only; PTY input and resize are not included.
+The portable corpus covers 97 of 99 cases synchronously (two abort cases are
+excluded) and all 99 asynchronously, matching the TypeScript request contract.
+
 ## 0.70.2 — Bundle layers in composed scenes
 
 `dreamlake.envlayer` accepts an exact Bundle entry, `bundle:ns/name@N#entry`,
