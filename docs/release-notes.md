@@ -1,5 +1,18 @@
 # Release notes
 
+## 0.70.4 — Sandbox terminal byte input and resize
+
+Both synchronous and asynchronous sandbox clients now accept an optional
+`terminal` size on process start, plus `write_terminal` and `resize_terminal`.
+The initial size is immutable; output uses the merged `pty` stream. Byte input
+is canonical base64 encoding of 1–16384 bytes, with caller-retained generation
+and operation IDs. Pipe requests are unchanged.
+
+The clients send each mutation once and preserve fixed terminal error codes.
+An uncertain response is not permission to resend under a new ID. Generated
+replay covers the 111-case shared corpus with documented validation dialects;
+this release does not claim a live Python SDK host run. See [Sandboxes](sandboxes.md).
+
 ## 0.70.3 — Synchronous and asynchronous sandbox pipe APIs
 
 Use `client.sandboxes(namespace)` or `client.async_sandboxes(namespace)` for

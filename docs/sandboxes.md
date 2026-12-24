@@ -9,8 +9,8 @@ resource limits or network policy.
 
 The synchronous and asynchronous sandbox APIs are available since `dreamlake`
 **0.70.3**. That release provides the 13 pipe [operations](#operations) below.
-[Terminals](#terminals-unreleased) are in this source tree only: no published
-`dreamlake` package includes them yet.
+Version **0.70.4** adds [terminal byte input and resize](#terminals), for 15
+operations in total.
 
 ## Quickstart without credentials
 
@@ -18,7 +18,7 @@ Install the published package in a local virtual environment:
 
 ```sh
 python3 -m venv .venv
-.venv/bin/python -m pip install "dreamlake==0.70.3"
+.venv/bin/python -m pip install "dreamlake==0.70.4"
 ```
 
 Save the following as `sandbox_golden.py`, then run
@@ -138,8 +138,8 @@ accepted in its place.
 | `processes(id).logs(process_id, query)` | Read output. Query: `cursor`, `waitMs` (0–10000). |
 | `processes(id).wait(process_id, query)` | Watch for the end. Query: `timeoutMs` (0–30000). |
 | `processes(id).cancel(process_id)` | Ask the host to end the process. |
-| `processes(id).write_terminal(process_id, input)` | Unreleased. Send bytes to a [terminal](#terminals-unreleased). |
-| `processes(id).resize_terminal(process_id, input)` | Unreleased. Change the size of a [terminal](#terminals-unreleased). |
+| `processes(id).write_terminal(process_id, input)` | Since 0.70.4. Send bytes to a [terminal](#terminals). |
+| `processes(id).resize_terminal(process_id, input)` | Since 0.70.4. Change the size of a [terminal](#terminals). |
 
 `argv` is passed as written, without a shell. A process on pipes, the default,
 has no stdin or interactive input.
@@ -148,11 +148,12 @@ has no stdin or interactive input.
 validate plain `{namespace, sandboxId, processId}` references. A reference
 grants no access.
 
-## Terminals (unreleased)
+## Terminals
 
-> Not in `dreamlake` 0.70.3 or any other published version. This client code is
-> tested with simulated replies and a local HTTP server only, not with a live
-> DreamLake server or host.
+Available in `dreamlake` 0.70.4. The Python client is tested with simulated
+replies and a local HTTP server, not with a live DreamLake server or host.
+The separately released backend and native CLI have selected-host PTY evidence;
+that is not a live Python SDK test.
 
 Give `start` a `terminal` size to run the process on a PTY. The setting cannot
 be changed later. Without `terminal`, the process runs on pipes and the request
