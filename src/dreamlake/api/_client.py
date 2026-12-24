@@ -20,6 +20,7 @@ from urllib.parse import quote
 if TYPE_CHECKING:
     from .runnables import Runnables
     from .artifacts import Artifacts
+    from .sandboxes import AsyncSandboxes, Sandboxes
 
 import httpx
 
@@ -89,10 +90,14 @@ class DreamLakeClient:
         qdrant_url: str | None = None,
         token: str | None = None,
         transport: "httpx.BaseTransport | None" = None,
+        *,
+        async_transport: "httpx.AsyncBaseTransport | None" = None,
     ):
         # Applies to every DreamLake request. Qdrant uses its own service
         # connection and never receives DreamLake authentication headers.
         self._transport = transport
+        # Only async_sandboxes() uses this one. The caller closes both.
+        self._async_transport = async_transport
         self.dl_url = (
             dl_url or os.environ.get("DREAMLAKE_REMOTE") or _saved_remote() or _DEFAULT_DL
         ).rstrip("/")
@@ -208,6 +213,16 @@ class DreamLakeClient:
         """Read Codex/Claude registry metadata without starting or attaching."""
         from .sessions import Sessions
         return Sessions(self)
+
+    def sandboxes(self, namespace: str) -> "Sandboxes":
+        """Sandbox records and their pipe processes in one namespace."""
+        from .sandboxes import Sandboxes
+        return Sandboxes(self, namespace)
+
+    def async_sandboxes(self, namespace: str) -> "AsyncSandboxes":
+        """Awaitable form of :meth:`sandboxes`; other families are synchronous."""
+        from .sandboxes import AsyncSandboxes
+        return AsyncSandboxes(self, namespace)
 
     @property
     def tmux(self):

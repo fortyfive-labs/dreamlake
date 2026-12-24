@@ -43,6 +43,7 @@ Python SDK for ML experiment tracking and data storage.
    dreamlake-db
    authentication
    sessions
+   sandboxes
    tmux
    viewer
    hosts
