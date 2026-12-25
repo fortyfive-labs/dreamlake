@@ -84,9 +84,19 @@ def test_families_have_the_same_operations_and_parameters():
     for sync, asynchronous in [(Sandboxes, AsyncSandboxes), (Processes, AsyncProcesses)]:
         names = {name for name in vars(sync) if not name.startswith("_")}
         assert names == {name for name in vars(asynchronous) if not name.startswith("_")}
-        for name in names - {"processes"}:
+        for name in names - {"processes", "stream_logs"}:
             assert inspect.iscoroutinefunction(getattr(asynchronous, name))
             assert inspect.signature(getattr(sync, name)) == inspect.signature(getattr(asynchronous, name))
+        if sync is Processes:
+            assert not inspect.iscoroutinefunction(asynchronous.stream_logs)
+            assert inspect.signature(sync.stream_logs).parameters == inspect.signature(asynchronous.stream_logs).parameters
+            transport = Recorder()
+            client = make(transport)
+            query = {"totalTimeoutMs": 1000, "maxPages": 1}
+            ordinary = client.sandboxes("lab").processes(SANDBOX).stream_logs(PROCESS, query)
+            async_iterator = client.async_sandboxes("lab").processes(SANDBOX).stream_logs(PROCESS, query)
+            assert iter(ordinary) is ordinary and aiter(async_iterator) is async_iterator
+            assert not inspect.isawaitable(async_iterator) and transport.requests == []
 
 
 @both
