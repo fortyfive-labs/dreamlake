@@ -12,9 +12,8 @@ The synchronous and asynchronous sandbox APIs are available since `dreamlake`
 Version **0.70.4** adds [terminal byte input and resize](#terminals), for 15
 operations in total.
 
-The next release adds one [file-resource operation](#file-references-and-byte-ranges)
-(`read_resource`), bringing the wire-operation count to 16. It is not included in
-the published 0.70.5 package used by the quickstart below.
+Version **0.70.6** adds one [file-resource operation](#file-references-and-byte-ranges)
+(`read_resource`), bringing the wire-operation count to 16.
 
 ## Quickstart without credentials
 
@@ -22,7 +21,7 @@ Install the published package in a local virtual environment:
 
 ```sh
 python3 -m venv .venv
-.venv/bin/python -m pip install "dreamlake==0.70.5"
+.venv/bin/python -m pip install "dreamlake==0.70.6"
 ```
 
 Save the following as `sandbox_golden.py`, then run
@@ -78,7 +77,7 @@ fixtures need no account, host or provider credentials. See
 
 ## File references and byte ranges
 
-**Unreleased.** The sync and async families expose the same `read_resource`
+**Added in 0.70.6.** The sync and async families expose the same `read_resource`
 method. It sends one POST, using the existing sandbox's namespace and owner
 authority. No host lookup, consent preflight, file download or process start is
 required from the caller.
@@ -179,6 +178,7 @@ accepted in its place.
 | `list(query)` | Read one page. Query: `limit` (1–100), `cursor`. |
 | `stop(sandbox_id)` | Refuse new starts and ask to cancel unfinished processes. |
 | `delete(sandbox_id)` | Mark a stopped sandbox deleted. Removes no files. |
+| `read_resource(sandbox_id, input)` | Since 0.70.6. Obtain a [file reference or byte range](#file-references-and-byte-ranges). |
 | `processes(id).start(input)` | Start a process. |
 | `processes(id).get(process_id)` | Read one process. |
 | `processes(id).list()` | Read the last recorded state of every process. |
