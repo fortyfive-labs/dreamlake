@@ -174,3 +174,19 @@ __all__ += ["SandboxPipeWriteInput", "SandboxPipeCloseInput", "ProcessPipeResult
 
 from .sandboxes import (SandboxRunLimits, SandboxRunProcess, SandboxRunOutput, SandboxRunProgress, SandboxRunResult, SandboxRunError, SandboxRunFailureKind, SandboxRunReason)
 __all__ += ['SandboxRunLimits', 'SandboxRunProcess', 'SandboxRunOutput', 'SandboxRunProgress', 'SandboxRunResult', 'SandboxRunError', 'SandboxRunFailureKind', 'SandboxRunReason']
+
+from .sandboxes import (
+    SandboxResourceCursor,
+    SandboxResourceDirectory,
+    SandboxResourceEntry,
+    SandboxResourceListInput,
+    SandboxResourceListResult,
+)
+
+__all__ += [
+    "SandboxResourceCursor",
+    "SandboxResourceDirectory",
+    "SandboxResourceEntry",
+    "SandboxResourceListInput",
+    "SandboxResourceListResult",
+]
