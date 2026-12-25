@@ -19,6 +19,10 @@ A simple and flexible SDK for ML experiment tracking and data storage.
 
 ## Installation
 
+The instructions below target the **unpublished 0.70.9 release candidate**.
+Use them after its public release; current public 0.70.8 excludes directory
+listing. A local candidate build is not public-install or live-host acceptance.
+
 <table>
 <tr>
 <td>Using uv (recommended)</td>
@@ -28,14 +32,14 @@ A simple and flexible SDK for ML experiment tracking and data storage.
 <td>
 
 ```shell
-uv add dreamlake@0.70.8
+uv add dreamlake@0.70.9
 ```
 
 </td>
 <td>
 
 ```shell
-pip install dreamlake==0.70.8
+pip install dreamlake==0.70.9
 ```
 
 </td>
@@ -116,13 +120,45 @@ anything the wrapper prints would corrupt the JSON contract above. It is
 not registered in `[project.scripts]`, on purpose: the `dreamlake` name on
 `PATH` belongs to the standalone CLI.
 
-## Bounded sandbox run (0.70.8 candidate)
+## Sandbox directory pages (0.70.9 candidate)
 
-The 0.70.8 candidate adds `Processes.run(input, limits, **options)` and
+The unpublished 0.70.9 candidate adds `Sandboxes.list_resources` and
+`AsyncSandboxes.list_resources`, for nineteen sandbox wire operations. Each call
+observes one directory page through the existing owner-scoped LIST route, with
+an explicit null cursor or the complete returned continuation. It sends one POST
+and never starts a process, automatically paginates, retries or resets a cursor.
+
+```python
+sandboxes = client.sandboxes("my-team")
+page = sandboxes.list_resources(sandbox_id, {
+    "version": 1, "generation": generation, "path": "outputs", "cursor": None,
+})
+if page["nextCursor"] is not None:
+    next_page = sandboxes.list_resources(sandbox_id, {
+        "version": 1, "generation": generation, "path": "outputs",
+        "cursor": page["nextCursor"],
+    })
+```
+
+Closed inputs preserve sandbox, generation, path and root identity; JSON encoding
+counts toward the list-only 8,192-byte body limit. Read remains 4,096 bytes.
+Directory metadata and cursors grant no access, symlink traversal or content
+snapshot. Obtain a fresh file reference before reading bytes. Timeout or lost
+response can follow remote read work; neither establishes remote cancellation.
+Existing sync HTTPX phase timeouts, async cancellation and object-only response
+decoding remain unchanged. See [directory pages](docs/sandboxes.md#directory-pages-unreleased)
+for exact grammar, safe error codes and native limits. The accepted generated
+source/wheel checks are separate from new public-package and selected-host
+qualification; this candidate makes no such claim.
+
+## Bounded sandbox run (0.70.8)
+
+Published 0.70.8 includes `Processes.run(input, limits, **options)` and
 `await AsyncProcesses.run(...)` over the existing process start/log routes.
-This candidate is not yet published; public 0.70.7 excludes this helper.
-Package installation and live-host qualification are separate. It does not add
-a shell or backend capability. See the [bounded run guide](docs/sandboxes.md#bounded-run-helper).
+Its fresh public wheel/sdist and isolated installed generated-HTTP qualification
+are retained; they do not qualify directory listing or a live host/provider.
+The helper adds no shell or backend capability. See the
+[bounded run guide](docs/sandboxes.md#bounded-run-helper).
 
 ```python
 result = client.sandboxes("my-team").processes(sandbox_id).run(
