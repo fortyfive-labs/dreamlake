@@ -17,13 +17,12 @@ Version **0.70.6** adds one [file-resource operation](#file-references-and-byte-
 Version **0.70.7** adds [pipe input and EOF](#pipe-input-and-eof), bringing it to 18.
 Version **0.70.8** adds a [bounded run helper](#bounded-run-helper)
 over those existing operations; the wire-operation count remains 18.
-The unpublished **0.70.9 candidate** adds [directory pages](#directory-pages-unreleased)
+Published **0.70.9** adds [directory pages](#directory-pages)
 as the nineteenth operation; public 0.70.8 does not include it.
 
 ## Quickstart without credentials
 
-After 0.70.9 is published, install it in a local virtual environment. These
-commands target the unpublished candidate; they do not claim public availability:
+Install published 0.70.9 in a local virtual environment:
 
 ```sh
 python3 -m venv .venv
@@ -81,11 +80,11 @@ fixtures need no account, host or provider credentials. See
 [timeouts and cancellation](#timeouts-and-cancellation) and
 [errors](#errors) before using the API with a real server.
 
-## Directory pages (unreleased)
+## Directory pages
 
-**0.70.9 release candidate; not yet published. Public 0.70.8 excludes listing.** `Sandboxes.list_resources`
-and `AsyncSandboxes.list_resources` add one typed wire operation (19 including
-this source candidate). They observe one directory page through
+**Published in 0.70.9.** `Sandboxes.list_resources` and
+`AsyncSandboxes.list_resources` add one typed wire operation (19 in total).
+They observe one directory page through
 `POST /namespaces/:namespace/sandboxes/:sandboxId/resources/list`; they do not
 start a process, emulate a shell command, prefetch or automatically paginate.
 
@@ -142,13 +141,16 @@ lost-reply recovery handle. Timeout/cancellation follows the existing transport:
 sync timeouts bound HTTP phases, not the whole operation, and there is no sync
 in-flight abort; async task cancellation propagates through local cleanup.
 Neither proves a remote operation stopped. Actual deployed backend and selected
-host compatibility must be qualified separately from these source fixtures.
+host compatibility must be qualified separately from these generated fixtures.
 
-The frozen 208-case corpus is replayed through both public APIs against local
-HTTP peers (416 executions, 208 distinct cases). Native controls cover snapshot
-timing, explicit two-page calls, malformed/unknown responses, timeout, cancellation
-and safe errors. These generated peers are not live-host or published-package
-qualification.
+A fresh isolated installation of the public 0.70.9 wheel passed 457 LIST checks:
+the frozen 208-case corpus in each API family (416 executions, 208 distinct
+cases), plus 41 native/export checks. Each family made 61 POSTs and refused 147
+inputs locally. Native controls cover snapshot timing, explicit two-page calls,
+malformed/unknown responses, timeout, cancellation and safe errors. The wheel
+and source distribution match the Actions release artifacts; all 177 installed
+runtime files match the reviewed source. These generated HTTP peers establish
+installed-client behavior, not live-host or provider acceptance.
 
 ## File references and byte ranges
 
@@ -302,7 +304,7 @@ accepted in its place.
 | `list(query)` | Read one page. Query: `limit` (1–100), `cursor`. |
 | `stop(sandbox_id)` | Refuse new starts and ask to cancel unfinished processes. |
 | `delete(sandbox_id)` | Mark a stopped sandbox deleted. Removes no files. |
-| `list_resources(sandbox_id, input)` | Unreleased. Observe one [directory page](#directory-pages-unreleased); explicit next cursor, no automatic pagination. |
+| `list_resources(sandbox_id, input)` | Added in 0.70.9. Observe one [directory page](#directory-pages); explicit next cursor, no automatic pagination. |
 | `read_resource(sandbox_id, input)` | Since 0.70.6. Obtain a [file reference or byte range](#file-references-and-byte-ranges). |
 | `processes(id).start(input)` | Start a process. |
 | `processes(id).get(process_id)` | Read one process. |

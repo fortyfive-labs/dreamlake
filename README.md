@@ -19,9 +19,10 @@ A simple and flexible SDK for ML experiment tracking and data storage.
 
 ## Installation
 
-The instructions below target the **unpublished 0.70.9 release candidate**.
-Use them after its public release; current public 0.70.8 excludes directory
-listing. A local candidate build is not public-install or live-host acceptance.
+**0.70.9 is published on PyPI**, including sandbox directory listing. The public
+wheel and source distribution match the release artifacts, and a fresh isolated
+installation passed the LIST checks against generated local HTTP servers.
+Live-host acceptance remains separate.
 
 <table>
 <tr>
@@ -120,9 +121,9 @@ anything the wrapper prints would corrupt the JSON contract above. It is
 not registered in `[project.scripts]`, on purpose: the `dreamlake` name on
 `PATH` belongs to the standalone CLI.
 
-## Sandbox directory pages (0.70.9 candidate)
+## Sandbox directory pages (0.70.9)
 
-The unpublished 0.70.9 candidate adds `Sandboxes.list_resources` and
+Published 0.70.9 adds `Sandboxes.list_resources` and
 `AsyncSandboxes.list_resources`, for nineteen sandbox wire operations. Each call
 observes one directory page through the existing owner-scoped LIST route, with
 an explicit null cursor or the complete returned continuation. It sends one POST
@@ -146,10 +147,12 @@ Directory metadata and cursors grant no access, symlink traversal or content
 snapshot. Obtain a fresh file reference before reading bytes. Timeout or lost
 response can follow remote read work; neither establishes remote cancellation.
 Existing sync HTTPX phase timeouts, async cancellation and object-only response
-decoding remain unchanged. See [directory pages](docs/sandboxes.md#directory-pages-unreleased)
-for exact grammar, safe error codes and native limits. The accepted generated
-source/wheel checks are separate from new public-package and selected-host
-qualification; this candidate makes no such claim.
+decoding remain unchanged. See [directory pages](docs/sandboxes.md#directory-pages)
+for exact grammar, safe error codes and native limits. The fresh public
+installation passed 457 LIST checks: the same 208 portable cases in each of the
+sync and async families, plus 41 native/export checks. Each family made 61 POSTs
+and refused 147 inputs locally. These generated-server checks do not establish
+selected-host or provider compatibility.
 
 ## Bounded sandbox run (0.70.8)
 

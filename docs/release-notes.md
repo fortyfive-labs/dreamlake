@@ -1,8 +1,8 @@
 # Release notes
 
-## 0.70.9 — Sandbox directory pages (candidate)
+## 0.70.9 — Sandbox directory pages
 
-The unpublished release candidate adds synchronous `Sandboxes.list_resources`
+Published on PyPI. This release adds synchronous `Sandboxes.list_resources`
 and asynchronous `AsyncSandboxes.list_resources`, bringing the sandbox API to
 nineteen wire operations. Each call observes one page of at most 200 directory
 entries with nullable metadata and an explicit continuation cursor. Callers
@@ -15,12 +15,16 @@ are preserved. No automatic pagination, retry, cursor reset, process launch or
 permission grant is added. A cursor is not a content snapshot; read bytes only
 through a fresh file reference.
 
-The unchanged 208-case corpus covers both API families through generated HTTP;
-source and local candidate-wheel evidence is retained. New public installation
-and selected-host compatibility remain separate acceptance steps. Existing
-object-only response decoding, sync HTTPX phase timeouts, async cancellation and
-no hard-wall or remote-termination guarantee remain unchanged. See
-[directory pages](sandboxes.md#directory-pages-unreleased).
+The public wheel and source distribution match the artifacts from publisher
+[51834268992](https://github.com/fortyfive-labs/dreamlake/actions/runs/51834268992),
+built from source `4608dfa7d50ad7c70a340e70da65be820558779f`. A fresh isolated
+public installation passed 457 LIST checks: 208 portable cases in each of the
+sync and async families, plus 41 native/export checks. Each family made 61 POSTs
+and refused 147 inputs locally; all 177 installed runtime files match the
+reviewed source. These generated-server checks do not establish selected-host
+or provider compatibility. Existing object-only response decoding, sync HTTPX
+phase timeouts, async cancellation and no hard-wall or remote-termination
+guarantee remain unchanged. See [directory pages](sandboxes.md#directory-pages).
 
 ## 0.70.8 — Bounded process run helper
 
