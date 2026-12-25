@@ -1,5 +1,27 @@
 # Release notes
 
+## 0.70.7 — Process pipe input and EOF
+
+Synchronous and asynchronous process clients add `write_stdin` and `close_stdin`
+for existing ordinary processes, bringing the sandbox API to eighteen wire
+operations. Each call sends at most one POST with the caller's retained process,
+generation and operation identity. Writes accept canonical padded standard
+base64 encoding of 1–16384 bytes; empty input is not EOF.
+
+An accepted write acknowledges queued bytes, not consumption by the process.
+Await its acknowledgement before closing when ordering matters: EOF drains
+preceding queued bytes. Unknown mutation outcomes do not authorize a new
+operation ID. The client never retries, restarts or cancels the process
+implicitly; an explicit identical replay requires the original daemon's
+retained state.
+
+The frozen 84-case corpus covers 80 synchronous and 84 asynchronous cases;
+four in-flight abort cases have no synchronous equivalent. Existing sync HTTPX
+phase timeouts and async request deadlines remain unchanged, with no hard
+wall-clock cleanup or remote-termination guarantee. Local source validation is
+separate from public package installation and live backend/host acceptance.
+See [pipe input and EOF](sandboxes.md#pipe-input-and-eof).
+
 ## 0.70.6 — Sandbox file references and byte ranges
 
 Synchronous and asynchronous sandbox clients add `read_resource` for a file or

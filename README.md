@@ -28,14 +28,14 @@ A simple and flexible SDK for ML experiment tracking and data storage.
 <td>
 
 ```shell
-uv add dreamlake@0.70.6
+uv add dreamlake@0.70.7
 ```
 
 </td>
 <td>
 
 ```shell
-pip install dreamlake==0.70.6
+pip install dreamlake==0.70.7
 ```
 
 </td>
@@ -161,13 +161,14 @@ with dash_writer("team", "research", run_key="trial_1") as run:
     run.metrics("train").log(step=0, loss=1.2)
 ```
 
-## Pipe input (unreleased source)
+## Pipe input (0.70.7)
 
 `client.sandboxes(namespace).processes(sandbox_id)` now has `write_stdin` and
 `close_stdin`; `client.async_sandboxes(...)` provides the same methods with
-`await`. These source additions are not in the published `0.70.6` package and
-require the corresponding server routes. Generated loopback tests establish
-client behavior, not deployment or live host qualification.
+`await`. Version `0.70.7` packages these additions; using them requires the
+corresponding server routes. Package availability and backend deployment are
+separate prerequisites. Generated loopback tests establish client behavior,
+not publication, deployment or live host qualification.
 
 For an existing ordinary process started without `terminal`:
 

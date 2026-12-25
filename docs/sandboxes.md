@@ -14,14 +14,15 @@ operations in total.
 
 Version **0.70.6** adds one [file-resource operation](#file-references-and-byte-ranges)
 (`read_resource`), bringing the wire-operation count to 16.
+Version **0.70.7** adds [pipe input and EOF](#pipe-input-and-eof), bringing it to 18.
 
 ## Quickstart without credentials
 
-Install the published package in a local virtual environment:
+Install this version in a local virtual environment once it is available:
 
 ```sh
 python3 -m venv .venv
-.venv/bin/python -m pip install "dreamlake==0.70.6"
+.venv/bin/python -m pip install "dreamlake==0.70.7"
 ```
 
 Save the following as `sandbox_golden.py`, then run
@@ -186,15 +187,70 @@ accepted in its place.
 | `processes(id).logs(process_id, query)` | Read output. Query: `cursor`, `waitMs` (0–10000). |
 | `processes(id).wait(process_id, query)` | Watch for the end. Query: `timeoutMs` (0–30000). |
 | `processes(id).cancel(process_id)` | Ask the host to end the process. |
+| `processes(id).write_stdin(process_id, input)` | Since 0.70.7. Queue bytes for an ordinary process. |
+| `processes(id).close_stdin(process_id, input)` | Since 0.70.7. Request EOF after queued bytes drain. |
 | `processes(id).write_terminal(process_id, input)` | Since 0.70.4. Send bytes to a [terminal](#terminals). |
 | `processes(id).resize_terminal(process_id, input)` | Since 0.70.4. Change the size of a [terminal](#terminals). |
 
 `argv` is passed as written, without a shell. A process on pipes, the default,
-has no stdin or interactive input.
+accepts explicit pipe input through the operations below. Interactive terminal
+semantics still require a process started with `terminal`.
 
 `sandbox_reference` and `sandbox_process_reference`, from `dreamlake.api`,
 validate plain `{namespace, sandboxId, processId}` references. A reference
 grants no access.
+
+## Pipe input and EOF
+
+**Added in 0.70.7.** Both process client families expose
+`write_stdin(process_id, input, **options)` and
+`close_stdin(process_id, input, **options)`; await these methods on the async
+family. Options may include `transport_timeout_ms`; omit it to use the default.
+They require the corresponding backend routes.
+Local client tests do not establish public package availability, deployed route
+support or live host qualification.
+
+For an existing process started without `terminal`:
+
+```python
+import base64
+
+processes = client.sandboxes(namespace).processes(sandbox_id)
+processes.write_stdin(process_id, {
+    "generation": generation,
+    "operationId": "input-1",
+    "dataBase64": base64.b64encode(b"hello\n").decode("ascii"),
+})
+processes.close_stdin(process_id, {
+    "generation": generation,
+    "operationId": "eof-1",
+})
+```
+
+Retain each operation ID with its exact input before sending. Generation is a
+finite, positive, integral JSON number no greater than `9007199254740991`;
+booleans are refused. Operation IDs contain 1–128 ASCII letters, digits, `.`,
+`_`, `:` or `-` and start with a letter or digit. Write accepts canonical padded
+standard base64 for 1–16384 bytes; empty bytes are not EOF. Close accepts only
+generation and operation ID. Unknown fields and invalid input are refused
+before HTTP. The exported `SandboxPipeWriteInput`, `SandboxPipeCloseInput` and
+`ProcessPipeResult` types describe these inputs and results; existing response
+handling returns JSON objects without strict receipt validation.
+
+Each call sends at most one POST. `accepted` means queued, not read by the
+process. Await a write acknowledgement before closing when ordering matters;
+EOF drains preceding queued bytes. Writes and close share operation IDs, and
+reuse with different input conflicts. An unknown outcome is not permission to
+send a new operation: only an explicit identical replay refers to the same ID,
+and it depends on the original daemon's retained state. There is no automatic
+retry, fallback, new generation, restart or process cancellation.
+
+`transport_timeout_ms` uses existing sync HTTPX phase limits and the async
+request deadline. Async task cancellation stops local waiting; sync has no
+abort signal. Cleanup may outlast those limits, and remote completion or
+termination is not guaranteed. The portable corpus has 84 cases, with 80 sync
+and 84 async controls; the four in-flight abort controls are unsupported in
+sync. PTY input remains `write_terminal`; byte `0x04` is not a portable EOF.
 
 ## Terminals
 
