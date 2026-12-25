@@ -17,14 +17,17 @@ Version **0.70.6** adds one [file-resource operation](#file-references-and-byte-
 Version **0.70.7** adds [pipe input and EOF](#pipe-input-and-eof), bringing it to 18.
 Version **0.70.8** adds a [bounded run helper](#bounded-run-helper)
 over those existing operations; the wire-operation count remains 18.
+The unpublished **0.70.9 candidate** adds [directory pages](#directory-pages-unreleased)
+as the nineteenth operation; public 0.70.8 does not include it.
 
 ## Quickstart without credentials
 
-Install the published version in a local virtual environment:
+After 0.70.9 is published, install it in a local virtual environment. These
+commands target the unpublished candidate; they do not claim public availability:
 
 ```sh
 python3 -m venv .venv
-.venv/bin/python -m pip install "dreamlake==0.70.8"
+.venv/bin/python -m pip install "dreamlake==0.70.9"
 ```
 
 Save the following as `sandbox_golden.py`, then run
@@ -80,7 +83,7 @@ fixtures need no account, host or provider credentials. See
 
 ## Directory pages (unreleased)
 
-**Source only, not included in published 0.70.8.** `Sandboxes.list_resources`
+**0.70.9 release candidate; not yet published. Public 0.70.8 excludes listing.** `Sandboxes.list_resources`
 and `AsyncSandboxes.list_resources` add one typed wire operation (19 including
 this source candidate). They observe one directory page through
 `POST /namespaces/:namespace/sandboxes/:sandboxId/resources/list`; they do not
@@ -238,7 +241,8 @@ Only sandboxes have an async family. The other client families are synchronous.
 
 ## Bounded run helper
 
-**0.70.8 candidate; not yet published.** Both process families provide
+**Published in 0.70.8.** Its fresh isolated installed generated-HTTP qualification
+is retained; it does not establish a live host/provider result. Both process families provide
 `run(input, limits, **options)`. The async family is awaited. Public 0.70.7 does
 not include this helper, and source or package tests do not establish live-host
 qualification. Use an existing sandbox and a caller-retained start request ID:

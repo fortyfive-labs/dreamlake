@@ -1,6 +1,28 @@
 # Release notes
 
-## 0.70.8 — Bounded process run helper (candidate)
+## 0.70.9 — Sandbox directory pages (candidate)
+
+The unpublished release candidate adds synchronous `Sandboxes.list_resources`
+and asynchronous `AsyncSandboxes.list_resources`, bringing the sandbox API to
+nineteen wire operations. Each call observes one page of at most 200 directory
+entries with nullable metadata and an explicit continuation cursor. Callers
+retain the complete sandbox/generation/path/root tuple for the next page.
+
+Required-null and closed input validation precede transport. The encoded list
+request is limited to 8,192 bytes; existing resource reads remain 4,096 bytes.
+The three fixed cursor-invalid, directory-changed and directory-too-large errors
+are preserved. No automatic pagination, retry, cursor reset, process launch or
+permission grant is added. A cursor is not a content snapshot; read bytes only
+through a fresh file reference.
+
+The unchanged 208-case corpus covers both API families through generated HTTP;
+source and local candidate-wheel evidence is retained. New public installation
+and selected-host compatibility remain separate acceptance steps. Existing
+object-only response decoding, sync HTTPX phase timeouts, async cancellation and
+no hard-wall or remote-termination guarantee remain unchanged. See
+[directory pages](sandboxes.md#directory-pages-unreleased).
+
+## 0.70.8 — Bounded process run helper
 
 Synchronous `Processes.run` and asynchronous `AsyncProcesses.run` combine one
 process start with sequential log observations over the existing routes. Callers
@@ -15,8 +37,9 @@ output does not imply remote completion. Sync HTTPX phase-timeout and async
 cancellation/cleanup limits remain explicit; page limits count SDK dispatches,
 not transport-level reconnections.
 
-This is an unpublished release candidate. Public 0.70.7 excludes `run`; existing
-stdin qualification does not qualify this new helper on a live host. See the
+Published 0.70.8 passed public wheel/sdist identity and fresh isolated installed
+generated-HTTP qualification. That retained evidence does not qualify directory
+listing or a live host/provider. See the
 [bounded run guide](sandboxes.md#bounded-run-helper).
 
 ## 0.70.7 — Process pipe input and EOF
