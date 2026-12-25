@@ -1,5 +1,23 @@
 # Release notes
 
+## 0.70.5 — Bounded sandbox log iterators
+
+Synchronous and asynchronous process clients add `stream_logs` over the existing
+logs GET operation. Each iterator yields one validated page per advance with a
+caller-selected total observation budget and page limit. It preserves opaque
+cursors, binary chunk boundaries and PTY output, and exposes explicit local end
+reasons without sending process control or retrying failed reads.
+
+Async cancellation joins owned response and client cleanup; earlier request
+failures remain errors when cleanup crosses the observation deadline. Sync time
+is an admission/post-read budget, and either mode may wait for transport cleanup
+beyond that budget. No hard wall-time or remote-process completion is promised.
+
+The 34-case portable corpus is exercised in both modes. The existing 403
+`sandbox_access_denied` → `request_failed` error dialect remains documented.
+This release preserves the 15 existing pipe/PTY operations and does not claim
+live-host qualification. See [Sandboxes](sandboxes.md#bounded-log-iterators).
+
 ## 0.70.4 — Sandbox terminal byte input and resize
 
 Both synchronous and asynchronous sandbox clients now accept an optional
