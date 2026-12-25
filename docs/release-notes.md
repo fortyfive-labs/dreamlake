@@ -1,5 +1,24 @@
 # Release notes
 
+## 0.70.8 — Bounded process run helper (candidate)
+
+Synchronous `Processes.run` and asynchronous `AsyncProcesses.run` combine one
+process start with sequential log observations over the existing routes. Callers
+supply a stable request identity and explicit total-time, page and output limits.
+The helper preserves process identity, opaque cursors and separate binary output
+streams. Whole pages are retained only when they fit the output limit.
+
+It never retries a start, closes stdin, cancels a process or creates a sandbox
+implicitly. Terminal nonzero exits are results; transport and protocol failures
+expose safe partial progress through `SandboxRunError`. A deadline or truncated
+output does not imply remote completion. Sync HTTPX phase-timeout and async
+cancellation/cleanup limits remain explicit; page limits count SDK dispatches,
+not transport-level reconnections.
+
+This is an unpublished release candidate. Public 0.70.7 excludes `run`; existing
+stdin qualification does not qualify this new helper on a live host. See the
+[bounded run guide](sandboxes.md#bounded-run-helper).
+
 ## 0.70.7 — Process pipe input and EOF
 
 Synchronous and asynchronous process clients add `write_stdin` and `close_stdin`

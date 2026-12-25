@@ -15,6 +15,8 @@ operations in total.
 Version **0.70.6** adds one [file-resource operation](#file-references-and-byte-ranges)
 (`read_resource`), bringing the wire-operation count to 16.
 Version **0.70.7** adds [pipe input and EOF](#pipe-input-and-eof), bringing it to 18.
+The unpublished **0.70.8 candidate** adds a [bounded run helper](#bounded-run-helper)
+over those existing operations; the wire-operation count remains 18.
 
 ## Quickstart without credentials
 
@@ -22,7 +24,7 @@ Install this version in a local virtual environment once it is available:
 
 ```sh
 python3 -m venv .venv
-.venv/bin/python -m pip install "dreamlake==0.70.7"
+.venv/bin/python -m pip install "dreamlake==0.70.8"
 ```
 
 Save the following as `sandbox_golden.py`, then run
@@ -165,6 +167,54 @@ async def main(sandbox_id, process_id):
 
 Only sandboxes have an async family. The other client families are synchronous.
 
+## Bounded run helper
+
+**0.70.8 candidate; not yet published.** Both process families provide
+`run(input, limits, **options)`. The async family is awaited. Public 0.70.7 does
+not include this helper, and source or package tests do not establish live-host
+qualification. Use an existing sandbox and a caller-retained start request ID:
+
+```python
+result = processes.run(
+    {"requestId": "caller-owned-run-id", "generation": generation,
+     "argv": ["printf", "hello"]},
+    {"totalTimeoutMs": 30_000, "maxPages": 50, "maxOutputBytes": 1_048_576},
+)
+# Async: result = await async_processes.run(input, limits)
+# Decode each base64 chunk separately; preserve stdout/stderr/pty identity.
+```
+
+All three limits are required: totalTimeoutMs 1–300000, maxPages 1–1000 and
+maxOutputBytes 1–8388608. Finite integral floats are accepted for these new
+limits; booleans and fractions are refused. Existing start input grammar is
+unchanged. Input and limits are copied before I/O; async snapshots occur when
+the coroutine executes, before its first await.
+
+One start SDK dispatch is followed by sequential log dispatches. There is no
+automatic retry, stdin EOF, process cancellation or sandbox creation. A program
+waiting for stdin may remain active after the helper returns. After an uncertain
+start, retain its exact request ID and input; the helper does not re-POST.
+
+Results include process identity, separate base64 output chunks, accepted cursor,
+page/byte counts and a reason: terminal, deadline, page_limit, output_limit,
+unknown, gap or unavailable. A nonzero process exit is a normal result. Whole
+pages must fit before admission; overflow preserves the earlier output and
+cursor. Complete means terminal and drained with available output and no
+observed truncation. Each page permits at most 128 chunks. These are retained
+result limits, not a transport-body or total allocation bound.
+
+`SandboxRunError` reports fixed phase/kind, optional HTTP status and safe partial
+progress without raw causes, request data or server error text. Returned output
+can itself contain sensitive data. Lost or invalid start acknowledgement leaves
+the process identity unknown.
+
+Sync timeouts bound HTTPX phases; trickling or custom blocking transports may
+outlast the observation budget, and late successful reads are discarded. Earlier
+request failures preserve their classification through joined cleanup. Async
+cancellation propagates CancelledError after cleanup without promising partial
+progress; sync has no task cancellation. Neither implies remote termination.
+Page limits count SDK dispatches, not native/custom transport reconnects.
+
 ## Operations
 
 Inputs, queries and results are plain dicts with camelCase fields. Unknown
@@ -191,6 +241,9 @@ accepted in its place.
 | `processes(id).close_stdin(process_id, input)` | Since 0.70.7. Request EOF after queued bytes drain. |
 | `processes(id).write_terminal(process_id, input)` | Since 0.70.4. Send bytes to a [terminal](#terminals). |
 | `processes(id).resize_terminal(process_id, input)` | Since 0.70.4. Change the size of a [terminal](#terminals). |
+
+`processes(id).run(input, limits)` is a local helper over start/logs, not a new
+wire operation. See [bounded run](#bounded-run-helper).
 
 `argv` is passed as written, without a shell. A process on pipes, the default,
 accepts explicit pipe input through the operations below. Interactive terminal

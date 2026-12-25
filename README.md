@@ -28,14 +28,14 @@ A simple and flexible SDK for ML experiment tracking and data storage.
 <td>
 
 ```shell
-uv add dreamlake@0.70.7
+uv add dreamlake@0.70.8
 ```
 
 </td>
 <td>
 
 ```shell
-pip install dreamlake==0.70.7
+pip install dreamlake==0.70.8
 ```
 
 </td>
@@ -116,12 +116,13 @@ anything the wrapper prints would corrupt the JSON contract above. It is
 not registered in `[project.scripts]`, on purpose: the `dreamlake` name on
 `PATH` belongs to the standalone CLI.
 
-## Bounded sandbox run (source only)
+## Bounded sandbox run (0.70.8 candidate)
 
-The source SDK adds `Processes.run(input, limits, **options)` and
+The 0.70.8 candidate adds `Processes.run(input, limits, **options)` and
 `await AsyncProcesses.run(...)` over the existing process start/log routes.
-This addition is not in the published 0.70.7 package; package and live-host
-qualification are separate. It does not add a shell or backend capability.
+This candidate is not yet published; public 0.70.7 excludes this helper.
+Package installation and live-host qualification are separate. It does not add
+a shell or backend capability. See the [bounded run guide](docs/sandboxes.md#bounded-run-helper).
 
 ```python
 result = client.sandboxes("my-team").processes(sandbox_id).run(
