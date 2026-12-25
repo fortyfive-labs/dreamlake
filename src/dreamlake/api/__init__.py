@@ -168,3 +168,6 @@ __all__ += ["Bundles", "BundleSearchError", "AssetSearchPage", "AssetHit", "Phys
 
 from .sandboxes import Sandboxes, AsyncSandboxes, SandboxReference, SandboxProcessReference, sandbox_reference, sandbox_process_reference, SandboxError, SandboxRequestNotSent, SandboxHttpError, SandboxTransportError, SandboxTimeout
 __all__ += ["Sandboxes", "AsyncSandboxes", "SandboxReference", "SandboxProcessReference", "sandbox_reference", "sandbox_process_reference", "SandboxError", "SandboxRequestNotSent", "SandboxHttpError", "SandboxTransportError", "SandboxTimeout"]
+
+from .sandboxes import SandboxPipeWriteInput, SandboxPipeCloseInput, ProcessPipeResult
+__all__ += ["SandboxPipeWriteInput", "SandboxPipeCloseInput", "ProcessPipeResult"]

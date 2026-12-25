@@ -161,6 +161,52 @@ with dash_writer("team", "research", run_key="trial_1") as run:
     run.metrics("train").log(step=0, loss=1.2)
 ```
 
+## Pipe input (unreleased source)
+
+`client.sandboxes(namespace).processes(sandbox_id)` now has `write_stdin` and
+`close_stdin`; `client.async_sandboxes(...)` provides the same methods with
+`await`. These source additions are not in the published `0.70.6` package and
+require the corresponding server routes. Generated loopback tests establish
+client behavior, not deployment or live host qualification.
+
+For an existing ordinary process started without `terminal`:
+
+```python
+import base64
+
+processes = client.sandboxes(namespace).processes(sandbox_id)
+processes.write_stdin(process_id, {
+    "generation": generation,
+    "operationId": "input-1",  # Choose once and retain with these exact bytes.
+    "dataBase64": base64.b64encode(b"hello\n").decode("ascii"),
+})
+processes.close_stdin(process_id, {
+    "generation": generation,
+    "operationId": "eof-1",
+})
+```
+
+Each call sends at most one request. Write accepts canonical padded standard
+base64 for 1–16384 bytes; empty data is not EOF. Generation is a safe positive
+integer, and operation IDs are 1–128 ASCII letters, digits, `.`, `_`, `:` or
+`-`, starting with a letter or digit. Other input fields are refused locally.
+`SandboxPipeWriteInput`, `SandboxPipeCloseInput` and `ProcessPipeResult` are
+available from `dreamlake.api`. Results are JSON objects, not schema-validated
+receipts.
+
+`accepted` means queued, not consumed. Await a write acknowledgement before
+closing when ordering matters; EOF drains preceding queued bytes. Writes and
+EOF share operation IDs. Reusing an ID with different input conflicts. After
+an unknown outcome, never resend with a new ID: only an explicit identical
+replay refers to the same operation, and recovery requires the original daemon's
+retained state. Nothing retries, restarts or cancels the process automatically.
+
+`transport_timeout_ms` preserves existing timeout behavior: sync HTTPX phase
+limits, async request deadline. Async task cancellation ends local waiting;
+the sync interface has no abort signal. Neither guarantees remote termination
+or a hard wall-clock cleanup bound. PTY input remains `write_terminal`; byte
+`0x04` is not a portable EOF operation.
+
 ## Development Setup
 
 ### Installing Dev Dependencies

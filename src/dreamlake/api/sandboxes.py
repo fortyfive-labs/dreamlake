@@ -1,8 +1,8 @@
 """Sandboxes: durable records that group processes on one exact enrolled host.
 
 ``host-workspace`` adds no isolation. This family covers ``sandbox-pipe-v1`` and
-the terminal start, write and resize of ``sandbox-pty-v1``. There is no stdin for
-a process on pipes, no end-of-input and no implied shell. Inputs and results are
+the terminal start, write and resize of ``sandbox-pty-v1``, plus explicit pipe
+input and EOF in ``sandbox-pipe-input-v1``. There is no implied shell. Inputs and results are
 plain dicts with the documented camelCase wire fields.
 
 Each wire call sends at most one request. The explicit ``stream_logs`` pull
@@ -42,6 +42,9 @@ __all__ = [
     "AsyncSandboxLogStream",
     "AsyncSandboxes",
     "Processes",
+    "ProcessPipeResult",
+    "SandboxPipeWriteInput",
+    "SandboxPipeCloseInput",
     "SandboxError",
     "SandboxHttpError",
     "SandboxLogStream",
@@ -252,6 +255,12 @@ class ProcessTerminalResult(ProcessResult):
     operation: SandboxTerminalOperation
 
 
+class ProcessPipeResult(ProcessResult):
+    """Input or EOF was queued; this is not proof that the program consumed it."""
+
+    operation: SandboxTerminalOperation
+
+
 class ProcessList(TypedDict):
     processes: list[SandboxProcess]
     hasMore: Literal[False]
@@ -278,6 +287,15 @@ class SandboxProcessStartInput(TypedDict):
 class SandboxTerminalWriteInput(TypedDict):
     generation: int
     operationId: str  # Stable, caller-owned. A new ID can deliver the bytes twice.
+    dataBase64: str  # 1 to 16384 raw bytes as canonical padded standard base64.
+
+
+class SandboxPipeCloseInput(TypedDict):
+    generation: int
+    operationId: str  # Stable, caller-owned. Writes and EOF share these IDs.
+
+
+class SandboxPipeWriteInput(SandboxPipeCloseInput):
     dataBase64: str  # 1 to 16384 raw bytes as canonical padded standard base64.
 
 
@@ -606,6 +624,24 @@ def _terminal_resize_body(input: Any) -> bytes:
     return _dump({**_terminal_operation(value), **_terminal_size(value)})
 
 
+def _pipe_body(input: Any, *, write: bool) -> bytes:
+    keys = ("generation", "operationId", "dataBase64") if write else ("generation", "operationId")
+    value = _fields(input, "Pipe input", keys)
+    generation = value.get("generation")
+    # JSON 1.0/1e0 are whole numbers in the wire contract. Keep this normalization
+    # local to pipe input; legacy operations deliberately require Python ints.
+    if (type(generation) not in (int, float) or not 1 <= generation <= _MAX_SAFE_INTEGER
+            or (type(generation) is float and not generation.is_integer())):
+        _refuse(f"generation must be an integer from 1 to {_MAX_SAFE_INTEGER}")
+    body = {"generation": int(generation), "operationId": _request_id(value.get("operationId"), "operationId")}
+    if write:
+        data = value.get("dataBase64")
+        if not _canonical_base64(data):
+            _refuse(f"dataBase64 must be 1 to {_TERMINAL_INPUT_BYTES} bytes as canonical padded standard base64")
+        body["dataBase64"] = data
+    return _dump(body)
+
+
 def _start_body(input: Any) -> bytes:
     known = ("requestId", "generation", "argv", "cwd", "env", "timeoutSeconds", "terminal")
     value = _fields(input, "Process input", known)
@@ -701,6 +737,11 @@ class _ProcessCalls:
 
     def _one(self, process_id: str) -> str:
         return f"{self._base}/{_hex(process_id, 'processId', 64)}"
+
+    def _pipe_call(self, process_id: str, input: Any, options: Any, *, write: bool) -> SandboxCall:
+        path = f"{self._one(process_id)}/stdin/{'write' if write else 'close'}"
+        body = _pipe_body(input, write=write)
+        return SandboxCall("POST", path, _timeout(options), content=body)
 
     def _write_terminal_call(self, process_id: str, input: Any, options: Any) -> SandboxCall:
         path = f"{self._one(process_id)}/terminal/write"
@@ -983,6 +1024,25 @@ class Processes(_ProcessCalls):
         """Watch only. The wait ending, or a client timeout, never cancels the process."""
         return send(self._client, self._wait_call(process_id, query, options))
 
+    def write_stdin(
+        self, process_id: str, input: SandboxPipeWriteInput, **options: Unpack[SandboxRequestOptions]
+    ) -> ProcessPipeResult:
+        """Queue bytes for an ordinary pipe process, once, without retrying.
+
+        Acceptance is not consumption. After an unknown outcome an explicit
+        replay must retain the same operationId and input; recovery is not guaranteed.
+        """
+        return send(self._client, self._pipe_call(process_id, input, options, write=True))
+
+    def close_stdin(
+        self, process_id: str, input: SandboxPipeCloseInput, **options: Unpack[SandboxRequestOptions]
+    ) -> ProcessPipeResult:
+        """Queue EOF after preceding bytes. Await write acknowledgement for ordering.
+
+        Writes and EOF share operation IDs. This does not cancel the process.
+        """
+        return send(self._client, self._pipe_call(process_id, input, options, write=False))
+
     def write_terminal(
         self, process_id: str, input: SandboxTerminalWriteInput, **options: Unpack[SandboxRequestOptions]
     ) -> ProcessTerminalResult:
@@ -1088,6 +1148,25 @@ class AsyncProcesses(_ProcessCalls):
     ) -> ProcessWaitResult:
         """Watch only. Neither a timeout nor task cancellation cancels the process."""
         return await send_async(self._client, self._wait_call(process_id, query, options))
+
+    async def write_stdin(
+        self, process_id: str, input: SandboxPipeWriteInput, **options: Unpack[SandboxRequestOptions]
+    ) -> ProcessPipeResult:
+        """Queue bytes once. An unknown result never authorizes a new-ID resend.
+
+        Acceptance is not consumption. Task cancellation ends local waiting,
+        not the host process; an explicit same-ID replay is not guaranteed recovery.
+        """
+        return await send_async(self._client, self._pipe_call(process_id, input, options, write=True))
+
+    async def close_stdin(
+        self, process_id: str, input: SandboxPipeCloseInput, **options: Unpack[SandboxRequestOptions]
+    ) -> ProcessPipeResult:
+        """Queue EOF after preceding bytes; await write acknowledgement for ordering.
+
+        Writes and EOF share operation IDs. This does not cancel the process.
+        """
+        return await send_async(self._client, self._pipe_call(process_id, input, options, write=False))
 
     async def write_terminal(
         self, process_id: str, input: SandboxTerminalWriteInput, **options: Unpack[SandboxRequestOptions]
