@@ -65,6 +65,11 @@ __all__ = [
     "SandboxLogStreamResponseError",
     "SandboxProcessReference",
     "SandboxReference",
+    "SandboxResourceDirectory",
+    "SandboxResourceCursor",
+    "SandboxResourceEntry",
+    "SandboxResourceListInput",
+    "SandboxResourceListResult",
     "SandboxResourceInput",
     "SandboxResourceReference",
     "SandboxResourceReferenceInput",
@@ -439,6 +444,41 @@ class SandboxProcessReference(SandboxReference):
     processId: str
 
 
+class SandboxResourceDirectory(TypedDict):
+    """Observational directory identity; neither an authority grant nor a snapshot."""
+
+    version: Literal[1]
+    sandboxId: str
+    generation: int
+    path: str
+    rootId: str
+    rootRevision: str
+
+
+class SandboxResourceCursor(SandboxResourceDirectory):
+    hostCursor: str
+
+
+class SandboxResourceEntry(TypedDict):
+    name: str
+    kind: Literal["file", "directory", "unsupported"]
+    size: int | None
+    modifiedAtMs: int | None
+
+
+class SandboxResourceListInput(TypedDict):
+    version: Literal[1]
+    generation: int
+    path: str
+    cursor: SandboxResourceCursor | None
+
+
+class SandboxResourceListResult(TypedDict):
+    directory: SandboxResourceDirectory
+    entries: list[SandboxResourceEntry]
+    nextCursor: SandboxResourceCursor | None
+
+
 class SandboxResourceReference(TypedDict):
     """Revision-bound identity, not a snapshot or access grant."""
 
@@ -578,6 +618,51 @@ def _resource_path(value: Any) -> str:
             if part in ("", ".", "..") or len(part.encode("utf-8")) > 255:
                 _refuse("Resource path must contain relative components of at most 255 bytes")
     return path
+
+
+def _resource_list_integer(value: Any, label: str, high: int = _MAX_SAFE_INTEGER) -> int:
+    # JSON whole numbers have one value even when decoded from 1.0 or 1e0.
+    # Keep legacy resource/read integer decoding unchanged.
+    if type(value) is float and math.isfinite(value) and value.is_integer():
+        value = int(value)
+    return _integer(value, label, 1, high)
+
+
+def _resource_list_body(sandbox_id: str, input: Any) -> bytes:
+    value = _resource_fields(input, ("version", "generation", "path", "cursor"))
+    body: dict[str, Any] = {
+        "version": _resource_list_integer(value["version"], "version", 1),
+        "generation": _resource_list_integer(value["generation"], "generation"),
+        "path": _resource_path(value["path"]),
+        "cursor": None,
+    }
+    if value["cursor"] is not None:
+        c = _resource_fields(value["cursor"], (
+            "version", "sandboxId", "generation", "path", "rootId", "rootRevision", "hostCursor",
+        ))
+        root_id = c["rootId"]
+        if not isinstance(root_id, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", root_id):
+            _refuse("Resource rootId must contain 1-64 letters, digits, underscores or hyphens")
+        token = c["hostCursor"]
+        if not isinstance(token, str) or not re.fullmatch(r"[0-9]{1,4}:[0-9]{13}:[a-f0-9]{64}", token):
+            _refuse("Resource hostCursor has an invalid shape")
+        cursor = {
+            "version": _resource_list_integer(c["version"], "cursor.version", 1),
+            "sandboxId": _hex(c["sandboxId"], "cursor.sandboxId", 64),
+            "generation": _resource_list_integer(c["generation"], "cursor.generation"),
+            "path": _resource_path(c["path"]),
+            "rootId": root_id,
+            "rootRevision": _hex(c["rootRevision"], "cursor.rootRevision", 64),
+            "hostCursor": token,
+        }
+        if cursor["sandboxId"] != sandbox_id or cursor["generation"] != body["generation"] or cursor["path"] != body["path"]:
+            _refuse("Resource cursor must match the selected sandbox, generation and path")
+        body["cursor"] = cursor
+    # Closed scalar fields are rebuilt and serialized before any transport await.
+    content = _dump(body)
+    if len(content) > 8192:
+        _refuse("Resource list request body exceeds 8192 bytes")
+    return content
 
 
 def _resource_body(sandbox_id: str, input: Any) -> bytes:
@@ -797,6 +882,10 @@ class _SandboxCalls:
 
     def _at(self, sandbox_id: str) -> str:
         return f"{self._root}/{_hex(sandbox_id, 'sandboxId', 64)}"
+
+    def _resource_list_call(self, sandbox_id: str, input: Any, options: Any) -> SandboxCall:
+        path = f"{self._at(sandbox_id)}/resources/list"
+        return SandboxCall("POST", path, _timeout(options), content=_resource_list_body(sandbox_id, input))
 
     def _resource_call(self, sandbox_id: str, input: Any, options: Any) -> SandboxCall:
         path = f"{self._at(sandbox_id)}/resources/read"
@@ -1357,6 +1446,16 @@ class Sandboxes(_SandboxCalls):
     def get(self, sandbox_id: str, **options: Unpack[SandboxRequestOptions]) -> SandboxResult:
         return send(self._client, SandboxCall("GET", self._at(sandbox_id), _timeout(options)))
 
+    def list_resources(
+        self, sandbox_id: str, input: SandboxResourceListInput, **options: Unpack[SandboxRequestOptions]
+    ) -> SandboxResourceListResult:
+        """Observe one directory page; pass its cursor explicitly for the next page.
+
+        Never retries, prefetches or resets a rejected cursor. A lost reply has
+        no recovery handle. Each explicit observation rechecks current authority.
+        """
+        return send(self._client, self._resource_list_call(sandbox_id, input, options))
+
     def read_resource(
         self, sandbox_id: str, input: SandboxResourceInput, **options: Unpack[SandboxRequestOptions]
     ) -> SandboxResourceResult | SandboxResourceReadResult:
@@ -1486,6 +1585,13 @@ class AsyncSandboxes(_SandboxCalls):
 
     async def get(self, sandbox_id: str, **options: Unpack[SandboxRequestOptions]) -> SandboxResult:
         return await send_async(self._client, SandboxCall("GET", self._at(sandbox_id), _timeout(options)))
+
+    async def list_resources(
+        self, sandbox_id: str, input: SandboxResourceListInput, **options: Unpack[SandboxRequestOptions]
+    ) -> SandboxResourceListResult:
+        """Snapshot on coroutine execution, then observe one page without retry or prefetch."""
+        call = self._resource_list_call(sandbox_id, input, options)
+        return await send_async(self._client, call)
 
     async def read_resource(
         self, sandbox_id: str, input: SandboxResourceInput, **options: Unpack[SandboxRequestOptions]

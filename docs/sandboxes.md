@@ -15,12 +15,12 @@ operations in total.
 Version **0.70.6** adds one [file-resource operation](#file-references-and-byte-ranges)
 (`read_resource`), bringing the wire-operation count to 16.
 Version **0.70.7** adds [pipe input and EOF](#pipe-input-and-eof), bringing it to 18.
-The unpublished **0.70.8 candidate** adds a [bounded run helper](#bounded-run-helper)
+Version **0.70.8** adds a [bounded run helper](#bounded-run-helper)
 over those existing operations; the wire-operation count remains 18.
 
 ## Quickstart without credentials
 
-Install this version in a local virtual environment once it is available:
+Install the published version in a local virtual environment:
 
 ```sh
 python3 -m venv .venv
@@ -77,6 +77,75 @@ has no in-flight abort and therefore omits the two abort cases. These local
 fixtures need no account, host or provider credentials. See
 [timeouts and cancellation](#timeouts-and-cancellation) and
 [errors](#errors) before using the API with a real server.
+
+## Directory pages (unreleased)
+
+**Source only, not included in published 0.70.8.** `Sandboxes.list_resources`
+and `AsyncSandboxes.list_resources` add one typed wire operation (19 including
+this source candidate). They observe one directory page through
+`POST /namespaces/:namespace/sandboxes/:sandboxId/resources/list`; they do not
+start a process, emulate a shell command, prefetch or automatically paginate.
+
+```python
+first = sandboxes.list_resources(sandbox["id"], {
+    "version": 1,
+    "generation": sandbox["generation"],
+    "path": "outputs",
+    "cursor": None,  # Required even on the first page.
+})
+if first["nextCursor"] is not None:
+    second = sandboxes.list_resources(sandbox["id"], {
+        "version": 1,
+        "generation": sandbox["generation"],
+        "path": "outputs",
+        "cursor": first["nextCursor"],  # Copy the complete returned tuple unchanged.
+    })
+# Async: await client.async_sandboxes("lab").list_resources(sandbox_id, input)
+```
+
+Each result contains `directory`, at most 200 `entries`, and nullable
+`nextCursor`. Entries preserve `name`, `kind` (`file`, `directory`, or
+`unsupported`), nullable `size` and nullable `modifiedAtMs`. The public types
+`SandboxResourceDirectory`, `SandboxResourceCursor`, `SandboxResourceEntry`,
+`SandboxResourceListInput` and `SandboxResourceListResult` are exported from
+`dreamlake.api`. Types describe the result; this method retains the existing
+JSON-object response decoder rather than adding a strict success validator.
+
+Input and cursor keys are closed. `cursor=None` is distinct from an omitted
+cursor. The selected sandbox ID and cursor sandbox ID are 64 lowercase hex
+characters; cursor generation and path must match the selected request. Version
+is 1 and generation is a positive safe integer. List-only finite whole float
+values such as `1.0` normalize to integers; booleans are refused. Existing
+`read_resource` numeric validation is unchanged. Paths use the same relative
+UTF-8 rules as file references: `""` means the sandbox cwd, at most 1,024 bytes
+and 255 bytes per component, with no dot/empty components, backslashes or control
+characters. No path normalization or percent decoding occurs. The compact
+UTF-8 list body is limited to 8,192 bytes; resource-read bodies remain 4,096.
+
+A cursor is an observational tuple, not an access grant, filesystem snapshot or
+expiry promise. Its opaque `hostCursor` is checked only for the documented ASCII
+shape. The server checks current owner, sandbox generation and root identity on
+every page. Metadata may change while pages are read. Do not infer atomicity or
+follow symlinks from directory metadata. The new fixed HTTP 409 errors are
+`sandbox_resource_cursor_invalid`, `sandbox_resource_directory_changed` and
+`sandbox_resource_directory_too_large`. A rejected cursor is never silently
+reset. A caller may explicitly request a fresh first page after deciding how to
+handle the change.
+
+Validation and serialization precede transport/credential lookup. Async input
+is snapshotted when the coroutine executes, before its transport await, not when
+the coroutine is merely constructed. Each call sends once with no retry or
+lost-reply recovery handle. Timeout/cancellation follows the existing transport:
+sync timeouts bound HTTP phases, not the whole operation, and there is no sync
+in-flight abort; async task cancellation propagates through local cleanup.
+Neither proves a remote operation stopped. Actual deployed backend and selected
+host compatibility must be qualified separately from these source fixtures.
+
+The frozen 208-case corpus is replayed through both public APIs against local
+HTTP peers (416 executions, 208 distinct cases). Native controls cover snapshot
+timing, explicit two-page calls, malformed/unknown responses, timeout, cancellation
+and safe errors. These generated peers are not live-host or published-package
+qualification.
 
 ## File references and byte ranges
 
@@ -229,6 +298,7 @@ accepted in its place.
 | `list(query)` | Read one page. Query: `limit` (1–100), `cursor`. |
 | `stop(sandbox_id)` | Refuse new starts and ask to cancel unfinished processes. |
 | `delete(sandbox_id)` | Mark a stopped sandbox deleted. Removes no files. |
+| `list_resources(sandbox_id, input)` | Unreleased. Observe one [directory page](#directory-pages-unreleased); explicit next cursor, no automatic pagination. |
 | `read_resource(sandbox_id, input)` | Since 0.70.6. Obtain a [file reference or byte range](#file-references-and-byte-ranges). |
 | `processes(id).start(input)` | Start a process. |
 | `processes(id).get(process_id)` | Read one process. |
