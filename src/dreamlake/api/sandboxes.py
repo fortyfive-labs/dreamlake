@@ -50,6 +50,12 @@ __all__ = [
     "SandboxLogStreamResponseError",
     "SandboxProcessReference",
     "SandboxReference",
+    "SandboxResourceInput",
+    "SandboxResourceReference",
+    "SandboxResourceReferenceInput",
+    "SandboxResourceReadInput",
+    "SandboxResourceResult",
+    "SandboxResourceReadResult",
     "SandboxRequestNotSent",
     "SandboxTimeout",
     "SandboxTransportError",
@@ -333,6 +339,46 @@ class SandboxProcessReference(SandboxReference):
     processId: str
 
 
+class SandboxResourceReference(TypedDict):
+    """Revision-bound identity, not a snapshot or access grant."""
+
+    version: Literal[1]
+    sandboxId: str
+    generation: int
+    path: str
+    rootId: str
+    rootRevision: str
+    fileRevision: str
+    kind: Literal["file", "directory"]
+    size: int
+
+
+class SandboxResourceReferenceInput(TypedDict):
+    kind: Literal["reference"]
+    generation: int
+    path: str
+
+
+class SandboxResourceReadInput(TypedDict):
+    kind: Literal["read"]
+    reference: SandboxResourceReference
+    offset: int
+    length: int
+
+
+SandboxResourceInput = SandboxResourceReferenceInput | SandboxResourceReadInput
+
+
+class SandboxResourceResult(TypedDict):
+    reference: SandboxResourceReference
+
+
+class SandboxResourceReadResult(SandboxResourceResult):
+    offset: int
+    length: int
+    bytesBase64: str
+
+
 _MAX_SAFE_INTEGER = 2**53 - 1
 _MAX_TRANSPORT_TIMEOUT_MS = 2**31 - 1
 _WAIT_OVERHEAD_MS = 30_000  # Record and access checks run outside a server-side wait.
@@ -414,6 +460,73 @@ def _cursor(value: Any) -> str:
 
 def _dump(body: dict[str, Any]) -> bytes:
     return json.dumps(body, ensure_ascii=False, separators=(",", ":"), allow_nan=False).encode()
+
+
+def _resource_fields(value: Any, keys: tuple[str, ...]) -> dict[str, Any]:
+    # Do not include arbitrary caller keys or values in a validation error.
+    if not isinstance(value, dict) or set(value) != set(keys):
+        _refuse("Resource input must have exactly the fields for its kind")
+    return value
+
+
+def _resource_path(value: Any) -> str:
+    path = _text(value, "resource path", 1024)
+    if re.search(r"[\\\x00-\x1f\x7f-\x9f]", path):
+        _refuse("Resource path contains a forbidden character")
+    if path:
+        for part in path.split("/"):
+            if part in ("", ".", "..") or len(part.encode("utf-8")) > 255:
+                _refuse("Resource path must contain relative components of at most 255 bytes")
+    return path
+
+
+def _resource_body(sandbox_id: str, input: Any) -> bytes:
+    if not isinstance(input, dict):
+        _refuse("Resource input must be a dict")
+    if input.get("kind") == "reference":
+        value = _resource_fields(input, ("kind", "generation", "path"))
+        body: dict[str, Any] = {
+            "kind": "reference",
+            "generation": _integer(value["generation"], "generation", 1, _MAX_SAFE_INTEGER),
+            "path": _resource_path(value["path"]),
+        }
+    elif input.get("kind") == "read":
+        value = _resource_fields(input, ("kind", "reference", "offset", "length"))
+        ref = _resource_fields(value["reference"], (
+            "version", "sandboxId", "generation", "path", "rootId", "rootRevision", "fileRevision", "kind", "size",
+        ))
+        version = _integer(ref["version"], "reference.version", 1, 1)
+        selected = _hex(ref["sandboxId"], "reference.sandboxId", 64)
+        if selected != sandbox_id:
+            _refuse("Resource reference must name the selected sandbox")
+        root_id = ref["rootId"]
+        if not isinstance(root_id, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", root_id):
+            _refuse("Resource rootId must contain 1-64 letters, digits, underscores or hyphens")
+        if ref["kind"] not in ("file", "directory"):
+            _refuse("Resource reference kind must be file or directory")
+        # Rebuild the flat closed tuple, then serialize before transport awaits.
+        body = {
+            "kind": "read",
+            "reference": {
+                "version": version,
+                "sandboxId": selected,
+                "generation": _integer(ref["generation"], "reference.generation", 1, _MAX_SAFE_INTEGER),
+                "path": _resource_path(ref["path"]),
+                "rootId": root_id,
+                "rootRevision": _hex(ref["rootRevision"], "reference.rootRevision", 64),
+                "fileRevision": _hex(ref["fileRevision"], "reference.fileRevision", 64),
+                "kind": ref["kind"],
+                "size": _integer(ref["size"], "reference.size", 0, _MAX_SAFE_INTEGER),
+            },
+            "offset": _integer(value["offset"], "offset", 0, _MAX_SAFE_INTEGER),
+            "length": _integer(value["length"], "length", 1, 131_072),
+        }
+    else:
+        _refuse("Resource input kind must be reference or read")
+    content = _dump(body)
+    if len(content) > 4096:
+        _refuse("Resource request body exceeds 4096 bytes")
+    return content
 
 
 def _create_body(input: Any) -> bytes:
@@ -566,6 +679,10 @@ class _SandboxCalls:
 
     def _at(self, sandbox_id: str) -> str:
         return f"{self._root}/{_hex(sandbox_id, 'sandboxId', 64)}"
+
+    def _resource_call(self, sandbox_id: str, input: Any, options: Any) -> SandboxCall:
+        path = f"{self._at(sandbox_id)}/resources/read"
+        return SandboxCall("POST", path, _timeout(options), content=_resource_body(sandbox_id, input))
 
     def _list_call(self, query: Any, options: Any) -> SandboxCall:
         value = _fields({} if query is None else query, "List query", ("limit", "cursor"))
@@ -910,6 +1027,16 @@ class Sandboxes(_SandboxCalls):
     def get(self, sandbox_id: str, **options: Unpack[SandboxRequestOptions]) -> SandboxResult:
         return send(self._client, SandboxCall("GET", self._at(sandbox_id), _timeout(options)))
 
+    def read_resource(
+        self, sandbox_id: str, input: SandboxResourceInput, **options: Unpack[SandboxRequestOptions]
+    ) -> SandboxResourceResult | SandboxResourceReadResult:
+        """Observe a reference or one byte range. Never retries or refreshes a stale reference.
+
+        A lost reply has no recovery handle. A caller's explicit next observation
+        checks current authority and revisions again; it is not replay recovery.
+        """
+        return send(self._client, self._resource_call(sandbox_id, input, options))
+
     def list(self, query: SandboxListQuery | None = None, **options: Unpack[SandboxRequestOptions]) -> SandboxPage:
         """One page; pass nextCursor back to read the next."""
         return send(self._client, self._list_call(query, options))
@@ -1005,6 +1132,13 @@ class AsyncSandboxes(_SandboxCalls):
 
     async def get(self, sandbox_id: str, **options: Unpack[SandboxRequestOptions]) -> SandboxResult:
         return await send_async(self._client, SandboxCall("GET", self._at(sandbox_id), _timeout(options)))
+
+    async def read_resource(
+        self, sandbox_id: str, input: SandboxResourceInput, **options: Unpack[SandboxRequestOptions]
+    ) -> SandboxResourceResult | SandboxResourceReadResult:
+        """Observe a reference or one byte range; no retry, refresh or remote cancellation."""
+        call = self._resource_call(sandbox_id, input, options)
+        return await send_async(self._client, call)
 
     async def list(
         self, query: SandboxListQuery | None = None, **options: Unpack[SandboxRequestOptions]
