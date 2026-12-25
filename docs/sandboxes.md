@@ -226,8 +226,9 @@ successful reply that is not a JSON object raises `SandboxHttpError` with
 - Log output has the status `available`, `gap` or `unavailable`. The last two do not mean that the output was empty.
 - Decode each log chunk's base64 `data` separately, then join the bytes per stream. A character can be split between chunks.
 
-The client returns the server's JSON object unchanged and does not validate its
-fields.
+The one-request operations return the server's JSON object unchanged and do not
+validate its fields. The explicit `stream_logs` iterator below additionally validates
+its identity/control envelope before exposing a page.
 
 ## Timeouts and cancellation
 
@@ -245,8 +246,8 @@ with `waitMs`. Neither a timeout nor a cancelled task cancels the process.
 
 ## Errors
 
-Each call sends at most one request. There are no retries, automatic pages or
-followed redirects.
+Each wire operation sends at most one request. There are no retries or followed
+redirects. Only the explicitly requested `stream_logs` iterator advances pages.
 
 | Exception | Meaning |
 | --- | --- |
@@ -270,3 +271,115 @@ the same record. A new `requestId` can run the command twice.
 `async_transport=...` for `async_sandboxes`; it is required if `transport` is
 set, so that async calls do not bypass it. You own both transports and must
 close them.
+
+
+## Bounded log iterators (source only)
+
+This convenience is implemented in source and is not a claim about an already
+published package or a deployed host. It uses the existing logs GET operation;
+it adds no server endpoint, capability, background producer or process control.
+
+```python
+processes = client.sandboxes("lab").processes(sandbox_id)
+stream = processes.stream_logs(process_id, {
+    "totalTimeoutMs": 60_000,
+    "maxPages": 100,
+    # "cursor": saved_cursor,  # opaque, optional
+})
+try:
+    for page in stream:
+        output = page["output"]
+        if output["status"] == "available":
+            for chunk in output["chunks"]:
+                consume_bytes(chunk["stream"], base64.b64decode(chunk["data"]))
+finally:
+    stream.close()
+print(stream.end)
+```
+
+The asynchronous factory is also an **ordinary method**, not a coroutine:
+
+```python
+processes = client.async_sandboxes("lab").processes(sandbox_id)
+stream = processes.stream_logs(process_id, {"totalTimeoutMs": 60_000, "maxPages": 100})
+try:
+    async for page in stream:
+        consume_page(page)
+finally:
+    await stream.aclose()
+print(stream.end)
+```
+
+`SandboxLogStreamQuery`, `SandboxLogStreamEnd`, `SandboxLogStream`,
+`AsyncSandboxLogStream` and `SandboxLogStreamResponseError` are exported from
+`dreamlake.api.sandboxes`; no new top-level facade is required.
+
+The constructor validates and copies the query/options without HTTP. Required
+`totalTimeoutMs` is an integer from 1 to 300000 and `maxPages` from 1 to 1000.
+Optional `cursor` is nonempty and at most 256 UTF-16 code units. Extra query or
+transport-option keys are refused. Existing `transport_timeout_ms` remains a
+local request option, never a server parameter.
+
+The monotonic total budget starts at the first advance and includes time spent
+in the consumer. There is one sequential logs request per advance, no prefetch,
+retry, output accumulation or cursor reset. The first read and a `hasMore` drain
+use `waitMs=0`; a drained nonterminal stream uses at most 10000ms of server wait,
+leaving the existing 30000ms access/transport allowance within the remaining
+budget. Drained reads are paced at least 100ms apart, counting request/consumer
+time and clipped to the remaining budget.
+
+Pages retain the raw JSON and original chunk boundaries. Decode each base64
+chunk separately; PTY data remains binary merged output, not keyboard text.
+Process/sandbox identity, stable positive safe-integer generation, state and the
+closed output/chunk envelope are checked. Unrelated process metadata remains
+forward-compatible. Cursor/state decisions are captured before returning a
+mutable page, so modifying it cannot redirect the next read. An empty page or a
+repeated cursor alone is not EOF. `unknown` is a valid **nonterminal** state.
+
+After natural completion, `.end` contains `reason`, `pages`, `cursor` and `state`
+(the last two may be `None` before any page). The five reasons are:
+
+- `terminal`: one of `exited`, `cancelled`, `timed_out`, `failed`, `not_launched`,
+  **after** `hasMore=False`; remaining output is drained first.
+- `page_limit` or `deadline`: only this local observation ended; the process may
+  still run.
+- `gap` or `unavailable`: the status page was yielded once; no reset or retry.
+
+The final summary is produced when the iterator is advanced past its last page.
+Closing early, a protocol/HTTP error, or caller cancellation leaves `.end=None`.
+A terminal leader does not prove its descendants exited. Closing a stream never
+sends process cancellation, terminal input or any other mutation.
+
+### Deadline and cancellation limits
+
+Both iterators are single-consumer. `close()` / `aclose()` are between advances
+only, not concurrent interruption APIs. For an in-flight asynchronous advance,
+cancel its calling task and **await that task** before closing. Cancellation
+propagates, awaits response/client cleanup, and leaves the iterator stopped: it
+cannot silently repeat the interrupted cursor. A borrowed transport remains
+caller-owned. No SDK background task or thread produces pages.
+
+Async advances use one remaining-budget request timer including body consumption.
+There is no competing iterator timer during response cleanup. Cleanup is awaited,
+including when cancellation arrives during HTTPX's automatic close at EOF; repeated
+caller cancellation does not detach that owned cleanup. An earlier request timeout
+is recorded before cleanup and remains `SandboxTimeout`; HTTP/transport/protocol errors
+remain errors, not fabricated clean ends. `SandboxLogStreamResponseError` carries
+only a fixed message, never the response body.
+
+**Sync total time is an admission/post-read budget, not a hard wall limit.** The
+unchanged HTTPX transport bounds each connect/write/read phase. It cannot interrupt
+a blocking call, and a trickling body or custom transport can exceed total time.
+After that read joins, its late page is discarded and no further request starts.
+There is no concurrent-close guarantee or helper thread to simulate one. Async
+cleanup may exceed the observation budget and depends on the transport eventually
+finishing its close. Neither mode promises a hard wall-time cap or remote-server
+or descendant-process shutdown. The private stream transport mode leaves ordinary
+single-request sandbox calls unchanged.
+
+The portable local-HTTP replay is `uv run pytest test/test_sandbox_log_stream.py`.
+It exercises the same 34 frozen contracts in both modes, plus Python-specific
+lifetime controls. One existing HTTP error dialect is explicit: the corpus's 403
+`sandbox_access_denied` becomes Python's sanitized `request_failed` because the
+unchanged transport does not recognize that code. The actual status/code are
+retained in reports; they are not rewritten to claim identical error messages.

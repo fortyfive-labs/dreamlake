@@ -5,16 +5,19 @@ the terminal start, write and resize of ``sandbox-pty-v1``. There is no stdin fo
 a process on pipes, no end-of-input and no implied shell. Inputs and results are
 plain dicts with the documented camelCase wire fields.
 
-Each call sends at most one request; nothing here retries, paginates, waits or
-cancels on its own. Input that cannot be valid raises ``SandboxRequestNotSent``
-before dispatch, so any other failure of a mutation may have been applied.
+Each wire call sends at most one request. The explicit ``stream_logs`` pull
+iterator reads bounded pages; nothing retries or cancels a remote process. Input
+that cannot be valid raises ``SandboxRequestNotSent`` before dispatch, so any
+other failure of a mutation may have been applied.
 """
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import json
 import re
+import time
 from typing import TYPE_CHECKING, Any, Literal, NoReturn, NotRequired, TypedDict, Unpack
 from urllib.parse import quote
 
@@ -26,6 +29,7 @@ from ._sandbox_transport import (
     SandboxRequestNotSent,
     SandboxTimeout,
     SandboxTransportError,
+    _SandboxStreamDeadline,
     send,
     send_async,
 )
@@ -35,10 +39,15 @@ if TYPE_CHECKING:
 
 __all__ = [
     "AsyncProcesses",
+    "AsyncSandboxLogStream",
     "AsyncSandboxes",
     "Processes",
     "SandboxError",
     "SandboxHttpError",
+    "SandboxLogStream",
+    "SandboxLogStreamEnd",
+    "SandboxLogStreamQuery",
+    "SandboxLogStreamResponseError",
     "SandboxProcessReference",
     "SandboxReference",
     "SandboxRequestNotSent",
@@ -279,6 +288,28 @@ class SandboxListQuery(TypedDict, total=False):
 class SandboxLogsQuery(TypedDict, total=False):
     cursor: str
     waitMs: int  # How long the host may wait for new output.
+
+
+class SandboxLogStreamQuery(TypedDict):
+    """Required local bounds; cursor is opaque and optional."""
+
+    totalTimeoutMs: int  # 1..300000; starts on first advancement, includes pauses.
+    maxPages: int  # 1..1000, including empty and gap/unavailable pages.
+    cursor: NotRequired[str]
+
+
+class SandboxLogStreamEnd(TypedDict):
+    reason: Literal["terminal", "page_limit", "deadline", "gap", "unavailable"]
+    pages: int
+    cursor: str | None
+    state: SandboxProcessState | None
+
+
+class SandboxLogStreamResponseError(SandboxError):
+    """A log page has invalid identity/control fields. Contains no response body."""
+
+    def __init__(self) -> None:
+        super().__init__("Invalid log stream response")
 
 
 class SandboxWaitQuery(TypedDict, total=False):
@@ -581,8 +612,232 @@ class _ProcessCalls:
         return SandboxCall("GET", f"{self._one(process_id)}/wait", _timeout(options, wait_ms), params)
 
 
+_STREAM_TERMINAL = frozenset({"exited", "cancelled", "timed_out", "failed", "not_launched"})
+_STREAM_STATES = _STREAM_TERMINAL | {"reserved", "dispatching", "starting", "running", "unknown"}
+
+
+def _stream_page_valid(value: Any, sandbox: str, process_id: str, generation: int | None) -> bool:
+    # Only process metadata is forward-compatible, not the control/output envelope.
+    if not isinstance(value, dict) or set(value) != {"process", "output"}:
+        return False
+    process, output = value["process"], value["output"]
+    if not isinstance(process, dict) or not isinstance(output, dict):
+        return False
+    gen, state = process.get("generation"), process.get("state")
+    if (process.get("id") != process_id or process.get("sandboxId") != sandbox
+            or type(gen) is not int or not 1 <= gen <= _MAX_SAFE_INTEGER
+            or (generation is not None and generation != gen)
+            or not isinstance(state, str) or state not in _STREAM_STATES):
+        return False
+    status = output.get("status")
+    if status == "available":
+        if (set(output) != {"status", "encoding", "chunks", "nextCursor", "hasMore", "truncated"}
+                or output["encoding"] != "base64" or type(output["hasMore"]) is not bool
+                or type(output["truncated"]) is not bool or not isinstance(output["chunks"], list)):
+            return False
+        cursor = output["nextCursor"]
+        units = _encoded(cursor, "utf-16-le") if isinstance(cursor, str) else None
+        if not units or len(units) > 512:
+            return False
+        for chunk in output["chunks"]:
+            if (not isinstance(chunk, dict) or set(chunk) != {"stream", "data"}
+                    or chunk["stream"] not in ("stdout", "stderr", "pty")
+                    or not isinstance(chunk["data"], str)):
+                return False
+            try:
+                data = base64.b64decode(chunk["data"], validate=True)
+            except ValueError:
+                return False
+            if base64.b64encode(data).decode() != chunk["data"]:
+                return False
+        return True
+    return (status in ("gap", "unavailable") and set(output) == {"status", "reason"}
+            and isinstance(output["reason"], str) and bool(output["reason"]))
+
+
+class _LogStream:
+    def __init__(self, calls: _ProcessCalls, process_id: str, query: SandboxLogStreamQuery,
+                 options: SandboxRequestOptions):
+        # Validate and copy scalars now, before any I/O. Never borrow mutable query/options.
+        self._path = calls._one(process_id) + "/logs"
+        self._process_id = process_id
+        self._sandbox = calls._base.split("/")[-2]
+        self._client = calls._client
+        q = _fields(query, "Log stream query", ("totalTimeoutMs", "maxPages", "cursor"))
+        self._total = _integer(q.get("totalTimeoutMs"), "totalTimeoutMs", 1, 300_000)
+        self._max_pages = _integer(q.get("maxPages"), "maxPages", 1, 1000)
+        self._cursor = _cursor(q["cursor"]) if "cursor" in q else None
+        self._timeout = _timeout(options, 10_000)
+        self._until: float | None = None
+        self._started = 0.0
+        self._pages = 0
+        self._state: SandboxProcessState | None = None
+        self._generation: int | None = None
+        self._follow = False
+        self._finish_reason: Literal["terminal", "gap", "unavailable"] | None = None
+        self._closed = False
+        self._advancing = False
+        self._end: SandboxLogStreamEnd | None = None
+
+    @property
+    def end(self) -> SandboxLogStreamEnd | None:
+        """Natural bounded end only; a close, cancellation or error leaves it absent."""
+        return dict(self._end) if self._end is not None else None
+
+    def _finish(self, reason: Literal["terminal", "page_limit", "deadline", "gap", "unavailable"]) -> None:
+        self._end = {"reason": reason, "pages": self._pages, "cursor": self._cursor, "state": self._state}
+        self._closed = True
+
+    def _remaining(self) -> int:
+        assert self._until is not None
+        return max(0, int((self._until - time.monotonic()) * 1000))
+
+    def _admit(self) -> bool:
+        if self._closed:
+            return False
+        if self._until is None:
+            self._until = time.monotonic() + self._total / 1000
+        if self._finish_reason:
+            self._finish(self._finish_reason)
+        elif self._remaining() <= 0:
+            self._finish("deadline")
+        elif self._pages >= self._max_pages:
+            self._finish("page_limit")
+        return not self._closed
+
+    def _pause(self) -> float:
+        assert self._until is not None
+        return max(0.0, min(self._started + 0.1, self._until) - time.monotonic()) if self._follow else 0.0
+
+    def _call(self) -> tuple[SandboxCall, bool]:
+        self._started = time.monotonic()
+        remaining = self._remaining()
+        timeout = min(remaining, self._timeout)
+        params: dict[str, str | int] = {"waitMs": min(10_000, max(0, timeout - _WAIT_OVERHEAD_MS)) if self._follow else 0}
+        if self._cursor is not None:
+            params["cursor"] = self._cursor
+        return SandboxCall("GET", self._path, max(1, timeout), params), self._timeout >= remaining
+
+    def _accept(self, raw: Any) -> ProcessLogsResult:
+        if not _stream_page_valid(raw, self._sandbox, self._process_id, self._generation):
+            raise SandboxLogStreamResponseError()
+        # Snapshot controls before returning the original mutable page, without accumulating it.
+        self._generation = raw["process"]["generation"]
+        self._state = raw["process"]["state"]
+        output = raw["output"]
+        status = output["status"]
+        if status == "available":
+            self._cursor = output["nextCursor"]
+            self._follow = not output["hasMore"]
+            if self._follow and self._state in _STREAM_TERMINAL:
+                self._finish_reason = "terminal"
+        else:
+            self._finish_reason = status
+        self._pages += 1
+        return raw
+
+    def _close(self) -> None:
+        if self._advancing:
+            raise RuntimeError("Close is only supported between log stream advances")
+        self._closed = True
+
+
+class SandboxLogStream(_LogStream):
+    """Single-consumer sync pull iterator. No background producer or remote cancel.
+
+    Budget checks surround joined reads; per-phase HTTPX timeouts cannot interrupt
+    a trickling/custom blocking transport at a total wall deadline.
+    """
+
+    def __iter__(self) -> SandboxLogStream:
+        return self
+
+    def __next__(self) -> ProcessLogsResult:
+        if self._advancing:
+            raise RuntimeError("Concurrent log stream advance")
+        if not self._admit():
+            raise StopIteration
+        self._advancing = True
+        settled = False
+        try:
+            time.sleep(self._pause())
+            if not self._admit():
+                raise StopIteration
+            call, stream_timeout = self._call()
+            try:
+                raw = send(self._client, call, _stream_timeout_is_deadline=stream_timeout)
+            except _SandboxStreamDeadline:
+                self._finish("deadline")
+                raise StopIteration from None
+            if self._remaining() <= 0:
+                self._finish("deadline")
+                raise StopIteration
+            page = self._accept(raw)
+            settled = True
+            return page
+        finally:
+            self._advancing = False
+            if not settled:
+                self._closed = True
+
+    def close(self) -> None:
+        """Stop between advances; does not interrupt an in-flight blocking read."""
+        self._close()
+
+
+class AsyncSandboxLogStream(_LogStream):
+    """Single-consumer async pull iterator; cancel and await the advancing task.
+
+    ``aclose`` is between advances only. The borrowed transport remains caller-owned.
+    """
+
+    def __aiter__(self) -> AsyncSandboxLogStream:
+        return self
+
+    async def __anext__(self) -> ProcessLogsResult:
+        if self._advancing:
+            raise RuntimeError("Concurrent log stream advance")
+        if not self._admit():
+            raise StopAsyncIteration
+        self._advancing = True
+        settled = False
+        try:
+            await asyncio.sleep(self._pause())
+            if not self._admit():
+                raise StopAsyncIteration
+            call, stream_timeout = self._call()
+            try:
+                # One transport timer owns the read; cleanup is joined without
+                # a competing iterator timer or elapsed-time error reclassification.
+                raw = await send_async(self._client, call, _stream_timeout_is_deadline=stream_timeout)
+            except _SandboxStreamDeadline:
+                self._finish("deadline")
+                raise StopAsyncIteration from None
+            if self._remaining() <= 0:
+                self._finish("deadline")
+                raise StopAsyncIteration
+            page = self._accept(raw)
+            settled = True
+            return page
+        finally:
+            # Also covers CancelledError without catching/swallowing it. No retry after interruption.
+            self._advancing = False
+            if not settled:
+                self._closed = True
+
+    async def aclose(self) -> None:
+        """Stop between advances. Cancel/await the advancing task first if one is pending."""
+        self._close()
+
+
 class Processes(_ProcessCalls):
     """Processes of one sandbox ID. Holds no remote handle or lifecycle."""
+
+    def stream_logs(
+        self, process_id: str, query: SandboxLogStreamQuery, **options: Unpack[SandboxRequestOptions]
+    ) -> SandboxLogStream:
+        """Validate now; start bounded, sequential GETs only when the iterator is advanced."""
+        return SandboxLogStream(self, process_id, query, options)
 
     def start(self, input: SandboxProcessStartInput, **options: Unpack[SandboxRequestOptions]) -> ProcessStartResult:
         """Start literal argv. After an unknown outcome, repeat the same requestId."""
@@ -670,6 +925,12 @@ class Sandboxes(_SandboxCalls):
 
 class AsyncProcesses(_ProcessCalls):
     """Async form of :class:`Processes`, with the same arguments and results."""
+
+    def stream_logs(
+        self, process_id: str, query: SandboxLogStreamQuery, **options: Unpack[SandboxRequestOptions]
+    ) -> AsyncSandboxLogStream:
+        """Validate now; start bounded, sequential GETs only when the iterator is advanced."""
+        return AsyncSandboxLogStream(self, process_id, query, options)
 
     async def start(
         self, input: SandboxProcessStartInput, **options: Unpack[SandboxRequestOptions]

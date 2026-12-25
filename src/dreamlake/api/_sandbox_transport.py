@@ -9,6 +9,8 @@ from __future__ import annotations
 
 import asyncio
 import json
+import time
+from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
@@ -92,6 +94,52 @@ class SandboxTimeout(SandboxTransportError):
         SandboxError.__init__(self, "The request timed out; the outcome is unknown")
 
 
+class _SandboxStreamDeadline(SandboxTimeout):
+    """Private iterator marker: its selected observation budget expired."""
+
+
+async def _join_stream_cleanup(cleanup) -> None:
+    # Cleanup is owned and joined, never a page producer. This also covers
+    # repeated caller cancellation while closing a response or request client.
+    close = asyncio.create_task(cleanup)
+    cancelled = False
+    while not close.done():
+        try:
+            await asyncio.shield(close)
+        except asyncio.CancelledError:
+            cancelled = True
+        except Exception:  # noqa: BLE001 - retrieve the joined task's error below
+            break
+    try:
+        close.result()
+    finally:
+        if cancelled:
+            raise asyncio.CancelledError from None
+
+
+@asynccontextmanager
+async def _stream_client(client: httpx.AsyncClient):
+    try:
+        yield client
+    finally:
+        await _join_stream_cleanup(client.aclose())
+
+
+class _JoinedAsyncStream(httpx.AsyncByteStream):
+    """Opt-in response cleanup survives cancellation and is always joined."""
+
+    def __init__(self, stream: httpx.AsyncByteStream):
+        self._stream = stream
+
+    async def __aiter__(self):
+        async for chunk in self._stream:
+            yield chunk
+
+    async def aclose(self) -> None:
+        # HTTPX can also call this at EOF inside aread.
+        await _join_stream_cleanup(self._stream.aclose())
+
+
 @dataclass(frozen=True)
 class SandboxCall:
     method: str
@@ -164,7 +212,7 @@ async def _async_error_body(response: httpx.Response) -> bytes | None:
     return bytes(body)
 
 
-def send(client: DreamLakeClient, call: SandboxCall) -> Any:
+def send(client: DreamLakeClient, call: SandboxCall, *, _stream_timeout_is_deadline: bool | None = None) -> Any:
     """Send once. The timeout bounds each HTTPX phase, not the whole request."""
     status = content = failure = None
     dispatched = False
@@ -174,20 +222,32 @@ def send(client: DreamLakeClient, call: SandboxCall) -> Any:
                 call.method, call.path, timeout=call.timeout_ms / 1000, **call.options()
             )
             dispatched = True
-            response = http.send(request, stream=True)
+            timeout_at = time.monotonic() + call.timeout_ms / 1000
+            response = None
             try:
+                response = http.send(request, stream=True)
                 status = response.status_code
                 content = response.read() if response.is_success else _error_body(response)
+            except Exception as error:  # Sanitize before joined cleanup.
+                if _stream_timeout_is_deadline is None:
+                    raise
+                failure = _failure(error, dispatched)
+                if (isinstance(failure, SandboxTimeout) and _stream_timeout_is_deadline
+                        and time.monotonic() >= timeout_at):
+                    failure = _SandboxStreamDeadline()
             finally:
-                response.close()
+                if response is not None:
+                    response.close()
     except Exception as error:  # noqa: BLE001 - any detail could hold the request
-        failure = _failure(error, dispatched)
+        if failure is None or _stream_timeout_is_deadline is None:
+            failure = _failure(error, dispatched)
     if status is None or failure is not None:
         raise failure or SandboxTransportError()
     return _result(status, content)
 
 
-async def send_async(client: DreamLakeClient, call: SandboxCall) -> Any:
+async def send_async(client: DreamLakeClient, call: SandboxCall, *,
+                     _stream_timeout_is_deadline: bool | None = None) -> Any:
     """Send once under a total deadline that includes reading the body.
 
     Cancelling the calling task ends the HTTP request and propagates.
@@ -198,24 +258,40 @@ async def send_async(client: DreamLakeClient, call: SandboxCall) -> Any:
         raise SandboxRequestNotSent("async_transport is required when transport is set")
     status = content = failure = None
     dispatched = False
+    deadline = None
     try:
-        async with httpx.AsyncClient(
+        http = httpx.AsyncClient(
             base_url=client.dl_url,
             headers=client._headers(),
             transport=None if transport is None else _BorrowedAsyncTransport(transport),
             timeout=None,
-        ) as http:
+        )
+        async with (http if _stream_timeout_is_deadline is None else _stream_client(http)):
             request = http.build_request(call.method, call.path, **call.options())
-            async with asyncio.timeout(call.timeout_ms / 1000):
+            async with asyncio.timeout(call.timeout_ms / 1000) as deadline:
                 dispatched = True
-                response = await http.send(request, stream=True)
+                response = None
                 try:
+                    response = await http.send(request, stream=True)
+                    if _stream_timeout_is_deadline is not None:
+                        response.stream = _JoinedAsyncStream(response.stream)
                     status = response.status_code
                     content = await response.aread() if response.is_success else await _async_error_body(response)
+                except Exception as error:  # Capture before close changes elapsed time.
+                    if _stream_timeout_is_deadline is None:
+                        raise
+                    failure = _failure(error, dispatched)
                 finally:
-                    await response.aclose()
+                    if _stream_timeout_is_deadline is not None and not deadline.expired():
+                        deadline.reschedule(None)
+                    if response is not None:
+                        await response.aclose()
     except Exception as error:  # noqa: BLE001 - any detail could hold the request
-        failure = _failure(error, dispatched)
+        if failure is None or _stream_timeout_is_deadline is None:
+            failure = _failure(error, dispatched)
+            if (isinstance(error, TimeoutError) and deadline is not None and deadline.expired()
+                    and _stream_timeout_is_deadline):
+                failure = _SandboxStreamDeadline()
     if status is None or failure is not None:
         raise failure or SandboxTransportError()
     return _result(status, content)
