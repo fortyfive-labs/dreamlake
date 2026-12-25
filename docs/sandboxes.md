@@ -12,6 +12,10 @@ The synchronous and asynchronous sandbox APIs are available since `dreamlake`
 Version **0.70.4** adds [terminal byte input and resize](#terminals), for 15
 operations in total.
 
+The next release adds one [file-resource operation](#file-references-and-byte-ranges)
+(`read_resource`), bringing the wire-operation count to 16. It is not included in
+the published 0.70.5 package used by the quickstart below.
+
 ## Quickstart without credentials
 
 Install the published package in a local virtual environment:
@@ -71,6 +75,50 @@ has no in-flight abort and therefore omits the two abort cases. These local
 fixtures need no account, host or provider credentials. See
 [timeouts and cancellation](#timeouts-and-cancellation) and
 [errors](#errors) before using the API with a real server.
+
+## File references and byte ranges
+
+**Unreleased.** The sync and async families expose the same `read_resource`
+method. It sends one POST, using the existing sandbox's namespace and owner
+authority. No host lookup, consent preflight, file download or process start is
+required from the caller.
+
+```python
+reference = sandboxes.read_resource(sandbox["id"], {
+    "kind": "reference", "generation": sandbox["generation"], "path": "output.bin",
+})["reference"]
+first = sandboxes.read_resource(sandbox["id"], {
+    "kind": "read", "reference": reference, "offset": 0, "length": 4096,
+})
+# first["bytesBase64"] contains binary data; first["length"] is the actual byte count.
+# Async: await client.async_sandboxes("lab").read_resource(sandbox_id, input)
+```
+
+Paths are relative to the sandbox's current directory; `""` references that
+directory. Do not normalize or URL-decode paths. Absolute paths, empty or dot
+components, backslashes and control characters are refused. Paths are at most
+1024 UTF-8 bytes, with at most 255 bytes per component. References preserve the
+server's complete revision tuple. They grant no access and are not snapshots.
+
+A range requests 1–131072 bytes. A short tail or zero bytes at exact EOF is valid;
+reading past EOF or reading a directory fails. The server compares the complete
+reference before returning bytes. `SandboxHttpError.code ==
+"sandbox_resource_changed"` means the reference is stale: no bytes are returned
+and the SDK does not refresh the reference or repeat the request. Only an
+explicit new observation can obtain a current reference.
+
+Both request branches reject extra, missing and null fields. Integer fields use
+Python `int` (not `bool`) and the shared safe-integer limits. The complete request
+is copied and serialized before transport, so later mutation of the caller's
+reference cannot change it. Results retain the normal JSON-object response
+behavior; the SDK does not decode base64 or add a separate success-schema check.
+
+There is no public request ID or recovery handle for this operation. A transport
+failure may mean the remote read happened without a delivered reply. A caller's
+explicit new observation rechecks authority and revision; it is not idempotent
+recovery. Existing transport deadlines and cancellation apply locally and do not
+prove remote completion. Run `uv run pytest test/test_sandbox_resources.py -q`
+for the generated HTTP contract and native lifetime checks; no account is needed.
 
 ## Run a process
 

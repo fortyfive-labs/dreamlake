@@ -22,6 +22,13 @@ if TYPE_CHECKING:
 DEFAULT_TIMEOUT_MS = 30_000
 _MAX_ERROR_BYTES = 65_536
 _ERROR_CODES = frozenset({
+    "invalid_sandbox_resource_request",
+    "invalid_sandbox_resource_range",
+    "sandbox_resource_changed",
+    "sandbox_resources_unsupported",
+    "sandbox_resource_unavailable",
+    "sandbox_resource_deadline",
+    "sandbox_resource_budget",
     "invalid_sandbox_request",
     "namespace_not_found",
     "process_not_found",
