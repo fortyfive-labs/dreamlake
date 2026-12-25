@@ -18,7 +18,7 @@ Install the published package in a local virtual environment:
 
 ```sh
 python3 -m venv .venv
-.venv/bin/python -m pip install "dreamlake==0.70.4"
+.venv/bin/python -m pip install "dreamlake==0.70.5"
 ```
 
 Save the following as `sandbox_golden.py`, then run
@@ -273,11 +273,12 @@ set, so that async calls do not bypass it. You own both transports and must
 close them.
 
 
-## Bounded log iterators (source only)
+## Bounded log iterators
 
-This convenience is implemented in source and is not a claim about an already
-published package or a deployed host. It uses the existing logs GET operation;
-it adds no server endpoint, capability, background producer or process control.
+Added in `dreamlake` **0.70.5**, this convenience uses the existing logs GET
+operation. It adds no server endpoint, capability, background producer or process
+control. The examples require that version or later; local fixture qualification
+does not establish a deployed host's behavior.
 
 ```python
 processes = client.sandboxes("lab").processes(sandbox_id)
