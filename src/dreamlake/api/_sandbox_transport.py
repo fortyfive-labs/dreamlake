@@ -22,6 +22,14 @@ if TYPE_CHECKING:
 DEFAULT_TIMEOUT_MS = 30_000
 _MAX_ERROR_BYTES = 65_536
 _ERROR_CODES = frozenset({
+    "sandbox_process_not_pipe",
+    "sandbox_stdin_operation_conflict",
+    "sandbox_stdin_operation_limit",
+    "sandbox_stdin_input_unavailable",
+    "sandbox_stdin_host_record_missing",
+    "sandbox_stdin_refused",
+    "sandbox_stdin_outcome_unknown",
+    "sandbox_stdin_target_unavailable",
     "invalid_sandbox_resource_request",
     "invalid_sandbox_resource_range",
     "sandbox_resource_changed",
