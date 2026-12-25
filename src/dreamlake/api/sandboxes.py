@@ -6,7 +6,8 @@ input and EOF in ``sandbox-pipe-input-v1``. There is no implied shell. Inputs an
 plain dicts with the documented camelCase wire fields.
 
 Each wire call sends at most one request. The explicit ``stream_logs`` pull
-iterator reads bounded pages; nothing retries or cancels a remote process. Input
+iterator reads bounded pages; ``run`` starts once then reads bounded output.
+Nothing retries or cancels a remote process. Input
 that cannot be valid raises ``SandboxRequestNotSent`` before dispatch, so any
 other failure of a mutation may have been applied.
 """
@@ -15,6 +16,8 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import copy
+import math
 import json
 import re
 import time
@@ -38,6 +41,15 @@ if TYPE_CHECKING:
     from ._client import DreamLakeClient
 
 __all__ = [
+    'SandboxRunLimits',
+    'SandboxRunProcess',
+    'SandboxRunOutput',
+    'SandboxRunProgress',
+    'SandboxRunResult',
+    'SandboxRunError',
+    'SandboxRunFailureKind',
+    'SandboxRunReason',
+
     "AsyncProcesses",
     "AsyncSandboxLogStream",
     "AsyncSandboxes",
@@ -327,6 +339,76 @@ class SandboxLogStreamEnd(TypedDict):
     pages: int
     cursor: str | None
     state: SandboxProcessState | None
+
+
+class SandboxRunLimits(TypedDict):
+    """Required local limits, not the remote process lifetime."""
+
+    totalTimeoutMs: int | float
+    maxPages: int | float
+    maxOutputBytes: int | float
+
+
+class SandboxRunProcess(TypedDict):
+    id: str
+    sandboxId: str
+    generation: int
+    state: SandboxProcessState
+    exitCode: int | None
+    signal: int | None
+    leaderTerminationConfirmed: bool
+    descendantsMayRemain: Literal[True]
+
+
+class SandboxRunOutput(TypedDict):
+    encoding: Literal["base64"]
+    chunks: list[SandboxLogChunk]
+    decodedBytes: int
+    pagesRead: int
+    cursor: str | None
+    truncated: bool
+    complete: bool
+
+
+class SandboxRunProgress(TypedDict):
+    version: Literal[1]
+    requestId: str
+    generation: int
+    created: bool | None
+    process: SandboxRunProcess | None
+    output: SandboxRunOutput
+
+
+SandboxRunReason = Literal["terminal", "deadline", "page_limit", "output_limit", "unknown", "gap", "unavailable"]
+SandboxRunFailureKind = Literal["not_sent", "http", "timeout", "transport", "response_invalid"]
+
+
+class SandboxRunResult(TypedDict):
+    version: Literal[1]
+    requestId: str
+    generation: int
+    created: bool
+    process: SandboxRunProcess
+    output: SandboxRunOutput
+    reason: SandboxRunReason
+
+
+class SandboxRunError(SandboxError):
+    """Fixed diagnostic and safe progress, never the raw transport exception.
+
+    Native async cancellation propagates CancelledError after cleanup instead.
+    Output may itself be sensitive; safe projection does not redact its bytes.
+    """
+
+    code = "sandbox_run_failed"
+
+    def __init__(self, phase: Literal["start", "logs"], kind: SandboxRunFailureKind,
+                 progress: SandboxRunProgress, status: int | None = None):
+        super().__init__(f"Sandbox run {phase}: {kind}")
+        self.phase = phase
+        self.kind = kind
+        self.progress = copy.deepcopy(progress)
+        self.status = status
 
 
 class SandboxLogStreamResponseError(SandboxError):
@@ -988,8 +1070,196 @@ class AsyncSandboxLogStream(_LogStream):
         self._close()
 
 
+def _run_integer(value: Any, name: str, maximum: int) -> int:
+    # New local limits follow JSON whole-number semantics; legacy inputs do not change.
+    if (type(value) not in (int, float) or (type(value) is float and not math.isfinite(value))
+            or value != int(value) or not 1 <= value <= maximum):
+        _refuse(f"{name} must be a finite whole number from 1 to {maximum}")
+    return int(value)
+
+
+def _run_process(value: Any, sandbox: str, generation: int, process_id: str | None = None) -> SandboxRunProcess | None:
+    if not isinstance(value, dict):
+        return None
+    ident, state = value.get("id"), value.get("state")
+    if (not isinstance(ident, str) or re.fullmatch(r"[a-f0-9]{64}", ident) is None
+            or (process_id is not None and process_id != ident)
+            or value.get("sandboxId") != sandbox or type(value.get("generation")) is not int
+            or value["generation"] != generation or not isinstance(state, str) or state not in _STREAM_STATES
+            or type(value.get("leaderTerminationConfirmed")) is not bool
+            or value.get("descendantsMayRemain") is not True):
+        return None
+    for key in ("exitCode", "signal"):
+        if key not in value or (value[key] is not None and
+                (type(value[key]) is not int or abs(value[key]) > _MAX_SAFE_INTEGER)):
+            return None
+    return {key: value[key] for key in ("id", "sandboxId", "generation", "state", "exitCode", "signal",
+                                       "leaderTerminationConfirmed", "descendantsMayRemain")}
+
+
+def _run_failure(error: Exception) -> tuple[SandboxRunFailureKind, int | None]:
+    if isinstance(error, SandboxRequestNotSent):
+        return "not_sent", None
+    if isinstance(error, SandboxHttpError):
+        status = error.status if type(error.status) is int and 100 <= error.status <= 599 else None
+        return ("response_invalid", None) if error.code == "invalid_response" else ("http", status)
+    if isinstance(error, SandboxTimeout):
+        return "timeout", None
+    return "transport", None
+
+
+class _Run:
+    def __init__(self, calls: _ProcessCalls, input: SandboxProcessStartInput,
+                 limits: SandboxRunLimits, options: SandboxRequestOptions):
+        self.body = _start_body(input)  # Complete immutable snapshot before first await.
+        start = json.loads(self.body)
+        value = _fields(limits, "Run limits", ("totalTimeoutMs", "maxPages", "maxOutputBytes"))
+        total = _run_integer(value.get("totalTimeoutMs"), "totalTimeoutMs", 300_000)
+        self.max_pages = _run_integer(value.get("maxPages"), "maxPages", 1000)
+        self.max_bytes = _run_integer(value.get("maxOutputBytes"), "maxOutputBytes", 8_388_608)
+        self.start_timeout, self.logs_timeout = _timeout(options), _timeout(options, 10_000)
+        self.until = time.monotonic() + total / 1000
+        self.client, self.base = calls._client, calls._base
+        self.sandbox = calls._base.split("/")[-2]
+        self.phase: Literal["start", "logs"] = "start"
+        self.follow = False
+        self.started = 0.0
+        self.progress: SandboxRunProgress = {
+            "version": 1, "requestId": start["requestId"], "generation": start["generation"],
+            "created": None, "process": None,
+            "output": {"encoding": "base64", "chunks": [], "decodedBytes": 0, "pagesRead": 0,
+                       "cursor": None, "truncated": False, "complete": False},
+        }
+
+    def remaining(self) -> int:
+        return max(0, int((self.until - time.monotonic()) * 1000))
+
+    def error(self, kind: SandboxRunFailureKind, status: int | None = None) -> NoReturn:
+        # Call outside exception handlers: even `from None` retains raw __context__.
+        raise SandboxRunError(self.phase, kind, self.progress, status)
+
+    def result(self, reason: SandboxRunReason) -> SandboxRunResult:
+        if self.progress["process"] is None:
+            self.error("timeout")
+        return {**self.progress, "reason": reason}
+
+    def call(self) -> tuple[SandboxCall, bool]:
+        self.started = time.monotonic()
+        remaining = self.remaining()
+        requested = self.start_timeout if self.phase == "start" else self.logs_timeout
+        timeout = max(1, min(remaining, requested))
+        total_selected = remaining <= requested
+        if self.phase == "start":
+            return SandboxCall("POST", self.base, timeout, content=self.body), total_selected
+        process = self.progress["process"]
+        assert process is not None
+        params: dict[str, str | int] = {}
+        if self.progress["output"]["cursor"] is not None:
+            params["cursor"] = self.progress["output"]["cursor"]
+        params["waitMs"] = min(10_000, max(0, timeout - _WAIT_OVERHEAD_MS)) if self.follow else 0
+        return SandboxCall("GET", f"{self.base}/{process['id']}/logs", timeout, params), total_selected
+
+    def accept(self, raw: Any) -> SandboxRunReason | None:
+        if self.phase == "start":
+            if not isinstance(raw, dict) or set(raw) != {"process", "created"} or type(raw["created"]) is not bool:
+                self.error("response_invalid")
+            process = _run_process(raw["process"], self.sandbox, self.progress["generation"])
+            if process is None:
+                self.error("response_invalid")
+            self.progress["process"], self.progress["created"] = process, raw["created"]
+            if process["state"] == "unknown":
+                return "unknown"
+            self.phase = "logs"
+            return None
+        prior = self.progress["process"]
+        assert prior is not None
+        if not _stream_page_valid(raw, self.sandbox, prior["id"], self.progress["generation"]):
+            self.error("response_invalid")
+        process = _run_process(raw["process"], self.sandbox, self.progress["generation"], prior["id"])
+        page = raw["output"]
+        if process is None or (page["status"] == "available" and len(page["chunks"]) > 128):
+            self.error("response_invalid")
+        count = sum(len(base64.b64decode(c["data"])) for c in page["chunks"]) if page["status"] == "available" else 0
+        output = self.progress["output"]
+        output["pagesRead"] += 1
+        self.progress["process"] = process
+        if page["status"] != "available":
+            return page["status"]
+        output["truncated"] = output["truncated"] or page["truncated"]
+        if count > self.max_bytes - output["decodedBytes"]:
+            return "output_limit"
+        output["chunks"].extend(dict(chunk) for chunk in page["chunks"] if chunk["data"])
+        output["decodedBytes"] += count
+        output["cursor"] = page["nextCursor"]
+        self.follow = not page["hasMore"]
+        if process["state"] == "unknown":
+            return "unknown"
+        if self.follow and process["state"] in _STREAM_TERMINAL:
+            output["complete"] = not output["truncated"]
+            return "terminal"
+        if output["decodedBytes"] == self.max_bytes:
+            return "output_limit"
+        if output["pagesRead"] == self.max_pages:
+            return "page_limit"
+        return None
+
+    def pause(self) -> float:
+        return max(0.0, min(self.started + 0.1, self.until) - time.monotonic()) if self.follow else 0.0
+
+
+def _run_sync(run: _Run) -> SandboxRunResult:
+    while True:
+        if run.remaining() <= 0:
+            return run.result("deadline")
+        call, selected = run.call()
+        failure = None
+        deadline = False
+        try:
+            raw = send(run.client, call, _stream_timeout_is_deadline=selected)
+        except _SandboxStreamDeadline:
+            deadline = True
+        except Exception as error:  # Safe scalars only; raise after leaving this handler.
+            failure = _run_failure(error)
+        if failure is not None:
+            run.error(*failure)
+        if deadline or run.remaining() <= 0:
+            return run.result("deadline")
+        reason = run.accept(raw)
+        if reason is not None:
+            return run.result(reason)
+        time.sleep(run.pause())
+
+
+async def _run_async(run: _Run) -> SandboxRunResult:
+    while True:
+        if run.remaining() <= 0:
+            return run.result("deadline")
+        call, selected = run.call()
+        failure = None
+        deadline = False
+        try:
+            raw = await send_async(run.client, call, _stream_timeout_is_deadline=selected)
+        except _SandboxStreamDeadline:
+            deadline = True
+        except Exception as error:  # CancelledError propagates after transport-owned cleanup.
+            failure = _run_failure(error)
+        if failure is not None:
+            run.error(*failure)
+        if deadline or run.remaining() <= 0:
+            return run.result("deadline")
+        reason = run.accept(raw)
+        if reason is not None:
+            return run.result(reason)
+        await asyncio.sleep(run.pause())
+
+
 class Processes(_ProcessCalls):
     """Processes of one sandbox ID. Holds no remote handle or lifecycle."""
+
+    def run(self, input: SandboxProcessStartInput, limits: SandboxRunLimits,
+            **options: Unpack[SandboxRequestOptions]) -> SandboxRunResult:
+        """Start once, then bounded logs. No remote retry/EOF/cancel or background work."""
+        return _run_sync(_Run(self, input, limits, options))
 
     def stream_logs(
         self, process_id: str, query: SandboxLogStreamQuery, **options: Unpack[SandboxRequestOptions]
@@ -1112,6 +1382,11 @@ class Sandboxes(_SandboxCalls):
 
 class AsyncProcesses(_ProcessCalls):
     """Async form of :class:`Processes`, with the same arguments and results."""
+
+    async def run(self, input: SandboxProcessStartInput, limits: SandboxRunLimits,
+                  **options: Unpack[SandboxRequestOptions]) -> SandboxRunResult:
+        """Snapshot on execution; task cancellation propagates after joined cleanup."""
+        return await _run_async(_Run(self, input, limits, options))
 
     def stream_logs(
         self, process_id: str, query: SandboxLogStreamQuery, **options: Unpack[SandboxRequestOptions]

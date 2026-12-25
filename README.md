@@ -116,6 +116,53 @@ anything the wrapper prints would corrupt the JSON contract above. It is
 not registered in `[project.scripts]`, on purpose: the `dreamlake` name on
 `PATH` belongs to the standalone CLI.
 
+## Bounded sandbox run (source only)
+
+The source SDK adds `Processes.run(input, limits, **options)` and
+`await AsyncProcesses.run(...)` over the existing process start/log routes.
+This addition is not in the published 0.70.7 package; package and live-host
+qualification are separate. It does not add a shell or backend capability.
+
+```python
+result = client.sandboxes("my-team").processes(sandbox_id).run(
+    {"requestId": "caller-owned-stable-id", "generation": 1,
+     "argv": ["printf", "hello"]},
+    {"totalTimeoutMs": 30_000, "maxPages": 50, "maxOutputBytes": 1_048_576},
+)
+# Decode each base64 chunk separately; keep stdout/stderr/pty distinct.
+```
+
+All three local limits are required: 1–300000 ms, 1–1000 log dispatches and
+1–8388608 retained decoded bytes. Finite integral floats are accepted for these
+new limits; bool and fractional values refuse. Existing start-input grammar is
+unchanged. Inputs are copied before I/O; an async call snapshots when its
+coroutine executes, before the first await. One start is followed by sequential
+reads, with no SDK retry, implicit stdin close, cancel, or sandbox creation.
+Programs waiting for input may stay active.
+
+Results carry exact process/generation identity, base64 output, accepted cursor,
+page/byte counts and `reason`: `terminal`, `deadline`, `page_limit`,
+`output_limit`, `unknown`, `gap` or `unavailable`. A nonzero exit is a result.
+Whole pages are retained only if they fit; overflow preserves the earlier
+cursor. `complete` requires terminal, drained, available output with no observed
+truncation. Unknown never means completed. Each page is limited to 128 chunks;
+these are retained-result bounds, not a transport-body allocation ceiling.
+
+`SandboxRunError` exposes fixed `phase`/`kind`, optional status and safe partial
+`progress`, without raw cause/context, request payload or server error text.
+Output itself can be sensitive. Lost/malformed start acknowledgement leaves
+`process` null and the remote outcome unknown. Keep the same request ID and
+exact input for any explicitly requested recovery; the helper never re-POSTs.
+
+Sync HTTPX timeouts bound phases: a trickling or custom blocking transport can
+outlast total observation time, and a late successful response is discarded.
+Earlier observed request failures retain their classification through joined
+cleanup. Async task cancellation propagates `CancelledError` after cleanup,
+without a promised partial return; sync has no task/AbortSignal cancellation.
+Neither deadline nor cancellation proves remote termination or descendant
+cleanup. Page limits count SDK dispatches, not internal native/custom transport
+reconnects. Existing direct methods and their error semantics stay unchanged.
+
 ## Quick Start
 
 ### Remote Mode (with API Server)
