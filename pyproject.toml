@@ -48,10 +48,13 @@ auth = [
     "qrcode>=7.0.0",
 ]
 # DreamDB source writer: video slicing (CMAF) + dataset ingest. The `source`
-# CLI depends on dreamdb's private ingest surface, so the upper bound guards
-# against a 0.1 that reshapes it. ffmpeg must be on PATH separately.
+# CLI depends on dreamdb's private ingest surface, and 0.0.x releases may change
+# behaviour, so this names the exact version the tests run against. A range
+# would install a new dreamdb release for users the moment it is published.
+# To upgrade, change it here and run `uv lock --upgrade-package dreamdb`.
+# ffmpeg must be on PATH separately.
 dreamdb = [
-    "dreamdb>=0.0.15,<0.1.0",
+    "dreamdb==0.0.20",
 ]
 # Env-layer composition engine (RFC 0007): materializes dreamlake.layers.json
 # stacks over MjSpec. mujoco is heavy and only env producers need it, so it
