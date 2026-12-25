@@ -1,5 +1,21 @@
 # Release notes
 
+## 0.70.6 — Sandbox file references and byte ranges
+
+Synchronous and asynchronous sandbox clients add `read_resource` for a file or
+directory reference and a bounded base64 byte range. Both modes use one existing
+POST operation. Closed input validation preserves the complete reference tuple,
+checks the selected sandbox and range, and copies the request before transport.
+
+A changed file returns `sandbox_resource_changed`; the client never refreshes
+the reference or retries the read automatically. References grant no access and
+are not immutable snapshots. Cancellation ends the local wait, without proving
+remote completion. Existing response decoding and legacy 403 errors are unchanged.
+
+The shared 155-case contract runs through both clients, with additional native
+transport and cancellation checks. This release does not claim a live Python
+host run. See [file references and byte ranges](sandboxes.md#file-references-and-byte-ranges).
+
 ## 0.70.5 — Bounded sandbox log iterators
 
 Synchronous and asynchronous process clients add `stream_logs` over the existing
