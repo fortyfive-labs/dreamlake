@@ -504,12 +504,12 @@ wheels = [
 
 [[package]]
 name = "dreamdb"
-version = "0.0.20"
+version = "0.0.21"
 source = { registry = "https://pypi.org/simple" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/db/d2/b354f147473ffd4e4eec25356d7ec9cb35d06c80735829b9a6e134ac1360/dreamdb-0.0.20-cp38-abi3-macosx_11_0_arm64.whl", hash = "sha256:dd14dc1ea807c618d64e4d9163d4f00a9ef227517e059e50aebcc595d6c4c5cc", size = 7626513, upload-time = "2026-12-25T01:57:38.046Z" },
-    { url = "https://files.pythonhosted.org/packages/a7/39/56133444776989b23b59136d844970617abd85aa49177f90d7e6e3fe3d2c/dreamdb-0.0.20-cp38-abi3-manylinux2014_aarch64.manylinux_2_17_aarch64.whl", hash = "sha256:da1146e4875a762d86ba97bcb66d06ef2ba19d1bdde52950e34dab8f98764b24", size = 7902323, upload-time = "2026-12-25T01:57:39.745Z" },
-    { url = "https://files.pythonhosted.org/packages/61/d2/3a540c4a345629258864070ea835b1d7c364dafa613a7b033fe14dd05ffd/dreamdb-0.0.20-cp38-abi3-manylinux2014_x86_64.manylinux_2_17_x86_64.whl", hash = "sha256:ffbcad4cb47d617880a277fc0d5d7a6035382eb828e8381815320b5b04c7c463", size = 8536775, upload-time = "2026-12-25T01:57:41.378Z" },
+    { url = "https://files.pythonhosted.org/packages/6d/1c/c72fb07530e347e7f23f1b9503b3987028e9b897dfd705eb0fc630212daf/dreamdb-0.0.21-cp38-abi3-macosx_11_0_arm64.whl", hash = "sha256:3c90806298ab8ab753b916c023a24b5571604d2149ea05fda0a2381818c8d5f5", size = 7756035, upload-time = "2026-12-26T00:29:02.936Z" },
+    { url = "https://files.pythonhosted.org/packages/8b/3e/5c53c87d8be211b511a6e067a6b5f5d6bb602859b2764c6da6711f169856/dreamdb-0.0.21-cp38-abi3-manylinux2014_aarch64.manylinux_2_17_aarch64.whl", hash = "sha256:ee1c6d747d4d37538cb309b633b120e2a373b13a04ead5890e40712c4a373a74", size = 8031224, upload-time = "2026-12-26T00:29:04.691Z" },
+    { url = "https://files.pythonhosted.org/packages/ab/13/fc889febb6e03b5eaf195ae2f35c9d8750b22b4661daa4fa66c99358f7f1/dreamdb-0.0.21-cp38-abi3-manylinux2014_x86_64.manylinux_2_17_x86_64.whl", hash = "sha256:5388e3351b490a4455755979c17295e30fc548a05da2c2a53c33661ad99a3fb8", size = 8677270, upload-time = "2026-12-26T00:29:06.154Z" },
 ]
 
 [[package]]
@@ -592,7 +592,7 @@ dev = [
 [package.metadata]
 requires-dist = [
     { name = "cryptography", marker = "extra == 'auth'", specifier = ">=42.0.0" },
-    { name = "dreamdb", marker = "extra == 'dreamdb'", specifier = "==0.0.20" },
+    { name = "dreamdb", marker = "extra == 'dreamdb'", specifier = "==0.0.21" },
     { name = "dreamlake-dash", editable = "packages/dreamlake-dash" },
     { name = "furo", marker = "extra == 'dev'", specifier = ">=2024.0.0" },
     { name = "httpx", specifier = ">=0.27.0" },
