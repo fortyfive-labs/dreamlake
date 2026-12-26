@@ -54,7 +54,7 @@ auth = [
 # To upgrade, change it here and run `uv lock --upgrade-package dreamdb`.
 # ffmpeg must be on PATH separately.
 dreamdb = [
-    "dreamdb==0.0.20",
+    "dreamdb==0.0.21",
 ]
 # Env-layer composition engine (RFC 0007): materializes dreamlake.layers.json
 # stacks over MjSpec. mujoco is heavy and only env producers need it, so it
