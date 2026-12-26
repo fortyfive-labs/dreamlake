@@ -29,7 +29,7 @@ class NamespaceConfig:
 
 def validate_namespace(value: str) -> str:
     if not isinstance(value, str) or not _NAMESPACE.fullmatch(value):
-        raise ValueError('Namespace must be a literal slug such as fortyfive or dyna-robotics.')
+        raise ValueError('Namespace must be a literal slug such as my-team or acme-robotics.')
     return value
 
 

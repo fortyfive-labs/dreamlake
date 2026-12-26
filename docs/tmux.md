@@ -21,7 +21,7 @@ reference = parse_tmux_reference(
     ":tmux[aaaaaaaaaaaaaaaaaaaaaaaa/bbbbbbbbbbbbbbbb/work]"
 )
 resolved = client.tmux.resolve(reference)
-inventory = client.tmux.list("geyang", host_id, enrollment)
+inventory = client.tmux.list("alice", host_id, enrollment)
 ```
 
 `create` submits one `POST /terminal-references/:enrollment/tmux/sessions` with
@@ -77,7 +77,7 @@ a local interactive terminal or print that credential. A successful creation
 receipt already contains its authorized target and reference, so an explicit
 attachment can use that receipt without waiting for the next metadata poll.
 
-In notes and chat, `:tmux[new work --host geyang/dev/worker]` is an explicit
+In notes and chat, `:tmux[new work --host alice/dev/worker]` is an explicit
 creation action with the same action grammar as the CLI and command palette.
 Rendering or previewing it does not execute it. Quoting groups literal tokens;
 no shell expansion, substitution or command execution is performed by parsing.

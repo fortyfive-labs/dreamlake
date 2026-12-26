@@ -130,7 +130,7 @@ for authoring, publishing, and shared storage across versions.
 To fetch files when you need them, first pull the manifests and the index.
 
 ```python
-view = bundles.fetch("fortyfive/kitchen@5#mug", "scratch/mug", lazy=True)
+view = bundles.fetch("my-team/kitchen@5#mug", "scratch/mug", lazy=True)
 with bundles.open_file(view, "models/mug.xml") as file:
     xml = file.read()
 ```

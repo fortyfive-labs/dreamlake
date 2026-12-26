@@ -16,18 +16,18 @@ of decoded contents in one atomic manifest, with hashes and executable modes.
 from dreamlake import DreamLakeClient
 client = DreamLakeClient()
 run = client.runs.submit(
-    "fortyfive/lab/lab-box", kind="uv-run",
+    "my-team/lab/lab-box", kind="uv-run",
     argv=["train.py", "--epochs", "10"],
     include=["train.py", "pyproject.toml"],
     request_id="training-request-1",
 )
-result = client.runs.wait("fortyfive", run["id"], timeout_seconds=600)
+result = client.runs.wait("my-team", run["id"], timeout_seconds=600)
 print(result["status"], result["exitCode"])
 ```
 :::
 :::{tab-item} CLI
 ```shell
-dreamlake run --target fortyfive/lab/lab-box \
+dreamlake run --target my-team/lab/lab-box \
   --include train.py --include pyproject.toml \
   --request-id training-request-1 --uv-run train.py --epochs 10
 ```
@@ -58,7 +58,7 @@ Absence alone does not establish that execution is safe to repeat.
 ```python
 from dreamlake.api.runs import RunWaitTimeout
 
-run = client.runs.status("fortyfive", run_id)
+run = client.runs.status("my-team", run_id)
 observation = run.get("recoveryObservation")
 if (isinstance(observation, dict)
         and observation.get("version") == 1
@@ -67,10 +67,10 @@ if (isinstance(observation, dict)
     print("A previous daemon admitted this run; its outcome is unresolved.")
 
 try:
-    result = client.runs.wait("fortyfive", run_id, timeout_seconds=30)
+    result = client.runs.wait("my-team", run_id, timeout_seconds=30)
 except RunWaitTimeout:
     # Inspect the same run; local timeout does not cancel or resubmit it.
-    run = client.runs.status("fortyfive", run_id)
+    run = client.runs.status("my-team", run_id)
 ```
 
 `wait()` continues until the existing terminal status or its local timeout. It
@@ -97,13 +97,13 @@ worker crash recovery or deployment of server support.
 ```python
 import base64
 
-run = client.runs.status("fortyfive", run["id"])
-page = client.runs.logs("fortyfive", run["id"], limit=65536)
+run = client.runs.status("my-team", run["id"])
+page = client.runs.logs("my-team", run["id"], limit=65536)
 for entry in page["entries"]:
     data = base64.b64decode(entry["dataBase64"])  # bytes, possibly partial UTF-8
     # Send bytes to the appropriate stdout/stderr sink.
-next_page = client.runs.logs("fortyfive", run["id"], cursor=page["nextCursor"])
-requested = client.runs.cancel("fortyfive", run["id"])
+next_page = client.runs.logs("my-team", run["id"], cursor=page["nextCursor"])
+requested = client.runs.cancel("my-team", run["id"])
 ```
 
 Log pages preserve separate stdout/stderr byte streams. Use an incremental UTF-8

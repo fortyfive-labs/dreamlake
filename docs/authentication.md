@@ -102,7 +102,7 @@ If a rule stops you, the call raises its usual error (`HostAuthorizationError`,
 ## Profiles
 
 A profile selects your account and server. A namespace selects the workspace
-used by resource paths without an explicit namespace. You can use `fortyfive`
+used by resource paths without an explicit namespace. You can use `my-team`
 and `acme-robotics` with one account if that account belongs to both
 organizations. Selecting a namespace never grants membership or switches identity.
 
@@ -116,7 +116,7 @@ auth.profiles()                 # Safe metadata; no tokens
 auth.status(verify=True)        # Verify identity with the server
 auth.switch("work")             # Select a previously saved profile
 auth.namespaces()               # Personal namespace + organization memberships
-auth.set_default_namespace("fortyfive")
+auth.set_default_namespace("my-team")
 auth.set_default_namespace("acme-robotics")
 auth.clear_default_namespace()  # Return to personal namespace fallback
 ```
@@ -194,15 +194,15 @@ explicit client/environment settings. A repository file cannot change them.
 from dreamlake.auth import Auth
 
 auth = Auth(cwd="/path/to/repository")
-auth.set_default_namespace("fortyfive", scope="global")
+auth.set_default_namespace("my-team", scope="global")
 auth.set_default_namespace("acme-robotics", scope="local")
 assert auth.get_namespace() == "acme-robotics"
-assert auth.get_namespace(scope="global") == "fortyfive"
+assert auth.get_namespace(scope="global") == "my-team"
 status = auth.status(verify=True)
 # status["namespaceSource"] == "local"
 # status["configFile"] is the actual .dreamrc path
 # status["configScope"] == "local"
-# status["profileDefaultNamespace"] == "fortyfive" (None without an explicit global default)
+# status["profileDefaultNamespace"] == "my-team" (None without an explicit global default)
 auth.clear_default_namespace(scope="local")  # Keeps the file; inherits global.
 ```
 

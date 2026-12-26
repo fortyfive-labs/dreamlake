@@ -74,7 +74,7 @@ If the server cannot see the repository it answers `repository_not_visible`: con
 ```python
 pool = client.cicd.pools.create(
     "team",
-    name="bos14-gpu",                         # serves runs-on: dreamlake-bos14-gpu
+    name="my-gpu",                            # serves runs-on: dreamlake-my-gpu
     provider_id="0123456789abcdef01234567",   # Slurm provider with your association
     evidence_source_id="1123456789abcdef01234567",
     env={"DREAMLAKE_ROBOT_ASSETS_CACHE": "/work/assets"},  # machine facts, never secrets
