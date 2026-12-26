@@ -4,6 +4,7 @@ import time
 
 from dreamlake import _session
 from dreamlake.auth.constants import LOGIN_HELP
+from dreamlake.auth.server import OtherServerLogin
 from dreamlake.auth.token_storage import decode_jwt_payload
 
 
@@ -67,12 +68,17 @@ def main(args) -> int:
     except ImportError:
         console = None
 
-    token = _session.get_token_or_none()
+    server = args.url or _session.remote_url()
+    try:
+        token = _session.get_token_or_none(server)
+    except OtherServerLogin as error:
+        print(error)
+        return 1
     if not token:
         print(f"Not logged in. {LOGIN_HELP}")
         return 1
 
-    status, server_data = _fetch_server_profile(token, args.url or _session.remote_url())
+    status, server_data = _fetch_server_profile(token, server)
     if server_data:
         _print_profile(server_data, console)
         return 0

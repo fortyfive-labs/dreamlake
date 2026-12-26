@@ -32,6 +32,7 @@ def isolated_session(monkeypatch, tmp_path):
 @pytest.mark.parametrize("env", [None, "env-token"])
 def test_entry_points_use_env_before_saved_login(entry, env, isolated_session, monkeypatch, tmp_path):
     isolated_session.load.return_value = "saved-token"
+    (tmp_path / "config.json").write_text('{"remote_url": "https://api.invalid"}')  # the login's server
     if env:
         monkeypatch.setenv("DREAMLAKE_API_KEY", env)
     expected = env or "saved-token"

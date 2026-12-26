@@ -202,14 +202,16 @@ def test_status_reports_verification_and_personal_fallback_without_network(auth)
     assert auth.status(verify=True)['verified'] is True
 
 
-@pytest.mark.parametrize('key,value', [('DREAMLAKE_API_KEY', 'override-token'), ('DREAMLAKE_REMOTE', 'https://override.invalid')])
-def test_status_overrides_do_not_claim_saved_profile_is_active(auth, monkeypatch, key, value):
+@pytest.mark.parametrize('overrides', [{'DREAMLAKE_API_KEY': 'override-token'},
+                                       {'DREAMLAKE_API_KEY': 'override-token', 'DREAMLAKE_REMOTE': 'https://override.invalid'}])
+def test_status_overrides_do_not_claim_saved_profile_is_active(auth, monkeypatch, overrides):
     auth.login('secret-token')
     auth.set_default_namespace('fortyfive')
-    monkeypatch.setenv(key, value)
+    for key, value in overrides.items():
+        monkeypatch.setenv(key, value)
     status = auth.status()
     assert status['source'] == 'environment'
-    assert status['overrides'] == [key]
+    assert status['overrides'] == list(overrides)
     assert status['profile'] is None
     assert status['verified'] is False
     assert status['defaultNamespace'] is None

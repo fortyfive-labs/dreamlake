@@ -102,7 +102,7 @@ class DreamLakeClient:
         ).rstrip("/")
         self.qdrant_url = (qdrant_url or os.environ.get("QDRANT_URL", _DEFAULT_QDRANT)).rstrip("/")
         from dreamlake._session import get_token_or_none
-        self._token = token or get_token_or_none()
+        self._token = token or get_token_or_none(self.dl_url)
 
     @property
     def libraries(self):

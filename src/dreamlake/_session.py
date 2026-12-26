@@ -8,7 +8,8 @@ Precedence:
 
 * token:      ``DREAMLAKE_API_KEY`` env var → ``tokens.json`` → an old Python login
               in the keyring or encrypted file, only while neither ``tokens.json``
-              nor ``auth.yml`` exists (see ``auth.token_storage``)
+              nor ``auth.yml`` exists (see ``auth.token_storage``). A saved login
+              is given out only for the server it was saved for.
 * remote:     ``DREAMLAKE_REMOTE`` env var → ``remote_url`` in
               ``config.json`` → ``DEFAULT_REMOTE_URL``
               Both files are in ``~/.dreamlake``, or ``DREAMLAKE_CONFIG_DIR``.
@@ -31,6 +32,7 @@ import json
 import dreamlake.config as _config
 from dreamlake.auth.constants import LOGIN_HELP
 from dreamlake.auth.exceptions import NotAuthenticatedError
+from dreamlake.auth.server import check_server
 
 # The key under which a login stores the API token.
 TOKEN_STORAGE_KEY = "dreamlake-token"
@@ -44,14 +46,22 @@ API_TOKEN_PREFIX = "dlt_"
 _namespace_cache: dict[tuple[str, str], str] = {}
 
 
-def get_token_or_none() -> str | None:
-    """Resolve the API token, or None if the user is not logged in.
+def get_token_or_none(remote: str | None = None) -> str | None:
+    """Resolve the API token for ``remote`` (default: ``remote_url()``), or None if the user is not logged in.
 
-    ``DREAMLAKE_API_KEY`` wins; otherwise the active saved login.
+    ``DREAMLAKE_API_KEY`` wins; otherwise the active saved login. Raises
+    ``OtherServerLogin`` if that login was saved for another server.
     """
     env = os.environ.get("DREAMLAKE_API_KEY")
     if env:
         return env
+    token = _saved_token()
+    if token:
+        check_server(_config.config.remote_url, remote or remote_url(), _config.config.config_dir)
+    return token
+
+
+def _saved_token() -> str | None:
     try:
         token_file = _config.config.config_dir / "tokens.json"
         if token_file.exists():
@@ -65,9 +75,9 @@ def get_token_or_none() -> str | None:
         return None
 
 
-def get_token() -> str:
-    """Resolve the API token, raising :class:`NotAuthenticatedError` if absent."""
-    token = get_token_or_none()
+def get_token(remote: str | None = None) -> str:
+    """Resolve the API token for ``remote``, raising :class:`NotAuthenticatedError` if absent."""
+    token = get_token_or_none(remote)
     if not token:
         raise NotAuthenticatedError(
             f"Not authenticated. {LOGIN_HELP}"
@@ -95,8 +105,8 @@ def get_namespace(token: str | None = None, remote: str | None = None, *, namesp
     local = namespace_config(scope=scope, cwd=cwd)
     if local.namespace:
         return local.namespace
-    tok = token or get_token()
     rem = (remote or remote_url()).rstrip("/")
+    tok = token or get_token(rem)
     from dreamlake.auth.profiles import bound_namespace
     selected = bound_namespace(tok, rem)
     return selected or get_personal_namespace(token=tok, remote=rem)
@@ -114,8 +124,8 @@ def get_personal_namespace(token: str | None = None, remote: str | None = None) 
     Raises RuntimeError when neither source yields a slug, and
     :class:`NotAuthenticatedError` when there is no token at all.
     """
-    tok = token or get_token()
     rem = (remote or remote_url()).rstrip("/")
+    tok = token or get_token(rem)
 
     cached = _namespace_cache.get((rem, tok))
     if cached:

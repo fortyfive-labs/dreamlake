@@ -33,13 +33,13 @@ class RemoteClient:
             base_url: Base URL of dreamlake server (e.g., "http://localhost:3000")
             api_key: Login token or API token (``dlt_...``). If omitted, auto-loaded from
                      DREAMLAKE_API_KEY, then the login saved by `dl login` or
-                     `python -m dreamlake login`.
+                     `python -m dreamlake login`, if it was saved for ``base_url``.
         """
         self.base_url = base_url.rstrip("/")
 
         if not api_key:
             from dreamlake._session import get_token
-            api_key = get_token()
+            api_key = get_token(self.base_url)
         self._api_key = api_key
         self._default_namespace: Optional[str] = None
         self._client = httpx.Client(

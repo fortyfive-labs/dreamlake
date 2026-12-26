@@ -1,5 +1,15 @@
 # Release notes
 
+## 0.73.0 — A saved login stays with its server
+
+- The login that `dl login` or `python -m dreamlake login` saves is sent only to the server it
+  was saved for. With `DREAMLAKE_REMOTE`, `DreamLakeClient(dl_url=...)` or `RemoteClient(...)`
+  naming another server, Python raises `dreamlake.auth.OtherServerLogin` before it sends
+  anything, and says how to log in there. `dl` does the same from 0.215.0.
+- `DREAMLAKE_API_KEY` and an explicit token work for any server, as before.
+- **Change needed:** code that names another server and relied on the saved login must now give
+  a token of that server. See [Another server](authentication.md#another-server).
+
 ## 0.72.0 — Access rules
 
 - `client.access_rules` lists, sets and removes the rules that limit who may add hosts,

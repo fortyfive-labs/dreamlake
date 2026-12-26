@@ -9,6 +9,7 @@ from .exceptions import (
     TokenExchangeError,
     StorageError,
 )
+from .server import OtherServerLogin
 from .device_secret import generate_device_secret, hash_device_secret, get_or_create_device_secret
 from .device_flow import DeviceFlowClient, DeviceFlowResponse
 from .token_storage import get_token_storage, decode_jwt_payload
@@ -19,6 +20,7 @@ __all__ = [
     "DEFAULT_SCOPE",
     "AuthenticationError",
     "NotAuthenticatedError",
+    "OtherServerLogin",
     "DeviceCodeExpiredError",
     "AuthorizationDeniedError",
     "TokenExchangeError",

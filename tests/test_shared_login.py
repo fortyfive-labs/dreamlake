@@ -230,7 +230,13 @@ def test_overrides_and_refused_logins_do_not_change_the_files(machine, servers):
     machine.python("-m", "dreamlake", "login", "--token", "t2", code=1, DREAMLAKE_API_KEY="env-token")
     assert before == {path.name: path.read_bytes() for path in machine.store.iterdir()}
     assert machine.active(DREAMLAKE_API_KEY="env-token") == ("env-token", servers[0])
-    assert machine.active(DREAMLAKE_REMOTE=servers[1]) == ("from-dl", servers[1])
+    assert machine.active(DREAMLAKE_REMOTE=servers[0] + "/") == ("from-dl", servers[0])
+    # The login stays with its server, and the message is one line.
+    refused = machine.python("-m", "dreamlake", "profile", code=1, DREAMLAKE_REMOTE=servers[1])
+    assert "is not sent to" in refused.stdout and len(refused.stdout.splitlines()) == 1
+    refused = machine.python("-c", "from dreamlake.cli._config import ServerConfig as s; s.resolve_token()",
+                             code=1, DREAMLAKE_REMOTE=servers[1])
+    assert "is not sent to" in refused.stderr and "Traceback" not in refused.stderr
 
 
 def test_profile_shows_the_account_the_sdk_uses(machine, servers):
