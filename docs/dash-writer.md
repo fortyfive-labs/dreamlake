@@ -70,7 +70,5 @@ Without `with`: `run = dash_writer(...).open()` … `run.close("COMPLETED")`.
 `DashWriterError` (a subclass of `ExperimentRequestError`) carries `status`, `code`
 (the server's `error.code`) and `body`; its message never includes the body or a token.
 
-`409 MANAGED_LEGACY_READ_ONLY` means dreamlake-server refuses managed Dash writes because
-`DREAMLAKE_NATIVE_EXPERIMENTS_ENABLED` is on. A dedicated switch,
-`DASH_MANAGED_WRITES_ENABLED`, is being added server-side to allow them; until it is
-deployed, log through the native client.
+`409 MANAGED_LEGACY_READ_ONLY` means that managed Dash writes are turned off on this server
+(`DASH_MANAGED_WRITES_ENABLED=false`; they are on by default). Log through the native client.
