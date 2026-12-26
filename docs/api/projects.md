@@ -191,9 +191,10 @@ recipient OWNER, otherwise `None`. Build links from the stable `projectId` and
   target equal to the source namespace, before sending a request.
 - Calling `share_with_namespace` again changes an existing share. A downgrade
   from WRITE to READ applies immediately. An upgrade from READ to WRITE is a
-  proposal: READ stays in effect until the recipient OWNER accepts it.
-- Recipient members see active shares in `shared_projects`. Pending invitations
-  and pending upgrades are returned to namespace OWNERs only.
+  proposal: READ stays in effect until a member of the recipient accepts it.
+- Every recipient member sees active shares, pending invitations and pending
+  upgrades in `shared_projects`, and may accept them. Only an owner may decline
+  or leave.
 - `decline_shared_project` and `leave_shared_project` send the same request and
   remove the whole share for the recipient, including a role already in effect.
 - Revoking, declining or leaving removes only access derived from this share.

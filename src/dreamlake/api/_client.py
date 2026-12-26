@@ -189,6 +189,12 @@ class DreamLakeClient:
         return Cicd(self)
 
     @property
+    def access_rules(self):
+        """Rules that narrow what every member of an organization may do."""
+        from .access_rules import AccessRules
+        return AccessRules(self)
+
+    @property
     def tokens(self):
         """Your API tokens: create, list and revoke."""
         from .tokens import ApiTokens

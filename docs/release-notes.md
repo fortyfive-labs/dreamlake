@@ -1,5 +1,17 @@
 # Release notes
 
+## 0.72.0 — Access rules
+
+- `client.access_rules` lists, sets and removes the rules that limit who may add hosts or
+  launch machines. Teams, people and providers are given by name. Without a rule every member
+  may. See [Access rules](authentication.md#access-rules).
+- When a rule stops a host, provider or CI/CD call, the error has the server's sentence, which
+  says who may.
+- The documentation no longer asks for an owner where every member may: running a workflow,
+  and seeing and accepting shared projects.
+
+The server must have the access rule routes first.
+
 ## 0.71.1 — Slashes in upload paths
 
 - `dl.upload` accepts a `prefix` or `path` that ends with a slash, such as `path="camera/"`.

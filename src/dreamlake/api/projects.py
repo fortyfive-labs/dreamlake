@@ -439,8 +439,8 @@ class Projects:
         """List Projects other namespaces share with the recipient ``namespace``.
 
         Returns ``{"shares": [...]}`` with the same share fields as
-        ``namespace_shares``. Members see active shares; pending invitations
-        and pending upgrades are returned to namespace OWNERs only. Build
+        ``namespace_shares``. Every member sees active shares, pending
+        invitations and pending upgrades. Build
         links from the stable ``projectId`` and ``sourceNamespace``: the
         Project stays in its source namespace.
         """
@@ -449,7 +449,7 @@ class Projects:
         return self._share_list(value, lambda s: s["targetNamespace"] == namespace)
 
     def accept_shared_project(self, *, namespace, share_id, revision):
-        """Accept the invitation or upgrade that was reviewed, as OWNER.
+        """Accept the invitation or upgrade that was reviewed. Any member may.
 
         ``revision`` is required: pass the ``revision`` of the share as read
         from ``shared_projects``. It is sent unchanged in the single request;
