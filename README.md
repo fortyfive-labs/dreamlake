@@ -8,7 +8,9 @@ curl -fsSL https://dl.dreamlake.ai/install.sh | bash
 ```
 
 To log in, run `dl login`. With only the Python package: `python -m dreamlake login`.
-Or set `DREAMLAKE_API_KEY`. `dl` and Python share one login. See
+Or set `DREAMLAKE_API_KEY` to an
+[API token](https://github.com/fortyfive-labs/dreamlake/blob/main/docs/authentication.md#api-tokens).
+`dl` and Python share one login. See
 [Log in](https://github.com/fortyfive-labs/dreamlake/blob/main/docs/authentication.md#log-in).
 
 For experiment recording alone, install `dreamlake-dash` and use
@@ -31,8 +33,8 @@ A simple and flexible SDK for ML experiment tracking and data storage.
 
 ## Installation
 
-The commands below are for **0.70.11, which is not published yet**. Until it is,
-install 0.70.10.
+The commands below are for **0.71.0, which is not published yet**. Until it is,
+install 0.70.11.
 
 <table>
 <tr>
@@ -43,14 +45,14 @@ install 0.70.10.
 <td>
 
 ```shell
-uv add dreamlake@0.70.11
+uv add dreamlake@0.71.0
 ```
 
 </td>
 <td>
 
 ```shell
-pip install dreamlake==0.70.11
+pip install dreamlake==0.71.0
 ```
 
 </td>

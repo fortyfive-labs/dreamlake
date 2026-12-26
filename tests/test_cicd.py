@@ -4,7 +4,7 @@ import httpx
 import pytest
 
 from dreamlake import DreamLakeClient
-from dreamlake.api.cict import CictError, CictNotFound
+from dreamlake.api.cicd import CicdError, CicdNotFound
 
 PROVIDER = "1" * 24
 SOURCE = "2" * 24
@@ -18,7 +18,7 @@ RUN = {
 
 
 def make(handler):
-    return DreamLakeClient(dl_url="https://cict.test", token="synthetic", transport=httpx.MockTransport(handler)).cict
+    return DreamLakeClient(dl_url="https://cicd.test", token="synthetic", transport=httpx.MockTransport(handler)).cicd
 
 
 def server(seen):
@@ -43,60 +43,60 @@ def server(seen):
             return httpx.Response(200, json={"pools": []})
         if path.endswith("/github/jobs"):
             return httpx.Response(200, json={"jobs": []})
-        if path.endswith("/cict/runs"):
+        if path.endswith("/cicd/runs"):
             return httpx.Response(200, json={"runs": [RUN]})
-        if path.endswith("/cict/runs/91-4881"):
+        if path.endswith("/cicd/runs/91-4881"):
             return httpx.Response(200, json={"run": RUN})
-        return httpx.Response(404, json={"error": "cict_run_not_found", "code": "cict_run_not_found"})
+        return httpx.Response(404, json={"error": "cicd_run_not_found", "code": "cicd_run_not_found"})
     return handler
 
 
 def test_routes_and_bodies():
     seen = []
-    cict = make(server(seen))
-    assert cict.github.connect("team").endswith("state=s")
+    cicd = make(server(seen))
+    assert cicd.github.connect("team").endswith("state=s")
     assert seen[-1].url.path == "/namespaces/team/github/installations/start"
-    assert cict.github.installations("team") == []
-    pool = cict.pools.create("team", name="bos14-gpu", provider_id=PROVIDER, evidence_source_id=SOURCE,
+    assert cicd.github.installations("team") == []
+    pool = cicd.pools.create("team", name="bos14-gpu", provider_id=PROVIDER, evidence_source_id=SOURCE,
                              evidence_prefix="ci", env={"ASSETS": "/work/assets"})
     assert json.loads(seen[-1].content) == {
         "name": "bos14-gpu", "target": {"kind": "slurm", "providerId": PROVIDER},
         "evidence": {"sourceId": SOURCE, "prefix": "ci"}, "env": {"ASSETS": "/work/assets"},
     }
     assert pool["id"] == POOL
-    assert cict.pools.list("team") == []
-    assert cict.pools.delete("team", POOL) == {"deleted": True}
-    assert cict.runs.list("team", limit=5)[0]["id"] == "91-4881"
+    assert cicd.pools.list("team") == []
+    assert cicd.pools.delete("team", POOL) == {"deleted": True}
+    assert cicd.runs.list("team", limit=5)[0]["id"] == "91-4881"
     assert dict(seen[-1].url.params) == {"limit": "5"}
-    assert cict.runs.get("team", "91-4881")["jobId"] == 4881
-    assert cict.jobs("team") == []
+    assert cicd.runs.get("team", "91-4881")["jobId"] == 4881
+    assert cicd.jobs("team") == []
 
 
 def test_result_reads_through_a_capability_without_the_token():
     seen = []
-    cict = make(server(seen))
-    assert cict.runs.result("team", "91-4881") == {"verdict": "pass", "cases": []}
+    cicd = make(server(seen))
+    assert cicd.runs.result("team", "91-4881") == {"verdict": "pass", "cases": []}
     capability = next(r for r in seen if r.url.path.endswith("/read-capabilities"))
     assert json.loads(capability.content) == {"path": RUN["evidence"]["prefix"] + "/result.json", "intent": "preview"}
 
 
 def test_errors_and_refusals():
     seen = []
-    cict = make(server(seen))
-    with pytest.raises(CictNotFound) as error:
-        cict.runs.get("team", "1-2")
-    assert error.value.code == "cict_run_not_found"
+    cicd = make(server(seen))
+    with pytest.raises(CicdNotFound) as error:
+        cicd.runs.get("team", "1-2")
+    assert error.value.code == "cicd_run_not_found"
     before = len(seen)
     for call in [
-        lambda: cict.runs.get("team", "../x"),
-        lambda: cict.runs.list("team", limit=500),
-        lambda: cict.runs.result("team", "91-4881", file="../secret"),
-        lambda: cict.pools.create("team", name="p", provider_id="nope"),
-        lambda: cict.pools.create("team", name="p", provider_id=PROVIDER, env={"lower": "x"}),
-        lambda: cict.pools.create("team", name="p", provider_id=PROVIDER, evidence_prefix="ci"),
-        lambda: cict.pools.delete("a/b", POOL),
+        lambda: cicd.runs.get("team", "../x"),
+        lambda: cicd.runs.list("team", limit=500),
+        lambda: cicd.runs.result("team", "91-4881", file="../secret"),
+        lambda: cicd.pools.create("team", name="p", provider_id="nope"),
+        lambda: cicd.pools.create("team", name="p", provider_id=PROVIDER, env={"lower": "x"}),
+        lambda: cicd.pools.create("team", name="p", provider_id=PROVIDER, evidence_prefix="ci"),
+        lambda: cicd.pools.delete("a/b", POOL),
     ]:
-        with pytest.raises(CictError):
+        with pytest.raises(CicdError):
             call()
     assert len(seen) == before
 
@@ -111,48 +111,48 @@ def test_pool_edits_platform_usage_and_admin():
             return httpx.Response(200, json={"targets": [{"id": PROVIDER, "usable": True, "reason": None}]})
         if req.method == "PATCH":
             return httpx.Response(200, json={"id": POOL, **json.loads(req.content)})
-        if path.endswith("/cict/platform"):
+        if path.endswith("/cicd/platform"):
             return httpx.Response(200, json={"available": True, "machines": [], "access": None})
-        if path.endswith("/cict/usage"):
+        if path.endswith("/cicd/usage"):
             return httpx.Response(200, json={"month": "2026-11", "gpuSeconds": 0, "jobs": 0, "byWorkflow": []})
         return httpx.Response(200, json={"ok": True})
 
-    cict = make(handler)
+    cicd = make(handler)
     # Baseline comparisons were removed with the server's.
-    assert not hasattr(cict.runs, "comparison")
+    assert not hasattr(cicd.runs, "comparison")
 
-    cict.pools.update("team", POOL, provider_id=PROVIDER, no_evidence=True, env=None)
+    cicd.pools.update("team", POOL, provider_id=PROVIDER, no_evidence=True, env=None)
     assert json.loads(seen[-1].content) == {"target": {"kind": "slurm", "providerId": PROVIDER}, "evidence": None, "env": None}
-    cict.pools.update("team", POOL, evidence_source_id=SOURCE, evidence_prefix="ci", env={"A": "1"})
+    cicd.pools.update("team", POOL, evidence_source_id=SOURCE, evidence_prefix="ci", env={"A": "1"})
     assert json.loads(seen[-1].content) == {"evidence": {"sourceId": SOURCE, "prefix": "ci"}, "env": {"A": "1"}}
-    assert cict.pools.targets("team")[0]["usable"] is True
+    assert cicd.pools.targets("team")[0]["usable"] is True
 
-    assert cict.platform.status("team")["available"] is True
-    cict.platform.start("team")
-    assert (seen[-1].method, seen[-1].url.path, json.loads(seen[-1].content)) == ("POST", "/namespaces/team/cict/platform/activate", {})
-    cict.platform.set_source("team", SOURCE)
+    assert cicd.platform.status("team")["available"] is True
+    cicd.platform.start("team")
+    assert (seen[-1].method, seen[-1].url.path, json.loads(seen[-1].content)) == ("POST", "/namespaces/team/cicd/platform/activate", {})
+    cicd.platform.set_source("team", SOURCE)
     assert (seen[-1].method, json.loads(seen[-1].content)) == ("PATCH", {"sourceId": SOURCE})
-    cict.usage("team", month="2026-11")
+    cicd.usage("team", month="2026-11")
     assert dict(seen[-1].url.params) == {"month": "2026-11"}
 
-    cict.admin.set_namespace("robotics", state="allowed", max_concurrent=3)
-    assert (seen[-1].method, seen[-1].url.path, json.loads(seen[-1].content)) == ("PUT", "/cict/platform/admin/namespaces/robotics", {"state": "allowed", "maxConcurrent": 3})
-    cict.admin.put_machine("gpu-rtx5090", label="dreamlake-gpu-rtx5090", provider_id=PROVIDER, enabled=True, max_concurrent=6)
+    cicd.admin.set_namespace("robotics", state="allowed", max_concurrent=3)
+    assert (seen[-1].method, seen[-1].url.path, json.loads(seen[-1].content)) == ("PUT", "/cicd/platform/admin/namespaces/robotics", {"state": "allowed", "maxConcurrent": 3})
+    cicd.admin.put_machine("gpu-rtx5090", label="dreamlake-gpu-rtx5090", provider_id=PROVIDER, enabled=True, max_concurrent=6)
     assert json.loads(seen[-1].content) == {"label": "dreamlake-gpu-rtx5090", "providerId": PROVIDER, "enabled": True, "maxConcurrent": 6}
-    cict.admin.overview()
-    assert seen[-1].url.path == "/cict/platform/admin"
+    cicd.admin.overview()
+    assert seen[-1].url.path == "/cicd/platform/admin"
 
     before = len(seen)
     for call in [
-        lambda: cict.pools.update("team", POOL),
-        lambda: cict.pools.update("team", POOL, evidence_prefix="ci"),
-        lambda: cict.pools.update("team", POOL, no_evidence=True, evidence_source_id=SOURCE),
-        lambda: cict.platform.start("team", source_id="nope"),
-        lambda: cict.usage("team", month="26-11"),
-        lambda: cict.admin.set_namespace("robotics", state="active"),
-        lambda: cict.admin.put_machine("gpu", color="red"),
+        lambda: cicd.pools.update("team", POOL),
+        lambda: cicd.pools.update("team", POOL, evidence_prefix="ci"),
+        lambda: cicd.pools.update("team", POOL, no_evidence=True, evidence_source_id=SOURCE),
+        lambda: cicd.platform.start("team", source_id="nope"),
+        lambda: cicd.usage("team", month="26-11"),
+        lambda: cicd.admin.set_namespace("robotics", state="active"),
+        lambda: cicd.admin.put_machine("gpu", color="red"),
     ]:
-        with pytest.raises(CictError):
+        with pytest.raises(CicdError):
             call()
     assert len(seen) == before
 
@@ -163,29 +163,29 @@ def test_usage_detail_onboarding_and_admin_providers():
     def handler(req):
         seen.append(req)
         path = req.url.path
-        if path.endswith("/cict/onboarding"):
-            return httpx.Response(200, json={"ready": False, "route": "dreamlake-gpu", "next": {"key": "platform-started", "how": {"cli": "dl cict platform start team"}}})
+        if path.endswith("/cicd/onboarding"):
+            return httpx.Response(200, json={"ready": False, "route": "dreamlake-gpu", "next": {"key": "platform-started", "how": {"cli": "dl cicd platform start team"}}})
         if path.endswith("/admin/providers"):
             return httpx.Response(200, json={"providers": [{"id": PROVIDER, "usable": True, "spec": {"gpus": 1}}]})
         return httpx.Response(200, json={"ok": True})
 
-    cict = make(handler)
-    cict.usage("team", month="2026-11", sender="ada", limit=5)
+    cicd = make(handler)
+    cicd.usage("team", month="2026-11", sender="ada", limit=5)
     assert dict(seen[-1].url.params) == {"month": "2026-11", "sender": "ada", "limit": "5"}
-    status = cict.onboarding("team")
-    assert (seen[-1].url.path, status["next"]["key"]) == ("/namespaces/team/cict/onboarding", "platform-started")
-    assert cict.admin.providers()[0]["spec"] == {"gpus": 1}
-    cict.admin.overview(month="2026-10")
-    assert (seen[-1].url.path, dict(seen[-1].url.params)) == ("/cict/platform/admin", {"month": "2026-10"})
+    status = cicd.onboarding("team")
+    assert (seen[-1].url.path, status["next"]["key"]) == ("/namespaces/team/cicd/onboarding", "platform-started")
+    assert cicd.admin.providers()[0]["spec"] == {"gpus": 1}
+    cicd.admin.overview(month="2026-10")
+    assert (seen[-1].url.path, dict(seen[-1].url.params)) == ("/cicd/platform/admin", {"month": "2026-10"})
 
     before = len(seen)
     for call in [
-        lambda: cict.usage("team", limit=0),
-        lambda: cict.usage("team", sender="bad login!"),
-        lambda: cict.admin.overview(month="2026-13"),
-        lambda: cict.admin.put_machine("gpu", spec={"gpus": 1}),
+        lambda: cicd.usage("team", limit=0),
+        lambda: cicd.usage("team", sender="bad login!"),
+        lambda: cicd.admin.overview(month="2026-13"),
+        lambda: cicd.admin.put_machine("gpu", spec={"gpus": 1}),
     ]:
-        with pytest.raises(CictError):
+        with pytest.raises(CicdError):
             call()
     assert len(seen) == before
 
@@ -199,30 +199,30 @@ def test_dispatch_runs_a_workflow_through_the_one_installation():
         if path.endswith("/github/installations"):
             return httpx.Response(200, json={"installations": [
                 {"installationId": 91, "state": "active"}, {"installationId": 92, "state": "suspended"}]})
-        if path.endswith("/cict/dispatch/branches"):
+        if path.endswith("/cicd/dispatch/branches"):
             assert req.url.params["repository"] == "acme/sim" and req.url.params["installationId"] == "91"
             return httpx.Response(200, json={"defaultBranch": "main", "branches": ["main"]})
-        if path.endswith("/cict/dispatches") and req.method == "POST":
+        if path.endswith("/cicd/dispatches") and req.method == "POST":
             body = json.loads(req.content)
             return httpx.Response(201, json={"dispatch": {**body, "state": "dispatched", "workflowRunId": 9001}})
-        if path.endswith("/cict/dispatches"):
+        if path.endswith("/cicd/dispatches"):
             return httpx.Response(200, json={"dispatches": []})
         return httpx.Response(404, json={"code": "not_found"})
 
-    cict = make(handler)
-    d = cict.dispatch("team", repository="acme/sim", workflow="cict.yml", inputs={"sim_seconds": "120"})
+    cicd = make(handler)
+    d = cicd.dispatch("team", repository="acme/sim", workflow="cicd.yml", inputs={"sim_seconds": "120"})
     assert d["state"] == "dispatched"
     body = json.loads(seen[-1].content)
     assert {k: body[k] for k in ("installationId", "repository", "workflow", "ref", "inputs")} == {
-        "installationId": 91, "repository": "acme/sim", "workflow": "cict.yml", "ref": "main", "inputs": {"sim_seconds": "120"}}
+        "installationId": 91, "repository": "acme/sim", "workflow": "cicd.yml", "ref": "main", "inputs": {"sim_seconds": "120"}}
     assert body["requestId"].startswith("py-")
-    assert cict.dispatches("team", limit=5) == []
+    assert cicd.dispatches("team", limit=5) == []
     assert seen[-1].url.params["limit"] == "5"
 
     count = len(seen)
     for bad in (dict(repository="acme"), dict(workflow="x.json"), dict(ref="a..b"), dict(ref="main.lock"), dict(inputs={"bad name": "x"}),
                 dict(inputs={"n": 1}), dict(installation_id=0)):
-        args = dict(repository="acme/sim", workflow="cict.yml", ref="main", installation_id=91) | bad
-        with pytest.raises(CictError):
-            cict.dispatch("team", **args)
+        args = dict(repository="acme/sim", workflow="cicd.yml", ref="main", installation_id=91) | bad
+        with pytest.raises(CicdError):
+            cicd.dispatch("team", **args)
     assert len(seen) == count, "malformed input is refused before any request"

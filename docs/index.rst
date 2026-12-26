@@ -58,7 +58,7 @@ line run ``curl -fsSL https://dl.dreamlake.ai/install.sh | bash``. To log in, se
    release-notes
    runs
    providers
-   cict
+   cicd
    api/runnables
    api/artifacts
    api/annotations

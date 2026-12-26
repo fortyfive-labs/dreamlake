@@ -374,3 +374,14 @@ def test_the_command_runs_the_real_dl(machine, dl, servers):
     done = machine.python("-m", "dreamlake", "login", "--token", "t1", "--url", servers[0])
     assert "Signed in" in done.stdout  # The words of `dl`.
     assert machine.active() == ("t1", servers[0])
+
+
+# ── an API token in DREAMLAKE_API_KEY ─────────────────────────────────
+
+def test_profile_with_an_api_token(machine, servers):
+    key = "dlt_" + "a" * 24 + "_" + "s" * 43
+    write_as_dl(machine, "saved", servers[0])
+    assert machine.active(DREAMLAKE_API_KEY=key) == (key, servers[0])
+    assert f"user-{key}" in machine.python("-m", "dreamlake", "profile", DREAMLAKE_API_KEY=key).stdout
+    down = machine.python("-m", "dreamlake", "profile", code=1, DREAMLAKE_API_KEY=key, DREAMLAKE_REMOTE="http://127.0.0.1:9")
+    assert "it did not answer" in down.stdout and key not in down.stdout + down.stderr

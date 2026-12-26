@@ -210,3 +210,79 @@ def test_login_messages_name_commands_that_exist(tmp_path, monkeypatch, capsys):
     for text in ("dl login", "DREAMLAKE_API_KEY", "https://dl.dreamlake.ai/install.sh"):
         assert text in panel
     assert "dreamlake login" not in str(error.value) + panel
+
+
+LIMITED = "dlt_" + "a" * 24 + "_" + "s" * 43  # made up
+
+
+def limited_server(monkeypatch, project_read=403):
+    """A server where LIMITED may only write runs of team/runs. Returns the calls that carried it."""
+    root, run_id, calls = "/native-experiments/ns/team/projects/runs", "b" * 24, []
+
+    def handle(request):
+        path = request.url.path
+        if request.headers["authorization"] == f"Bearer {LIMITED}":
+            calls.append((request.method, path))
+            if path == root + "/session":
+                body = json.loads(request.content)
+                writer = {"workloadId": body.get("workloadId") or body["idempotencyKey"], "generation": 1} if body["mode"] == "write" else {}
+                return httpx.Response(200, json={"token": "session", "expiresAt": 0, "apiUrl": "https://api.dreamlake.ai" + root, **writer})
+            return httpx.Response(project_read, json={"error": "token_scope"} if project_read == 403 else {"id": "c" * 24})
+        assert request.headers["authorization"] == "Bearer session" and path.startswith(root + "/")
+        if request.method == "PUT":
+            return httpx.Response(200, json={"experiment": {"id": run_id}})
+        if request.method == "GET":
+            return httpx.Response(200, json={"files": [], "metrics": [], "parameters": None})
+        return httpx.Response(200, json={"count": 1, "file": {"id": "d" * 24}})
+
+    client = httpx.Client
+    monkeypatch.setattr("dreamlake_dash.native.httpx.Client", lambda **kw: client(**{**kw, "transport": httpx.MockTransport(handle)}))
+    for name in ("DREAMLAKE_REMOTE", "DREAMLAKE_NAMESPACE", "ML_DASH_NATIVE_NAMESPACE"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("DREAMLAKE_API_KEY", LIMITED)
+    return calls
+
+
+@pytest.mark.parametrize("project_read", [403, 200])
+def test_a_limited_token_records_a_whole_run(monkeypatch, project_read):
+    calls = limited_server(monkeypatch, project_read)
+    with Experiment(prefix="team/runs/task/seed-1", url="https://api.dreamlake.ai", root=None, tags=["a"], metadata={"b": 1}).run as run:
+        run.params.set(seed=1)
+        run.logs.info("started")
+        run.metrics("steps").log(step=0, loss=1.0)
+        run.tracks("pose").append(x=1.0, _ts=0.0)
+        run.files().save_text("{}", to=".dreamrc")
+        run.files().list()
+    # The token itself is sent only here. Everything else carries the project session.
+    assert set(calls) == {("GET", "/namespaces/team/projects/runs"), ("POST", "/native-experiments/ns/team/projects/runs/session")}
+
+
+def test_a_limited_token_with_from_login(monkeypatch):
+    calls = limited_server(monkeypatch)
+    connection = NativeConnection.from_login("team", "runs")
+    with Experiment(prefix="team/runs/seed-1", connection=connection).run as run:
+        run.metrics("steps").log(step=0, loss=1.0)
+    assert set(calls) == {("POST", "/native-experiments/ns/team/projects/runs/session")}
+
+
+def test_a_login_that_may_not_read_the_project_still_fails(monkeypatch):
+    calls = []
+    transport = httpx.MockTransport(lambda request: calls.append(request.url.path) or httpx.Response(403, json={"error": "forbidden"}))
+    client = NativeConnection("https://example.test", "team", "runs", lambda: "login", True, transport=transport).client()
+    with pytest.raises(Exception, match="project read failed"):
+        client.set_parameters("b" * 24, {"a": 1})
+    assert calls == ["/namespaces/team/projects/runs"]
+
+
+def test_default_namespace_is_the_api_tokens_own(monkeypatch, tmp_path):
+    (tmp_path / "config.json").write_text(json.dumps({"remote_url": "https://api.dreamlake.ai", "namespace": "saved-login"}))
+    (tmp_path / "tokens.json").write_text(json.dumps({"dreamlake-token": "login"}))
+    for name in ("DREAMLAKE_REMOTE", "DREAMLAKE_NAMESPACE", "ML_DASH_NATIVE_NAMESPACE", "DREAMLAKE_API_KEY"):
+        monkeypatch.delenv(name, raising=False)
+    assert NativeConnection.default_namespace(config_dir=tmp_path) == "saved-login"
+    monkeypatch.setenv("DREAMLAKE_API_KEY", LIMITED)
+    asked = []
+    monkeypatch.setattr("dreamlake_dash.native.httpx.get", lambda url, headers, timeout: asked.append((url, headers["Authorization"]))
+                        or httpx.Response(200, json={"namespace": {"slug": "token-owner"}}))
+    assert NativeConnection.default_namespace(config_dir=tmp_path) == "token-owner"
+    assert asked == [("https://api.dreamlake.ai/auth/me", f"Bearer {LIMITED}")]

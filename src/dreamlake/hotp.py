@@ -58,6 +58,8 @@ def intent_file(path, binding, metadata):
 
 def retrieve(vault, name, request_file):
     from .pass_import import _send_prepared
+    if vault._http.headers.get('authorization', '').startswith('Bearer dlt_'):
+        raise VaultError('Vault secrets need your own login, not an API token. Run `dl login`')
     try:
         connection = vault._http
         base = str(connection.base_url).rstrip('/')

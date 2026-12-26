@@ -1,7 +1,7 @@
 import json
 import math
 import pytest
-from dreamlake.cict import Suite
+from dreamlake.cicd import Suite
 
 
 def definition():
@@ -28,9 +28,9 @@ def test_round_trip_static_and_unvisited_alternatives(tmp_path):
     assert events[0]["snapshot"]["records"][1]["status"] == "not_run"
     assert [e["sequence"] for e in events] == list(range(1, len(events) + 1))
     assert events == run.events()
-    run.write(tmp_path / "cict.json")
+    run.write(tmp_path / "cicd.json")
     run.write_events(tmp_path / "events.jsonl")
-    assert json.loads((tmp_path / "cict.json").read_text()) == data
+    assert json.loads((tmp_path / "cicd.json").read_text()) == data
     assert [json.loads(s) for s in (tmp_path / "events.jsonl").read_text().splitlines()] == events
     assert all(r["status"] == "not_run" for r in suite.snapshot()["records"])
 
@@ -146,3 +146,11 @@ def test_late_assertion_cannot_leave_false_success(prior):
             raise AssertionError("later check failed")
     assert run.snapshot()["records"][1]["status"] == "failed"
     assert run.events()[-1]["record"]["status"] == "failed"
+
+
+def test_a_suite_saved_before_the_rename_still_opens(tmp_path):
+    suite = Suite("saved").node("a")
+    old = {**suite.snapshot(), "schemaVersion": "dreamlake.cict/v1"}
+    (tmp_path / "suite.json").write_text(json.dumps(old))
+    assert Suite.read(tmp_path / "suite.json").snapshot() == suite.snapshot()
+    assert suite.snapshot()["schemaVersion"] == "dreamlake.cicd/v1"

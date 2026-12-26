@@ -79,6 +79,10 @@ def main(args) -> int:
     if status == 401:
         print(f"The login has expired or was refused. {LOGIN_HELP}")
         return 1
+    if token.startswith(_session.API_TOKEN_PREFIX):
+        # An API token holds no account details, so there is nothing to show without the server.
+        print("Could not read the account from the server" + (f" (HTTP {status})." if status else ": it did not answer."))
+        return 1
     # Fall through to local JWT decode if server unreachable
     if console:
         console.print("[yellow]Warning: could not reach server, showing local token info.[/yellow]")

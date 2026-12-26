@@ -127,7 +127,8 @@ class NativeConnection:
     @staticmethod
     def default_namespace(dreamlake_url=None, config_dir=None) -> str:
         """The namespace of the DreamLake login on this machine: ``DREAMLAKE_NAMESPACE``, else the active
-        profile's ``namespace`` (``~/.dreamlake/config.json``, for the login's server), else ``/auth/me``."""
+        profile's ``namespace`` (``~/.dreamlake/config.json``, for the login's server), else ``/auth/me``.
+        With ``DREAMLAKE_API_KEY`` set, the saved profile can be another account, so the server is asked."""
         explicit = os.environ.get('DREAMLAKE_NAMESPACE') or os.environ.get('ML_DASH_NATIVE_NAMESPACE')
         if explicit:
             return explicit
@@ -139,7 +140,8 @@ class NativeConnection:
             config = {}
         if isinstance(config, dict) and isinstance(config.get('namespace'), str) and config['namespace'] \
                 and _url(config.get('remote_url') or 'https://api.dreamlake.ai') == selected:
-            return config['namespace']
+            if not os.environ.get('DREAMLAKE_API_KEY'):
+                return config['namespace']
         try:
             response = httpx.get(selected + '/auth/me', headers={'Authorization': _authorization(provider())}, timeout=30)
         except httpx.HTTPError:
@@ -276,6 +278,8 @@ def _error(response: httpx.Response, action: str) -> NativeExperimentError:
         error = body.get('error') if isinstance(body, dict) else None
         # Native routes answer {error: {code}}; DreamLake's other routes (project create) {error: "message"}.
         code = error.get('code') if isinstance(error, dict) else None
+        if error == 'token_scope':  # refused before any route: the API token does not cover this
+            code = error
     except ValueError:
         code = None
     code = code if isinstance(code, str) else None
@@ -323,6 +327,9 @@ class NativeRemoteClient:
             # 409: created meanwhile (or not visible to this login): the project session decides the access.
             if response.status_code not in (201, 409):
                 raise _error(response, 'DreamLake project create')
+        elif found.status_code == 403 and headers['Authorization'].startswith('Bearer dlt_'):
+            # A limited API token reaches this project's runs, but maybe not its Project page. The session decides.
+            pass
         elif found.status_code != 200:
             raise _error(found, 'DreamLake project read')
         self._project_ready = True

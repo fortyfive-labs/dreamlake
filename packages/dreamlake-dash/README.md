@@ -22,7 +22,8 @@ with Experiment(prefix="team/research/smoke", root="./runs").run as run:
     run.files("reports").save_json({"passed": True}, to="summary.json")
 ```
 
-To record on DreamLake, log in first: run `dl login`, or set `DREAMLAKE_API_KEY`.
+To record on DreamLake, log in first: run `dl login`, or set `DREAMLAKE_API_KEY`
+to an API token. A token limited to the Dash project you write to is enough.
 `dl` is the DreamLake command line. pip does not install it; run
 `curl -fsSL https://dl.dreamlake.ai/install.sh | bash`. If the `dreamlake` package
 is installed, `python -m dreamlake login` works too. They all share one saved login.

@@ -109,7 +109,7 @@ python -m dreamlake.cli source push ...
 
 ```bash
 export DREAMLAKE_REMOTE="http://localhost:3001"    # default workspace API server
-export DREAMLAKE_API_KEY="your-jwt-token"
+export DREAMLAKE_API_KEY="your-api-token"
 ```
 
 `--debug` as a global flag selects the Python module’s legacy local target, `http://localhost:10334`. Use the explicit remote above for the workspace stack.
