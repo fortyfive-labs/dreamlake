@@ -158,6 +158,56 @@ Existing definitions can also be filed through
 `client.projects.attach(namespace, project, "runnable", agent_id)` and detached
 with `client.projects.detach(...)`. Use the database ID for attachments.
 
+## Owner target and input policies
+
+**Unreleased candidate:** these methods need the owner-policy backend and a
+matching SDK release. They are not available in Python SDK 0.70.0.
+
+An owner policy retains an exact execution binding, Host/enrollment, connection,
+worker, queue and closed input contract under an immutable revision. Registration
+stores metadata; it does not grant access or submit work. Current Runnable
+management and target ownership are checked even for an identical registration.
+Inspection requires current Runnable read permission. Historical inspection
+does not establish that the target is still available.
+
+```python
+import os
+from dreamlake.api.runnable_policies import RunnableOwnerPolicy
+
+policy_revision = os.environ["POLICY_REVISION"]
+policies = client.runnables.policies("acme", "recipes.process")
+pinned = client.runnables.policy("acme", "recipes.process", policy_revision)
+checked = client.runnables.check_policy_inputs(
+    "acme", "recipes.process", policy_revision, {"piles": ["9-101"], "repeats": 2},
+)
+# Only when registering an explicitly reviewed document:
+document: RunnableOwnerPolicy = pinned["policy"]
+registered = client.runnables.register_policy(
+    "acme", "recipes.process", document, revision=pinned["revision"],
+)
+```
+
+Set `POLICY_REVISION` to the complete lowercase revision of a reviewed policy
+whose input contract accepts the example's `piles` and `repeats` fields.
+There is no mutable
+`latest` selection or prefix lookup. Listing returns `{"policies": [...]}` with
+at most 200 records, newest first; exact reads can retrieve older retained
+revisions. Keep the returned `canonical` string when recording identity.
+
+These methods wrap `/runnables/{id}/policies` (list and register),
+`/policies/{revision}` (exact read) and `/policies/{revision}/check-inputs`
+(read-only POST with an `inputs` object). The preview returns `valid` and
+`inputBytes`; it never contacts the worker, echoes input values or submits work.
+Values are sent unchanged, without schema coercion or defaults. See the
+[policy contract](https://cli.dreamlake.ai/runnable-api#owner-target-and-input-policies)
+for supported schema fields and bounds once that candidate documentation ships.
+
+Optional `revision` on registration verifies the expected immutable content.
+Changed content creates a new revision. `RunnableError` retains the status and
+error code; failures do not cause automatic retries or execution fallback.
+Policy-aware launch, partner grants, caller-owned outputs, log disclosure,
+concurrency and billing are separate unreleased work.
+
 ## Whole-agent releases
 
 Available in Python SDK 0.55.0+ with the definition-version backend.

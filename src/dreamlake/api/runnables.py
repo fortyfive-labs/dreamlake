@@ -7,6 +7,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any, Literal, NotRequired, TypedDict, cast
 from urllib.parse import quote
+from .runnable_policies import RunnableOwnerPolicy, RunnableOwnerPolicyRecord, RunnableOwnerPolicyList, PolicyInputCheck
 
 if TYPE_CHECKING:
     from ._client import DreamLakeClient
@@ -151,6 +152,13 @@ def _execution_digest(value: str) -> str:
     import re
     if not isinstance(value, str) or not re.fullmatch(r"[a-f0-9]{64}", value):
         raise ValueError("Use the full lowercase execution digest")
+    return value
+
+
+def _policy_revision(value: str) -> str:
+    import re
+    if not isinstance(value, str) or not re.fullmatch(r"[a-f0-9]{64}", value):
+        raise ValueError("Use the full lowercase policy revision")
     return value
 
 
@@ -307,6 +315,34 @@ class Runnables:
             payload["executionDigest"] = _execution_digest(execution_digest)
         return cast(RunnableExecutionRecord, self._request(
             namespace, "POST", runnable=runnable, suffix="/executions", payload=payload))
+
+    def policies(self, namespace: str, runnable: str) -> RunnableOwnerPolicyList:
+        """Read at most 200 owner policies, newest first; no complete-history claim."""
+        return cast(RunnableOwnerPolicyList, self._request(namespace, runnable=runnable, suffix="/policies"))
+
+    def policy(self, namespace: str, runnable: str, revision: str) -> RunnableOwnerPolicyRecord:
+        """Inspect exact retained metadata under current Runnable read permission."""
+        return cast(RunnableOwnerPolicyRecord, self._request(
+            namespace, runnable=runnable, suffix="/policies/" + _policy_revision(revision)))
+
+    def register_policy(self, namespace: str, runnable: str, policy: RunnableOwnerPolicy, *,
+                        revision: str | None = None) -> RunnableOwnerPolicyRecord:
+        """Register reviewed owner metadata without launching work or granting access.
+
+        The server rechecks current Runnable and target authority even for a
+        duplicate. Changed content creates another revision. No automatic retry.
+        """
+        payload: dict[str, Any] = {"policy": policy}
+        if revision is not None:
+            payload["revision"] = _policy_revision(revision)
+        return cast(RunnableOwnerPolicyRecord, self._request(
+            namespace, "POST", runnable=runnable, suffix="/policies", payload=payload))
+
+    def check_policy_inputs(self, namespace: str, runnable: str, revision: str,
+                            inputs: dict[str, Any]) -> PolicyInputCheck:
+        """Read-only validation; does not contact a worker, submit work or echo inputs."""
+        return cast(PolicyInputCheck, self._request(namespace, "POST", runnable=runnable,
+                    suffix="/policies/" + _policy_revision(revision) + "/check-inputs", payload={"inputs": inputs}))
 
     def archive(self, namespace: str, runnable: str, *, expected_updated_at: str | None = None) -> Runnable:
         """Hide from the default catalog without changing instructions or filings."""
