@@ -1,8 +1,9 @@
 # Dreamlake
 
 For experiment recording alone, install `dreamlake-dash` and use
-`from dreamlake_dash import Experiment, RUN`. The umbrella SDK keeps existing
-imports working through the same implementation. See
+`from dreamlake.dash import Experiment, RUN`. It works with or without this
+package (needs `dreamlake-dash` 0.1.1 or later). `dreamlake_dash` and the
+existing `dreamlake` imports give the same objects. See
 [the standalone package](packages/dreamlake-dash/README.md).
 
 A simple and flexible SDK for ML experiment tracking and data storage.
@@ -19,6 +20,9 @@ A simple and flexible SDK for ML experiment tracking and data storage.
 
 ## Installation
 
+The commands below are for **0.70.10, which is not published yet**. Until it is,
+install 0.70.9.
+
 **0.70.9 is published on PyPI**, including sandbox directory listing. The public
 wheel and source distribution match the release artifacts, and a fresh isolated
 installation passed the LIST checks against generated local HTTP servers.
@@ -33,14 +37,14 @@ Live-host acceptance remains separate.
 <td>
 
 ```shell
-uv add dreamlake@0.70.9
+uv add dreamlake@0.70.10
 ```
 
 </td>
 <td>
 
 ```shell
-pip install dreamlake==0.70.9
+pip install dreamlake==0.70.10
 ```
 
 </td>

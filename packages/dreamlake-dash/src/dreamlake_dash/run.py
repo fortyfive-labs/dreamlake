@@ -5,7 +5,7 @@ This module provides a global RUN object that serves as the single source
 of truth for experiment metadata. Uses params-proto for configuration.
 
 Usage:
-    from dreamlake_dash import RUN
+    from dreamlake.dash import RUN
 
     # Configure via environment variable
     # export ML_DASH_PREFIX="ge/myproject/experiments/exp1"
@@ -17,7 +17,7 @@ Usage:
     prefix = "{RUN.PREFIX}/{RUN.name}.{RUN.id}".format(RUN=RUN)
 
     # With Experiment (RUN is auto-populated)
-    from dreamlake_dash import Experiment
+    from dreamlake.dash import Experiment
     with Experiment(prefix=RUN.PREFIX).run as exp:
         exp.logs.info(f"Running {RUN.name}")
 """
@@ -130,7 +130,7 @@ class RUN:
       # export ML_DASH_PREFIX="ge/myproject/exp1"
 
       # Or configure directly
-      from dreamlake_dash import RUN
+      from dreamlake.dash import RUN
 
       RUN.project = "my-project"
       RUN.prefix = "{username}/{project}/{now:%Y-%m-%d}/{entry}"
@@ -229,12 +229,12 @@ class RUN:
 
     Example:
         # experiments/__init__.py
-        from dreamlake_dash import RUN
+        from dreamlake.dash import RUN
 
         RUN.project_root = "/path/to/my-project/experiments"
 
         # experiments/vision/resnet/train.py
-        from dreamlake_dash import RUN
+        from dreamlake.dash import RUN
 
         RUN(entry=__file__)
         # Result: RUN.prefix = "vision/resnet", RUN.name = "resnet"

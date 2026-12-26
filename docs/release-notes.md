@@ -1,5 +1,19 @@
 # Release notes
 
+## 0.70.10 — `dreamlake.dash` import (unreleased)
+
+`from dreamlake.dash import Experiment` works after `pip install dreamlake-dash`,
+with or without the `dreamlake` package. The files come from `dreamlake-dash`
+0.1.1, which this release requires. `dreamlake.dash` and `dreamlake_dash` are
+the same package, so classes, exceptions and submodules are not duplicated.
+Existing imports do not change.
+
+`dreamlake` now also finds its subpackages when they are installed in another
+directory, such as an editable checkout.
+
+`dreamlake-dash` 0.1.1 also adds `name` to `Experiment` as an alternative to
+`prefix`. Publish `dreamlake-dash` 0.1.1 before `dreamlake` 0.70.10.
+
 ## 0.70.9 — Sandbox directory pages
 
 Published on PyPI. This release adds synchronous `Sandboxes.list_resources`

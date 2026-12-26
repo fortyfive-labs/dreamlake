@@ -1,7 +1,9 @@
 """Acceptance against the installed recorder, with no umbrella SDK available."""
-import importlib.util
+import importlib
 import json
+import subprocess
 import sys
+from importlib.metadata import PackageNotFoundError, distribution
 
 import httpx
 import pytest
@@ -11,9 +13,55 @@ from dreamlake_dash.dash import DashWriterError
 from dreamlake_dash.managed import _login_provider
 
 
+def umbrella_loaded():
+    # Without the umbrella SDK, `dreamlake` is a namespace folder with no file.
+    return getattr(sys.modules.get("dreamlake"), "__file__", None) is not None
+
+
+def test_import_does_not_need_umbrella():
+    with pytest.raises(PackageNotFoundError):
+        distribution("dreamlake")
+    code = "import sys, dreamlake_dash; assert 'dreamlake' not in sys.modules"
+    subprocess.run([sys.executable, "-c", code], check=True)
+    import dreamlake.dash
+    assert not umbrella_loaded()
+
+
+def test_namespace_import_is_the_same_package():
+    import dreamlake.dash
+    import dreamlake_dash
+    from dreamlake.dash import Experiment as namespaced
+
+    assert dreamlake.dash is dreamlake_dash
+    assert namespaced is Experiment
+    for name in ("experiment", "native", "exceptions", "auth.exceptions", "managed", "_control"):
+        assert importlib.import_module("dreamlake.dash." + name) is importlib.import_module("dreamlake_dash." + name)
+    # `experiment` is a submodule and a decorator; importing one keeps the other.
+    assert dreamlake.dash.experiment is experiment
+    with pytest.raises(ModuleNotFoundError):
+        importlib.import_module("dreamlake.dash.missing")
+
+
+@pytest.mark.parametrize("first", ["dreamlake.dash.native_job", "dreamlake.dash.auth.exceptions", "dreamlake_dash"])
+def test_first_import_order_does_not_matter(first):
+    code = f"""
+import importlib, sys
+importlib.import_module({first!r})
+import dreamlake.dash.experiment, dreamlake.dash.native_job, dreamlake_dash
+assert callable(dreamlake.dash.experiment)
+assert sys.modules["dreamlake.dash.native_job"] is sys.modules["dreamlake_dash.native_job"]
+assert dreamlake_dash.native_job.__spec__.name == "dreamlake_dash.native_job"
+"""
+    subprocess.run([sys.executable, "-c", code], check=True)
+
+
+def test_wheel_does_not_own_the_umbrella_package():
+    files = {str(file) for file in distribution("dreamlake-dash").files}
+    assert "dreamlake/dash/__init__.py" in files
+    assert "dreamlake/__init__.py" not in files
+
+
 def test_standalone_import_and_local_round_trip(tmp_path, monkeypatch):
-    assert importlib.util.find_spec("dreamlake") is None
-    assert not any(name == "dreamlake" or name.startswith("dreamlake.") for name in sys.modules)
     monkeypatch.setenv("DREAMLAKE_EXPERIMENT_BUFFER_ENABLED", "false")
     with Experiment(prefix="team/project/trial", root=tmp_path) as run:
         assert run.mode is OperationMode.LOCAL
@@ -91,7 +139,7 @@ def test_managed_default_does_not_import_umbrella_or_leak_credentials(tmp_path, 
     with pytest.raises(DashWriterError) as error:
         run.ensure_setup()
     assert error.value.status == 401
-    assert "dreamlake" not in sys.modules
+    assert not umbrella_loaded()
 
 
 def test_managed_default_reads_selected_login_and_preserves_route(tmp_path, monkeypatch):
@@ -111,7 +159,7 @@ def test_managed_default_reads_selected_login_and_preserves_route(tmp_path, monk
     assert str(seen[0].url) == "https://managed.test/managed-experiments/ns/team/projects/project/status"
     assert seen[0].headers["authorization"] == "Bearer private-token"
     assert "private-token" not in repr(run)
-    assert "dreamlake" not in sys.modules
+    assert not umbrella_loaded()
 
 
 def test_managed_legacy_secure_store_fallback_is_preserved_and_server_pinned(tmp_path, monkeypatch):

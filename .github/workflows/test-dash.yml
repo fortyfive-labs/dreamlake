@@ -22,5 +22,7 @@ jobs:
         run: |
           uv venv /tmp/dash-test
           uv pip install --python /tmp/dash-test/bin/python dash-dist/*.whl pytest
+      - name: Check dreamlake.dash with and without the umbrella package
+        run: python3 scripts/check_namespace_installs.py
       - name: Verify standalone recording without umbrella SDK
         run: /tmp/dash-test/bin/python -m pytest -q packages/dreamlake-dash/tests
