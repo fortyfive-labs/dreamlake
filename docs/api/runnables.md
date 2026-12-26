@@ -68,7 +68,7 @@ definition: RunnableCreate = {
     },
     "projects": ["dreamlake"],
 }
-agent = client.runnables.create("fortyfive", definition)
+agent = client.runnables.create("my-team", definition)
 print(agent["id"])
 ```
 
@@ -91,7 +91,7 @@ import os
 from dreamlake import DreamLakeClient
 
 client = DreamLakeClient()
-agent = client.runnables.create("fortyfive", {
+agent = client.runnables.create("my-team", {
     "module": "agents",
     "qualname": "writer",
     "name": "Writing assistant",
@@ -117,21 +117,21 @@ folder, 50 distinct memos and 16,000 characters of combined instructions.
 ## Read, edit, archive, restore and delete
 
 ```python
-page = client.runnables.list("fortyfive", kind="agent", page=1, page_size=50)
-agent = client.runnables.get("fortyfive", agent["id"])
-updated = client.runnables.update("fortyfive", agent["id"], {
+page = client.runnables.list("my-team", kind="agent", page=1, page_size=50)
+agent = client.runnables.get("my-team", agent["id"])
+updated = client.runnables.update("my-team", agent["id"], {
     "description": "Summarize evidence from the selected notes.",
     "expectedUpdatedAt": agent["updatedAt"],
 })
 archived = client.runnables.archive(
-    "fortyfive", updated["id"], expected_updated_at=updated["updatedAt"],
+    "my-team", updated["id"], expected_updated_at=updated["updatedAt"],
 )
-all_agents = client.runnables.list("fortyfive", kind="agent", include_archived=True)
+all_agents = client.runnables.list("my-team", kind="agent", include_archived=True)
 restored = client.runnables.restore(
-    "fortyfive", archived["id"], expected_updated_at=archived["updatedAt"],
+    "my-team", archived["id"], expected_updated_at=archived["updatedAt"],
 )
 # Soft-delete only when the definition is no longer needed:
-# client.runnables.delete("fortyfive", restored["id"])
+# client.runnables.delete("my-team", restored["id"])
 ```
 
 Lists return `runnables`, `page`, `pageSize`, `total`, and `totalPages`.
@@ -167,13 +167,13 @@ using its `updatedAt`; stale changes return `RunnableError` with status 409.
 
 ```python
 agents = client.runnables
-draft = agents.get("fortyfive", agent["id"])
-release = agents.publish_definition("fortyfive", draft["id"],
+draft = agents.get("my-team", agent["id"])
+release = agents.publish_definition("my-team", draft["id"],
     expected_updated_at=draft["updatedAt"], label="v1")
-history = agents.definition_versions("fortyfive", draft["id"], page=1, page_size=20)
-frozen = agents.definition_version("fortyfive", draft["id"], release["version"])
-current = agents.get("fortyfive", draft["id"])
-agents.activate_definition("fortyfive", draft["id"], release["version"],
+history = agents.definition_versions("my-team", draft["id"], page=1, page_size=20)
+frozen = agents.definition_version("my-team", draft["id"], release["version"])
+current = agents.get("my-team", draft["id"])
+agents.activate_definition("my-team", draft["id"], release["version"],
     expected_updated_at=current["updatedAt"])
 ```
 

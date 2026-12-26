@@ -15,15 +15,15 @@ from dreamlake import DreamLakeClient
 
 client = DreamLakeClient()  # Configured DreamLake account/session.
 plan = client.hosts.plan(
-    name="bos14-ctrl", prefix="fortyfive/bos14", ssh="bos14-ctrl",
+    name="control", prefix="my-team/lab", ssh="control",
 )
 result = client.hosts.enroll(
-    name="fortyfive/bos14/bos14-ctrl", ssh="bos14-ctrl",
+    name="my-team/lab/control", ssh="control",
     request_id="my-enrollment-request-1", wait_seconds=60,
 )
 print(result["status"])  # online only after backend-confirmed readiness, else pending
-status = client.hosts.status("fortyfive/bos14/bos14-ctrl")
-group = client.hosts.status("fortyfive/bos14/*")
+status = client.hosts.status("my-team/lab/control")
+group = client.hosts.status("my-team/lab/*")
 ```
 
 :::
@@ -31,10 +31,10 @@ group = client.hosts.status("fortyfive/bos14/*")
 :::{tab-item} CLI
 
 ```shell
-dreamlake hosts enroll -p fortyfive/bos14 -n bos14-ctrl \
-  --ssh bos14-ctrl --request-id my-enrollment-request-1 --wait-seconds 60
-dreamlake hosts status fortyfive/bos14/bos14-ctrl
-dreamlake hosts status 'fortyfive/bos14/*'
+dreamlake hosts enroll -p my-team/lab -n control \
+  --ssh control --request-id my-enrollment-request-1 --wait-seconds 60
+dreamlake hosts status my-team/lab/control
+dreamlake hosts status 'my-team/lab/*'
 ```
 
 :::
@@ -52,7 +52,7 @@ ports, remote commands, and unsupported SSH options are rejected before effects.
 No shell expansion is performed. Put advanced transport setup in your own SSH config.
 
 ```python
-preview = client.hosts.enroll(config="bos14-host.json", dry_run=True)
+preview = client.hosts.enroll(config="lab-host.json", dry_run=True)
 ```
 
 Dry-run reads configuration only, contacts no service or host, and reads no SSH
@@ -101,7 +101,7 @@ verified machine identity and a subprocess client against a persistent protocol
 fixture. The full suite passed 385 tests with 60 skipped; wheel and docs builds
 passed.
 
-A Python subprocess also passed real SSH/systemd acceptance on `bos14-ctrl` using
+A Python subprocess also passed real SSH/systemd acceptance on a lab machine using
 an isolated local main API, persistent MongoDB, control plane and a source-built
 Linux nymph. It verified online status, stable replay, mode-0600 files and signed
 reconnect after removing the bootstrap token. A control-plane process request
@@ -123,12 +123,12 @@ from dreamlake.host_credentials import HostCredential
 
 host_client = DreamLakeClient()
 result = host_client.hosts.enroll(
-    "fortyfive/bos14/bos14-ctrl", ssh="-J jump bos14-ctrl",
-    request_id="bos14-enrollment-001", save_credentials=True,
+    "my-team/lab/control", ssh="-J jump control",
+    request_id="lab-enrollment-001", save_credentials=True,
     credentials=[
-        HostCredential("target", "bos14-ctrl", "ge/bos14/login", "password",
+        HostCredential("target", "control", "bob/lab/login", "password",
                        password=getpass("Password to save: ")),
-        HostCredential("jump", "jump", "ge/jump/key", "private_key",
+        HostCredential("jump", "jump", "bob/jump/key", "private_key",
                        key_file="/secure/jump-key"),
     ],
 )
@@ -185,16 +185,16 @@ production credential test or nymph enrollment claim.
 
 ```shell
 # Masked password re-entry after successful enrollment; target/jump stay separate.
-dreamlake hosts enroll -n fortyfive/bos14/bos14-ctrl --ssh '-J jump bos14-ctrl' \
-  --save-credentials --target-password ge/bos14/login \
-  --jump-key jump=ge/jump/key=/secure/jump-key
+dreamlake hosts enroll -n my-team/lab/control --ssh '-J jump control' \
+  --save-credentials --target-password bob/lab/login \
+  --jump-key jump=bob/jump/key=/secure/jump-key
 # Automation: explicit consent, protected descriptor, no password argument.
-dreamlake hosts enroll -n fortyfive/bos14/bos14-ctrl --ssh bos14-ctrl \
-  --save-credentials --target-password ge/bos14/login \
-  --password-fd ge/bos14/login=3 --json 3</secure/target-password
+dreamlake hosts enroll -n my-team/lab/control --ssh control \
+  --save-credentials --target-password bob/lab/login \
+  --password-fd bob/lab/login=3 --json 3</secure/target-password
 # Use the exact identifiers from a saved_unbound outcome.
 dreamlake vault bind --host-id HOST_ID --enrollment-id ENROLLMENT_ID \
-  --entry-id ENTRY_ID --entry-revision 1 --role target --endpoint bos14-ctrl \
+  --entry-id ENTRY_ID --entry-revision 1 --role target --endpoint control \
   --kind password
 ```
 
@@ -214,9 +214,9 @@ Use `namespace/group/host/user` to keep the machine and Unix account separate.
 The last component must match the daemon's Unix user. Legacy three-part names remain valid.
 
 ```python
-client.hosts.rename("fortyfive", host_id,
-    name="fortyfive/bos14/bos14-ctrl/geyang",
-    expected_name="fortyfive/bos14/bos14-ctrl-geyang")
+client.hosts.rename("my-team", host_id,
+    name="my-team/lab/control/bob",
+    expected_name="my-team/lab/control-bob")
 ```
 
 Rename preserves the existing enrollment and keys. On an uncertain response, retry the same inputs.
@@ -234,19 +234,19 @@ hosts.
 
 ```python
 hosts = client.hosts
-detail = hosts.status("fortyfive/bos14/bos14-ctrl")
+detail = hosts.status("my-team/lab/control")
 host_id = detail["host"]["id"]
 enrollment_id = detail["enrollments"][0]["id"]  # Choose the exact Unix account.
 
-grant = hosts.grant_access("fortyfive", host_id,
+grant = hosts.grant_access("my-team", host_id,
                            enrollment_id=enrollment_id, grantee="alice")["grant"]
 print(grant["unixUser"], grant["grantee"]["username"])
 
-team_grant = hosts.grant_access("fortyfive", host_id,
+team_grant = hosts.grant_access("my-team", host_id,
                                 enrollment_id=enrollment_id, team="robotics")["teamGrant"]
 print(team_grant["unixUser"], team_grant["team"]["slug"])
 
-listing = hosts.access_grants("fortyfive", host_id)
+listing = hosts.access_grants("my-team", host_id)
 for g in listing["grants"]:
     print(g["id"], g["state"], g["unixUser"], g["grantee"]["username"],
           g.get("pendingConnections"), g.get("pendingUntil"))
@@ -254,7 +254,7 @@ for g in listing["teamGrants"]:
     print(g["id"], g["state"], g["unixUser"], g["team"]["slug"])
 print([team["slug"] for team in listing["teams"]])  # teams that can be granted
 
-result = hosts.revoke_access("fortyfive", host_id, team_grant["id"])
+result = hosts.revoke_access("my-team", host_id, team_grant["id"])
 print(result.get("stillAuthorizedConnections"))  # kept open by another grant
 if result["unconfirmedConnections"]:
     # Not confirmed closed: revoke again to retry, or they end at this time.

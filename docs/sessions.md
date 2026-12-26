@@ -8,10 +8,10 @@ attach, send input, upload transcripts, or create users/services.
 from dreamlake import DreamLakeClient
 
 sessions = DreamLakeClient().sessions
-page = sessions.search('geyang', 'repair', search_in='title', page_size=25)
+page = sessions.search('alice', 'repair', search_in='title', page_size=25)
 for row in page['sessions']:
     print(row['id'], row['provider'], row['runState'], row.get('attention'))
-    print(sessions.reference('geyang', row['id']))
+    print(sessions.reference('alice', row['id']))
 # Preserve the same filters when requesting page['nextCursor'].
 ```
 
@@ -79,9 +79,9 @@ stay in the browser.
 from dreamlake.api._client import DreamLakeClient
 
 client = DreamLakeClient()
-order = client.threads.order("fortyfive")
+order = client.threads.order("my-team")
 ids = [thread["id"] for thread in order["threads"]]
-client.threads.reorder("fortyfive", ids[::-1], expected_revision=order["revision"])
+client.threads.reorder("my-team", ids[::-1], expected_revision=order["revision"])
 ```
 
 Provide each returned ID once. On HTTP 409, read the current order again before
@@ -96,11 +96,11 @@ session, transcript and runtime remain available through their usual authorized 
 
 ```python
 identity = {"kind": "registered", "sessionId": session_id}
-entry, = client.sessions.presentation("fortyfive", [identity])
+entry, = client.sessions.presentation("my-team", [identity])
 receipt = client.sessions.delete_from_list(
-    "fortyfive", identity, expected_revision=entry["revision"]
+    "my-team", identity, expected_revision=entry["revision"]
 )
 client.sessions.delete_from_list(
-    "fortyfive", identity, expected_revision=receipt["entry"]["revision"], deleted=False
+    "my-team", identity, expected_revision=receipt["entry"]["revision"], deleted=False
 )
 ```

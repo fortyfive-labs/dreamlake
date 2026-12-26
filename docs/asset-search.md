@@ -9,7 +9,7 @@ for the bundle by its administrator.
 from dreamlake import DreamLakeClient
 
 client = DreamLakeClient()
-page = client.bundles.search("fortyfive", "simready", "storage bin", kind="object", limit=5)
+page = client.bundles.search("my-team", "simready", "storage bin", kind="object", limit=5)
 print(page.indexed.version, page.total, page.stale)
 for hit in page.hits:
     print(hit.indexed_ref, hit.physical_evidence, hit.unknown)
@@ -22,7 +22,7 @@ index. `kind` is `robot`, `part`, `object` or `scene`. `mode` is `hybrid`
 ## Pin a version
 
 ```python
-page = client.bundles.search("fortyfive", "simready", "storage bin", version=7)
+page = client.bundles.search("my-team", "simready", "storage bin", version=7)
 ```
 
 With `version`, the serving index must be of exactly that bundle version. If it
@@ -64,12 +64,12 @@ by a model, or `None`. They are separate fields and are never merged.
 ## Pages
 
 ```python
-page = client.bundles.search("fortyfive", "simready", "bin", limit=20)
+page = client.bundles.search("my-team", "simready", "bin", limit=20)
 while page.next_cursor:
-    page = client.bundles.search("fortyfive", "simready", "bin", limit=20,
+    page = client.bundles.search("my-team", "simready", "bin", limit=20,
                                  cursor=page.next_cursor, version=page.indexed.version)
 
-for hit in client.bundles.iter_search("fortyfive", "simready", "bin", max_hits=100):
+for hit in client.bundles.iter_search("my-team", "simready", "bin", max_hits=100):
     ...
 ```
 
@@ -116,7 +116,7 @@ pass `hit.indexed_ref` to the standalone DreamLake CLI (`dl bundle pull`) and
 confirm that the pulled `effectiveHash` matches `hit.effective_hash`:
 
 ```bash
-dl bundle pull fortyfive/simready@7#storage_bin -o ./work/bin --json
+dl bundle pull my-team/simready@7#storage_bin -o ./work/bin --json
 ```
 
 Refuse to materialize a hit whose `indexed_ref` is `None` rather than falling
@@ -129,7 +129,7 @@ task from one indexed version and prints JSON with pinned references,
 `effectiveHash`, evidence and unknowns. By default it reads only:
 
 ```bash
-python examples/robot_task_asset_inventory.py fortyfive/simready \
+python examples/robot_task_asset_inventory.py my-team/simready \
     --need "bin=storage bin" --need "item=small cardboard box" --version 7
 ```
 
@@ -138,7 +138,7 @@ hit for each role into `./work/<role>` via `dl bundle pull` and verify that the
 materialized version and `effectiveHash` match the search hit:
 
 ```bash
-python examples/robot_task_asset_inventory.py fortyfive/simready \
+python examples/robot_task_asset_inventory.py my-team/simready \
     --need "bin=storage bin" --need "item=small cardboard box" --version 7 \
     --materialize ./work
 ```

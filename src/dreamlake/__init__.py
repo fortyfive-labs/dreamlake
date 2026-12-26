@@ -526,15 +526,15 @@ def download(
 
     Examples:
         # Single file by path
-        with dl.Prefix(project="robotics@tom-tao", prefix="/session-042"):
+        with dl.Prefix(project="robotics@alice", prefix="/session-042"):
             dl.download("sensors/camera/front/video.mp4", to="./out/")
 
         # Folder (recursive)
-        with dl.Prefix(project="robotics@tom-tao", prefix="/session-042"):
+        with dl.Prefix(project="robotics@alice", prefix="/session-042"):
             dl.download("sensors", to="./out/")
 
         # Episode (everything in session-042)
-        dl.download("/session-042", project="robotics@tom-tao", to="./out/")
+        dl.download("/session-042", project="robotics@alice", to="./out/")
     """
     from pathlib import Path
 

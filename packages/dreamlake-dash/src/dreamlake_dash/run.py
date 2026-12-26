@@ -8,10 +8,10 @@ Usage:
     from dreamlake.dash import RUN
 
     # Configure via environment variable
-    # export ML_DASH_PREFIX="ge/myproject/experiments/exp1"
+    # export ML_DASH_PREFIX="alice/myproject/experiments/exp1"
 
     # Or set directly
-    RUN.PREFIX = "ge/myproject/experiments/exp1"
+    RUN.PREFIX = "alice/myproject/experiments/exp1"
 
     # Use in templates
     prefix = "{RUN.PREFIX}/{RUN.name}.{RUN.id}".format(RUN=RUN)
@@ -127,7 +127,7 @@ class RUN:
 
   Example:
       # Set prefix via environment variable
-      # export ML_DASH_PREFIX="ge/myproject/exp1"
+      # export ML_DASH_PREFIX="alice/myproject/exp1"
 
       # Or configure directly
       from dreamlake.dash import RUN

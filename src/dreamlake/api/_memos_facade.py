@@ -4,13 +4,13 @@
     snapshot = note.read()                    # exact source: {note, content, hash, revision}
     mapped = note.read(view="mapped")         # exact source plus observed addresses
     receipt = note.append(text="\\nHello\\n", at=snapshot)
-    notes = dl.memos.list(namespace="fortyfive", limit=20, offset=0)
-    created = dl.memos.create(namespace="fortyfive", name="Review", text="# Review\\n")
+    notes = dl.memos.list(namespace="my-team", limit=20, offset=0)
+    created = dl.memos.create(namespace="my-team", name="Review", text="# Review\\n")
 
 Stable IDs are primary: ``dl.memos(note_id)`` opens a handle without a request
 and the server resolves the owner on first use. A slug needs explicit namespace
-context — ``dl.memos("design-doc", namespace="fortyfive")`` or the qualified
-``"fortyfive/design-doc"`` convenience. ``dl.memos`` is callable AND carries
+context — ``dl.memos("design-doc", namespace="my-team")`` or the qualified
+``"my-team/design-doc"`` convenience. ``dl.memos`` is callable AND carries
 the collection operations ``list`` and ``create``; there is no
 namespace-then-get sequence. Every operation takes keyword arguments.
 

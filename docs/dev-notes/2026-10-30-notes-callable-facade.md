@@ -9,7 +9,7 @@ Tracking: Notes API convergence Phase 1 (Ge Yang's proposal note
 https://github.com/dreamlake-ai/dreamlake-workspace/pull/1522).
 
 Python gains the public syntax agreed across CLI, TS and Python: `dl.notes` is
-callable and carries `list`, nothing else. `dl.notes("fortyfive/note-id")`
+callable and carries `list`, nothing else. `dl.notes("my-team/note-id")`
 opens a handle locally; `note.read()` returns the v2 `NoteSnapshot`;
 `note.append(text=..., at=snapshot, mode="exact")` writes. `mode` is required
 on every facade write because divergent defaults across clients are the bug

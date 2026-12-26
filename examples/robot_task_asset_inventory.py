@@ -1,6 +1,6 @@
 """Read-only asset inventory (and optional verified materialization) from ONE bundle's search index.
 
-    python examples/robot_task_asset_inventory.py fortyfive/simready \
+    python examples/robot_task_asset_inventory.py my-team/simready \
         --need "bin=storage bin" --need "item=small cardboard box" [--version 7]
 
 Add ``--materialize ./work`` (with optional ``--lazy``) to pull the top pinned

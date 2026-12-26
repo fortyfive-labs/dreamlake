@@ -15,9 +15,9 @@ everywhere:
 ```python
 from dreamlake.api import parse_viewer_ref, viewer_directive, viewer_href, viewer_layout_request
 
-ref = parse_viewer_ref("fortyfive/teleop-berry@1#scene")   # None when invalid
-viewer_directive(ref)     # ':viewer[fortyfive/teleop-berry@1#scene]' for Memo or Chat text
-viewer_href(ref)          # '/fortyfive/bundles/teleop-berry/v/1/entries/scene'
+ref = parse_viewer_ref("my-team/teleop@1#scene")   # None when invalid
+viewer_directive(ref)     # ':viewer[my-team/teleop@1#scene]' for Memo or Chat text
+viewer_href(ref)          # '/my-team/bundles/teleop/v/1/entries/scene'
 
 # Open the Preview panel in a browser layout (as `dl viewer open` does): a
 # revision-guarded request for view kind `asset-preview` with only { ref }.

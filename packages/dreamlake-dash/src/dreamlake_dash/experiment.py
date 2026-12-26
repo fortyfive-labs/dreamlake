@@ -106,26 +106,26 @@ class Experiment:
   Usage examples:
 
   # Local mode (default)
-  experiment = Experiment(prefix="ge/my-project/experiments/exp1")
+  experiment = Experiment(prefix="alice/my-project/experiments/exp1")
 
   # Custom local storage directory
   experiment = Experiment(
-      prefix="ge/my-project/experiments/exp1",
+      prefix="alice/my-project/experiments/exp1",
       dash_root=".dash"
   )
 
   # Remote mode with custom server
   experiment = Experiment(
-      prefix="ge/my-project/experiments/exp1",
+      prefix="alice/my-project/experiments/exp1",
       dash_url="https://custom-server.com"
   )
 
   # Context manager
-  with Experiment(prefix="ge/my-project/exp1").run as exp:
+  with Experiment(prefix="alice/my-project/exp1").run as exp:
       exp.logs.info("Training started")
 
   # Decorator
-  @experiment(prefix="ge/ws/experiments/exp", dash_url="https://api.dreamlake.ai")
+  @experiment(prefix="alice/ws/experiments/exp", dash_url="https://api.dreamlake.ai")
   def train():
       ...
   """
@@ -1702,7 +1702,7 @@ def experiment(prefix: Optional[str] = None, **kwargs) -> Callable:
 
   Usage:
       @experiment(
-          prefix="ge/my-project/experiments/my-experiment",
+          prefix="alice/my-project/experiments/my-experiment",
           dash_url="https://api.dreamlake.ai"
       )
       def train_model():

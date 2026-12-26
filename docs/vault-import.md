@@ -17,7 +17,7 @@ preview = client.vault.import_entries(
 # Inspect preview["discovered"] and preview["warnings"]. No private keys were read.
 report = client.vault.import_entries(
     source="ssh", prefix="alice/remote", config=config,
-    select=["profile:bos14", "key:bos14:1"], retry=1,
+    select=["profile:lab", "key:lab:1"], retry=1,
 )
 for entry in report["entries"]:
     print(entry["id"], entry["name"], entry["status"])
@@ -27,11 +27,11 @@ The corresponding CLI operation is:
 
 ```shell
 dreamlake vault import --ssh -p alice/remote \
-  --select profile:bos14 --select key:bos14:1 --json
+  --select profile:lab --select key:lab:1 --json
 ```
 
-A profile becomes `alice/remote/ssh/profiles/bos14`; the selected first key becomes
-`alice/remote/ssh/keys/bos14-1`. Profiles contain explicit HostName, User, Port,
+A profile becomes `alice/remote/ssh/profiles/lab`; the selected first key becomes
+`alice/remote/ssh/keys/lab-1`. Profiles contain explicit HostName, User, Port,
 ProxyJump and IdentityFile references. The importer does not execute SSH, follow
 Include, evaluate Match, resolve wildcards/default inheritance, or run commands
 from configuration. It copies neither jump-host credentials nor key contents
@@ -55,7 +55,7 @@ another write. Replacement requires a revision for that selected ID:
 ```python
 report = client.vault.import_entries(
     source="ssh", prefix="alice/remote", config=config,
-    select=["profile:bos14"], if_match={"profile:bos14": 7}, retry=1,
+    select=["profile:lab"], if_match={"profile:lab": 7}, retry=1,
 )
 ```
 

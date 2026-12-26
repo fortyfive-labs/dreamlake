@@ -1,5 +1,9 @@
 # Release notes
 
+## 0.73.1 — Neutral examples
+
+- Neutral example names in an error message and the guides.
+
 ## 0.73.0 — A saved login stays with its server
 
 - The login that `dl login` or `python -m dreamlake login` saves is sent only to the server it
@@ -844,7 +848,7 @@ Python enrollment starts SSH in a separate session and disables askpass. Passwor
 
 Validation: 669 source tests passed, 60 skipped. Fresh wheel/sdist installations each passed 20 host tests. A fresh no-cache PyPI installation passed those tests and the actual OpenSSH loopback matrix (CLI target/jump passwords, SDK no-prompt rejection, configured key and isolated-agent direct/jump access). Systemd is stubbed in that transport matrix; shared-worker rollout and machine reboot recovery remain separate.
 
-Published Python 0.16.2 also completed a tracked process on the retained staging host `ge-yang-d4c5da/demo/dev-runner`: run `6aa90495100be79cea5a92bf` succeeded with exit 0 and stdout `DreamLake Python 0.16.2 live acceptance`. The host had a fresh verified heartbeat. This did not re-enroll or reboot it and does not establish production acceptance.
+Published Python 0.16.2 also completed a tracked process on a retained staging host: run `6aa90495100be79cea5a92bf` succeeded with exit 0 and stdout `DreamLake Python 0.16.2 live acceptance`. The host had a fresh verified heartbeat. This did not re-enroll or reboot it and does not establish production acceptance.
 
 Registry hashes and downloaded archive bytes match the reviewed candidates:
 
@@ -862,7 +866,7 @@ Registry hashes and downloaded archive bytes match the reviewed candidates:
 - `client.vault.verify_host_password` verifies a saved binding with a private one-shot password channel. Reservation/recovery methods preserve the immutable replacement and provide owner-only pending snapshot reads. [Password guide](vault-passwords.md).
 - KMS migration acknowledges retained-record schema 2, including password snapshots. The compatible backend must be deployed before those operations; older clients remain safely gated. [KMS guide](vault-kms.md).
 
-Private execution requires matching backend configuration and a verified worker. Nymph #45 and optional private-API CA support #47 are merged. [Ordinary-daemon acceptance #492](https://github.com/dreamlake-ai/dreamlake-workspace/pull/492) records real bos14 success, cancellation and expired-permit refusal with fresh published CLI 0.20.0/Python 0.16.0 and an unpublished post-47 daemon. That fixture uses isolated API/control-plane services and a synthetic encryption provider; hosted activation and shared-worker deployment remain separate. Remote password mutation and rollback resolution remain unfinished.
+Private execution requires matching backend configuration and a verified worker. Nymph #45 and optional private-API CA support #47 are merged. [Ordinary-daemon acceptance #492](https://github.com/dreamlake-ai/dreamlake-workspace/pull/492) records real success on a lab machine, cancellation and expired-permit refusal with fresh published CLI 0.20.0/Python 0.16.0 and an unpublished post-47 daemon. That fixture uses isolated API/control-plane services and a synthetic encryption provider; hosted activation and shared-worker deployment remain separate. Remote password mutation and rollback resolution remain unfinished.
 
 ### Validation
 
@@ -933,5 +937,5 @@ bindings preserve metadata-only recovery arguments.
 merged in [Python #34](https://github.com/fortyfive-labs/dreamlake/pull/34),
 [CLI #47](https://github.com/dreamlake-ai/dreamlake-cli/pull/47), and
 [backend #336](https://github.com/dreamlake-ai/dreamlake-workspace/pull/336).
-Published on PyPI and GitHub; wheel/sdist downloads match the release artifacts. A fresh PyPI installation passed version/API/redaction checks. Hosted acceptance remains pending. The earlier bos14 snapshot is
+Published on PyPI and GitHub; wheel/sdist downloads match the release artifacts. A fresh PyPI installation passed version/API/redaction checks. Hosted acceptance remains pending. The earlier lab snapshot is
 separate evidence; see the [Vault Dev Note](https://docs.dreamlake.ai/dev/notes/vault-runtime/).
