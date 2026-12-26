@@ -25,7 +25,7 @@ def auth(tmp_path, monkeypatch):
         assert request.url.path == "/graphql"
         return httpx.Response(200, json={"data": {"myOrganizations": [
             {"slug": "fortyfive", "name": "Fortyfive", "myRole": "owner"},
-            {"slug": "dyna-robotics", "name": "Dyna Robotics", "myRole": "member"}]}})
+            {"slug": "acme-robotics", "name": "Acme Robotics", "myRole": "member"}]}})
     return Auth(tmp_path, transport=httpx.MockTransport(handle))
 
 
@@ -40,8 +40,8 @@ def test_profile_namespace_roundtrip_shared_contract(auth):
     assert config["namespace"] == "personal"
     store = yaml.safe_load((auth.config_dir / "auth.yml").read_text())
     assert store["envs"]["work"]["defaultNamespace"] == "fortyfive"
-    auth.login("second-secret", profile="dyna")
-    auth.set_default_namespace("dyna-robotics")
+    auth.login("second-secret", profile="acme")
+    auth.set_default_namespace("acme-robotics")
     auth.switch("work")
     assert auth.status()["defaultNamespace"] == "fortyfive"
     assert auth.token() == "secret-token"
@@ -136,14 +136,14 @@ def test_logout_inactive_preserves_current_and_active_clears_default(auth, monke
 def test_same_token_profiles_keep_independent_defaults(auth):
     auth.login("same-token", profile="fortyfive-work")
     auth.set_default_namespace("fortyfive")
-    auth.login("same-token", profile="dyna-work")
-    auth.set_default_namespace("dyna-robotics")
+    auth.login("same-token", profile="acme-work")
+    auth.set_default_namespace("acme-robotics")
     auth.clear_default_namespace(profile="fortyfive-work")
-    assert auth.status()["defaultNamespace"] == "dyna-robotics"
+    assert auth.status()["defaultNamespace"] == "acme-robotics"
     auth.set_default_namespace("fortyfive", profile="fortyfive-work")
-    assert auth.status()["defaultNamespace"] == "dyna-robotics"
+    assert auth.status()["defaultNamespace"] == "acme-robotics"
     auth.logout("fortyfive-work")
-    assert auth.status()["defaultNamespace"] == "dyna-robotics"
+    assert auth.status()["defaultNamespace"] == "acme-robotics"
     assert auth.token() == "same-token"
 
 
@@ -240,7 +240,7 @@ def test_logout_restores_successor_and_last_clears_only_connection(auth):
     auth.login('first-token', profile='first')
     auth.set_default_namespace('fortyfive')
     auth.login('second-token', profile='second')
-    auth.set_default_namespace('dyna-robotics')
+    auth.set_default_namespace('acme-robotics')
     config_path = auth.config_dir / 'config.json'
     config = json.loads(config_path.read_text())
     config['device_secret'] = 'retained-device-setting'

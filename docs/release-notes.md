@@ -1,5 +1,9 @@
 # Release notes
 
+## 0.73.1 — Neutral examples
+
+- Neutral example names in an error message and the guides.
+
 ## 0.73.0 — A saved login stays with its server
 
 - The login that `dl login` or `python -m dreamlake login` saves is sent only to the server it

@@ -29,7 +29,7 @@ def workspace(tmp_path, monkeypatch):
             return httpx.Response(200, json={'id': 'account', 'namespace': {'slug': 'personal'}})
         return httpx.Response(200, json={'data': {'myOrganizations': [
             {'slug': 'fortyfive', 'name': 'Fortyfive', 'myRole': 'owner'},
-            {'slug': 'dyna-robotics', 'name': 'Dyna Robotics', 'myRole': 'member'}]}})
+            {'slug': 'acme-robotics', 'name': 'Acme Robotics', 'myRole': 'member'}]}})
     auth = Auth(global_dir, transport=httpx.MockTransport(handler), cwd=nested)
     auth.login('saved-secret', profile='work')
     auth.set_default_namespace('fortyfive', scope='global')
@@ -43,7 +43,7 @@ def test_discovery_nearest_file_git_boundary_and_home(workspace):
     assert namespace_config(cwd=nested).scope == 'global'
     (repo / '.dreamrc').write_text('namespace: fortyfive\n')
     assert namespace_config(cwd=nested).namespace == 'fortyfive'
-    (nested.parent / '.dreamrc').write_text('namespace: dyna-robotics\n')
+    (nested.parent / '.dreamrc').write_text('namespace: acme-robotics\n')
     assert namespace_config(cwd=nested).path == nested.parent / '.dreamrc'
     (nested / '.git').write_text('gitdir: /a/worktree\n')
     assert namespace_config(cwd=nested).scope == 'global'
@@ -57,9 +57,9 @@ def test_local_creation_targets_gitroot_or_cwd(workspace):
     with pytest.raises(ValueError, match='No local .dreamrc'):
         auth.status(scope='local')
     before = {p.name: p.read_bytes() for p in auth.config_dir.iterdir()}
-    result = auth.set_default_namespace('dyna-robotics', scope='local')
+    result = auth.set_default_namespace('acme-robotics', scope='local')
     assert result['configFile'] == str(repo / '.dreamrc')
-    assert result['defaultNamespace'] == 'dyna-robotics'
+    assert result['defaultNamespace'] == 'acme-robotics'
     assert before == {p.name: p.read_bytes() for p in auth.config_dir.iterdir()}
     outside = home / 'outside'
     outside.mkdir()
@@ -70,7 +70,7 @@ def test_local_creation_targets_gitroot_or_cwd(workspace):
 
 def test_auto_write_existing_empty_file_and_local_reset_inherit_global(workspace):
     _, repo, _, auth = workspace
-    auth.set_default_namespace('dyna-robotics')
+    auth.set_default_namespace('acme-robotics')
     assert not (repo / '.dreamrc').exists()
     auth.set_default_namespace('fortyfive', scope='global')
     config = repo / '.dreamrc'
@@ -81,7 +81,7 @@ def test_auto_write_existing_empty_file_and_local_reset_inherit_global(workspace
     assert status['defaultNamespace'] == 'fortyfive'
     assert status['configFile'] == str(config)
     before = {p.name: p.read_bytes() for p in auth.config_dir.iterdir()}
-    auth.set_default_namespace('dyna-robotics')
+    auth.set_default_namespace('acme-robotics')
     assert auth.status()['namespaceSource'] == 'local'
     assert auth.status()['profileDefaultNamespace'] == 'fortyfive'
     assert before == {p.name: p.read_bytes() for p in auth.config_dir.iterdir()}
@@ -95,7 +95,7 @@ def test_auto_write_existing_empty_file_and_local_reset_inherit_global(workspace
 
 
 @pytest.mark.parametrize('content', ['namespace: [fortyfive]\n', 'namespace: null\n', 'namespace: bad/name\n',
-                                   'namespace: fortyfive\nnamespace: dyna-robotics\n', 'namespace: [\n',
+                                   'namespace: fortyfive\nnamespace: acme-robotics\n', 'namespace: [\n',
                                    '- namespace: fortyfive\n', 'namespace: !providers fortyfive\n', 'namespace: &name fortyfive\n',
                                    'name: &name fortyfive\nnamespace: *name\n', 'namespace: !!str fortyfive\n'])
 def test_invalid_local_fails_and_global_bypasses(workspace, content):
@@ -108,7 +108,7 @@ def test_invalid_local_fails_and_global_bypasses(workspace, content):
             action()
     assert config.read_text() == content
     assert auth.get_namespace(scope='global') == 'fortyfive'
-    auth.set_default_namespace('dyna-robotics', scope='global')
+    auth.set_default_namespace('acme-robotics', scope='global')
     auth.login('replacement', profile='second')  # Credentials ignore invalid repository config.
     auth.switch('work')
     assert config.read_text() == content
@@ -128,7 +128,7 @@ settings: &settings
 copy: *settings
 inert: !!python/object/apply:os.system ["touch ''' + str(marker) + '''"]
 ''')
-    auth.set_default_namespace('dyna-robotics')
+    auth.set_default_namespace('acme-robotics')
     text = config.read_text()
     assert '# project configuration' in text
     assert '# keep provider comment' in text
@@ -137,7 +137,7 @@ inert: !!python/object/apply:os.system ["touch ''' + str(marker) + '''"]
     assert '&settings' in text and '*settings' in text
     assert not marker.exists()
     loaded = YAML(typ='rt').load(text)
-    assert loaded['namespace'] == 'dyna-robotics'
+    assert loaded['namespace'] == 'acme-robotics'
     assert loaded['settings']['region'] == 'us-west-2'
     assert loaded['copy'] == loaded['settings']
     auth.clear_default_namespace()
@@ -153,7 +153,7 @@ def test_comment_only_and_flow_yaml_edits_preserve_comments(workspace):
     auth.set_default_namespace('fortyfive')
     assert '# comment-only configuration' in config.read_text()
     config.write_text('{namespace: fortyfive, project: "robot"} # tail\n')
-    auth.set_default_namespace('dyna-robotics')
+    auth.set_default_namespace('acme-robotics')
     auth.clear_default_namespace()
     assert '# tail' in config.read_text()
     assert YAML(typ='rt').load(config.read_text())['project'] == 'robot'
@@ -176,8 +176,8 @@ def test_local_uses_effective_environment_but_global_stays_guarded(workspace, mo
     before = {p.name: p.read_bytes() for p in auth.config_dir.iterdir()}
     monkeypatch.setenv('DREAMLAKE_API_KEY', 'environment-secret')
     monkeypatch.setenv('DREAMLAKE_REMOTE', 'https://env.invalid')
-    auth.set_default_namespace('dyna-robotics', scope='local')
-    assert auth.status()['defaultNamespace'] == 'dyna-robotics'
+    auth.set_default_namespace('acme-robotics', scope='local')
+    assert auth.status()['defaultNamespace'] == 'acme-robotics'
     assert auth.status()['profile'] is None
     assert before == {p.name: p.read_bytes() for p in auth.config_dir.iterdir()}
     with pytest.raises(ValueError, match='Unset'):
@@ -190,19 +190,19 @@ def test_every_sdk_namespace_resolver_applies_scope_and_explicit_precedence(work
     from dreamlake.api._client import DreamLakeClient
     from dreamlake.client import RemoteClient
     config = repo / '.dreamrc'
-    config.write_text('namespace: dyna-robotics\nremote_url: https://not-a-credential-source\ntoken: ignored\n')
-    assert _session.get_namespace(cwd=nested) == 'dyna-robotics'
+    config.write_text('namespace: acme-robotics\nremote_url: https://not-a-credential-source\ntoken: ignored\n')
+    assert _session.get_namespace(cwd=nested) == 'acme-robotics'
     assert _session.get_namespace(cwd=nested, scope='global') == 'fortyfive'
-    assert auth.get_namespace() == 'dyna-robotics'
+    assert auth.get_namespace() == 'acme-robotics'
     assert auth.token() == 'saved-secret'
     assert auth.status()['server'] == 'https://api.dreamlake.ai'
     assert auth.status()['namespace'] == 'personal'
     client = DreamLakeClient(token='saved-secret', transport=auth.transport)
-    assert client.resolve_namespace(cwd=nested) == 'dyna-robotics'
+    assert client.resolve_namespace(cwd=nested) == 'acme-robotics'
     assert client.resolve_namespace(scope='global', cwd=nested) == 'fortyfive'
     remote = RemoteClient('https://api.dreamlake.ai', api_key='saved-secret')
     try:
-        assert remote.resolve_namespace(cwd=nested) == 'dyna-robotics'
+        assert remote.resolve_namespace(cwd=nested) == 'acme-robotics'
         config.write_text('namespace: [invalid]\n')
         assert remote.resolve_namespace('explicit', cwd=nested) == 'explicit'
         assert client.resolve_namespace('explicit', cwd=nested) == 'explicit'
@@ -216,14 +216,14 @@ def test_every_sdk_namespace_resolver_applies_scope_and_explicit_precedence(work
 def test_namespace_inherited_from_yaml_merge_is_not_local_selection(workspace):
     _, repo, _, auth = workspace
     config = repo / '.dreamrc'
-    config.write_text('base: &base {namespace: dyna-robotics}\n<<: *base\n')
+    config.write_text('base: &base {namespace: acme-robotics}\n<<: *base\n')
     assert auth.get_namespace() == 'fortyfive'
     assert auth.status()['namespaceSource'] == 'global'
-    auth.set_default_namespace('dyna-robotics')
-    assert auth.get_namespace() == 'dyna-robotics'
+    auth.set_default_namespace('acme-robotics')
+    assert auth.get_namespace() == 'acme-robotics'
     auth.clear_default_namespace()
     assert auth.get_namespace() == 'fortyfive'
-    assert YAML(typ='rt').load(config.read_text())['base']['namespace'] == 'dyna-robotics'
+    assert YAML(typ='rt').load(config.read_text())['base']['namespace'] == 'acme-robotics'
 
 
 def test_status_explicit_global_default_is_distinct_from_personal_fallback(workspace):
@@ -245,14 +245,14 @@ def test_local_write_refuses_stale_snapshot_or_symlink(workspace):
     config = repo / '.dreamrc'
     config.write_text('namespace: fortyfive\n')
     snapshot = namespace_config(cwd=repo)
-    config.write_text('namespace: dyna-robotics\n# concurrent change\n')
+    config.write_text('namespace: acme-robotics\n# concurrent change\n')
     with pytest.raises(ValueError, match='changed while selecting'):
         write_local_namespace(snapshot, 'fortyfive')
     assert '# concurrent change' in config.read_text()
     target = repo / 'shared-config.yml'
     config.rename(target)
     config.symlink_to(target)
-    assert auth.get_namespace() == 'dyna-robotics'
+    assert auth.get_namespace() == 'acme-robotics'
     with pytest.raises(ValueError, match='symbolic link'):
         auth.set_default_namespace('fortyfive')
     assert config.is_symlink()

@@ -64,13 +64,17 @@ def test_scoped_request_and_typed_evidence():
     assert found.unknown == ('massKg',)
 
 
-def test_optional_fields_are_omitted_and_token_is_optional():
+def test_optional_fields_are_omitted_and_token_is_optional(monkeypatch, tmp_path):
+    from dreamlake.config import Config
+    # No saved login: an empty folder, and no old login from the keyring, which only the default folder reads.
+    monkeypatch.setenv('DREAMLAKE_CONFIG_DIR', str(tmp_path))
+    monkeypatch.setattr('dreamlake.config.config', Config(tmp_path))
+    monkeypatch.delenv('DREAMLAKE_API_KEY', raising=False)
     def handle(request):
         assert 'authorization' not in request.headers
         assert json.loads(request.content) == {'q': ''}
         return httpx.Response(200, json=page([]))
     client = DreamLakeClient(dl_url='https://api.invalid', transport=httpx.MockTransport(handle))
-    client._token = None  # a public bundle, whatever this machine has saved
     assert client.bundles.search('fortyfive', 'simready').hits == ()
 
 
