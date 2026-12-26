@@ -16,6 +16,7 @@ Precedence:
               ``GET {remote}/auth/me`` (authoritative personal slug, cached per
               (remote, token)) → JWT payload fallback (``username``/``sub``,
               stale but better than nothing) when the server is unreachable.
+              An API token (``dlt_...``) holds no name: only the server knows it.
 
 This module must stay dependency-light: no params_proto, nothing from
 ``dreamlake.cli``. httpx is imported lazily inside the one function that
@@ -33,6 +34,9 @@ from dreamlake.auth.exceptions import NotAuthenticatedError
 
 # The key under which a login stores the API token.
 TOKEN_STORAGE_KEY = "dreamlake-token"
+
+# API tokens start with this. They are not JWTs.
+API_TOKEN_PREFIX = "dlt_"
 
 # Authoritative namespace slugs, keyed by (remote, token). Only server
 # responses are cached — the JWT fallback is recomputed every time so a
@@ -104,7 +108,8 @@ def get_personal_namespace(token: str | None = None, remote: str | None = None) 
     Asks ``GET {remote}/auth/me`` for the authoritative slug (cached per
     (remote, token)); if the server is unreachable or answers non-200, falls
     back to decoding the JWT payload without verification (``username`` or
-    ``sub`` claim — stale but better than nothing).
+    ``sub`` claim — stale but better than nothing). An API token (``dlt_...``)
+    is not a JWT, so it has no fallback.
 
     Raises RuntimeError when neither source yields a slug, and
     :class:`NotAuthenticatedError` when there is no token at all.
@@ -117,6 +122,7 @@ def get_personal_namespace(token: str | None = None, remote: str | None = None) 
         return cached
 
     # 1) Authoritative: ask the server.
+    status = None
     try:
         import httpx
 
@@ -125,7 +131,8 @@ def get_personal_namespace(token: str | None = None, remote: str | None = None) 
             headers={"Authorization": f"Bearer {tok}"},
             timeout=5,
         )
-        if r.status_code == 200:
+        status = r.status_code
+        if status == 200:
             ns = r.json().get("namespace") or {}
             slug = ns.get("slug")
             if slug:
@@ -133,6 +140,14 @@ def get_personal_namespace(token: str | None = None, remote: str | None = None) 
                 return slug
     except Exception:
         pass
+
+    if tok.startswith(API_TOKEN_PREFIX):
+        if status == 401:
+            raise NotAuthenticatedError("The API token was refused: it has expired, was revoked, or is not for "
+                                        f"{rem}. Set DREAMLAKE_API_KEY to a new one.")
+        raise RuntimeError(f"Could not resolve your namespace: {rem}/auth/me "
+                           + ("did not answer." if status is None else f"answered HTTP {status}.")
+                           + " Check that the server is reachable, or pass a namespace.")
 
     # 2) Fallback: decode the JWT payload without verification.
     from dreamlake.auth.token_storage import decode_jwt_payload

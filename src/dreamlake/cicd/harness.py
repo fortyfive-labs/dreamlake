@@ -9,6 +9,7 @@ import math
 from pathlib import Path
 from typing import Any, Callable, Iterator
 
+# The old name stays: saved reports and the DreamLake viewer use it.
 SCHEMA_VERSION = "dreamlake.cict/v1"
 STATUSES = {"not_run", "running", "passed", "failed", "skipped", "unknown"}
 TERMINAL = {"passed", "failed", "skipped", "unknown"}

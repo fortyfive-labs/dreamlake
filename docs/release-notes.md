@@ -1,6 +1,27 @@
 # Release notes
 
-## 0.70.11 — One login for `dl` and Python (unreleased)
+## 0.71.0 — API tokens, trusted GitHub repositories, CI/CD (unreleased)
+
+- `client.tokens` creates, lists and revokes API tokens: named keys that expire and can be
+  limited to some bundles and Dash projects. See [API tokens](authentication.md#api-tokens).
+- `client.cicd.trusts(namespace)` lets the jobs of a GitHub repository log in without a stored
+  key. See [Log in from a GitHub job](cicd.md#log-in-from-a-github-job).
+- **Breaking:** CI/CT is now CI/CD. `client.cict` is `client.cicd`, `dreamlake.cict` is
+  `dreamlake.cicd`, `dreamlake.api.cict` is `dreamlake.api.cicd`, and the classes and errors
+  `Cict...` are `Cicd...`. The old names are gone. Saved reports keep their format:
+  `dreamlake.cict/v1`, `format: cict` and `cict.json`.
+- An API token works everywhere as `DREAMLAKE_API_KEY`. Python never reads an account name
+  from it and asks the server instead. Vault one-time codes still need your own login, and say so.
+
+`dreamlake-dash` 0.1.3:
+
+- An experiment can record with a token that only covers its Dash project.
+- `NativeConnection.default_namespace()` asks the server when `DREAMLAKE_API_KEY` is set. It
+  could return the namespace of another, saved login.
+
+Publish `dreamlake-dash` 0.1.3 before `dreamlake` 0.71.0. The server must have the new routes first.
+
+## 0.70.11 — One login for `dl` and Python
 
 `pip install dreamlake` does not install the command line, and installs no
 command. The command line is `dl`:
@@ -247,7 +268,7 @@ indexing, provisioning or backend migration is introduced.
 alternative edges. `Run` records statuses, finite metrics, JSON attributes and
 ordered runtime events. Export static definitions, runtime snapshots and NDJSON
 without capturing console output or uploading. Includes a CPU-only example and
-`.dreamrc` heatmap configuration. See [CI/CT harness](cict.md).
+`.dreamrc` heatmap configuration. See [CI/CT harness](cicd.md).
 
 Platform workflow examples use the canonical `blacksmith-4vcpu-gpu-<type>-ubuntu-2404`
 labels; existing platform labels remain server compatibility aliases.
@@ -386,7 +407,7 @@ GitHub user who triggered each job and the jobs themselves.
 `client.cict.admin.providers()` lists the platform's Slurm providers with what
 one job gets on each; `overview(month=...)` returns the platform total, and
 `put_machine` no longer takes `spec` (it is read from the launch layer). See
-[CI/CT with GitHub Actions](cict.md).
+[CI/CT with GitHub Actions](cicd.md).
 
 ## 0.52.3 — Source, Folder and Bindr visibility
 
@@ -439,7 +460,7 @@ the contract. See [Experiment workflow](experiment-workflow.md).
 - `runs.list`, `get`, `result` and `comparison` read runs, their `result.json` and the case-by-case comparison with the default-branch baseline;
 - `platform.status`, `start` and `set_source` use DreamLake GPU, and `usage` reports its GPU time.
 
-`client.cict.admin` administers DreamLake GPU (admins of the platform namespace). See [CI/CT with GitHub Actions](cict.md).
+`client.cict.admin` administers DreamLake GPU (admins of the platform namespace). See [CI/CT with GitHub Actions](cicd.md).
 
 ## 0.46.1 — Restricted Project access
 

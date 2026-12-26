@@ -1,7 +1,7 @@
 import json
 import math
 import pytest
-from dreamlake.cict import Suite
+from dreamlake.cicd import Suite
 
 
 def definition():

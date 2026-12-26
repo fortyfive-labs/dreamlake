@@ -183,10 +183,16 @@ class DreamLakeClient:
         return Providers(self)
 
     @property
-    def cict(self):
-        """CI/CT through GitHub Actions: GitHub connection, runner pools and runs."""
-        from .cict import Cict
-        return Cict(self)
+    def cicd(self):
+        """CI/CD through GitHub Actions: GitHub connection, runner pools and runs."""
+        from .cicd import Cicd
+        return Cicd(self)
+
+    @property
+    def tokens(self):
+        """Your API tokens: create, list and revoke."""
+        from .tokens import ApiTokens
+        return ApiTokens(self)
 
     @property
     def runs(self):

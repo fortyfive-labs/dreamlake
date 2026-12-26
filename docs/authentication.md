@@ -8,7 +8,7 @@ Do one of these:
   `curl -fsSL https://dl.dreamlake.ai/install.sh | bash`.
 - With only the Python package, run `python -m dreamlake login`. It runs `dl` if
   it finds it, and else logs in from Python.
-- Set `DREAMLAKE_API_KEY`, for example in CI. It is used before any saved login.
+- Set `DREAMLAKE_API_KEY` to an [API token](#api-tokens). It is used before any saved login.
 
 `dl` and Python share one saved login. Log in, switch profiles or log out with
 either one, and the other follows. `python -m dreamlake logout` and
@@ -24,6 +24,33 @@ encrypted file, where `dl` does not see it. Python still reads such a login
 until you log in or out again. Log in once more to share it with `dl`.
 
 If an API call answers 401, the login has expired or was refused: log in again.
+
+## API tokens
+
+An API token is a named key that expires and that you can revoke. Use it on a machine
+without your login. Added in 0.71.0.
+
+```python
+from dreamlake import DreamLakeClient
+
+client = DreamLakeClient()
+key = client.tokens.create("lab-server", bundles=["my-team/robot-tasks"], dash=["my-team/runs"])
+print(key.token)                       # shown only this once
+client.tokens.list()                   # records, never the secrets
+client.tokens.revoke(key.record["id"])
+```
+
+- `bundles` can be read. `dash` projects can be read and written, `dash_read` projects only read.
+- `full=True`, instead of a list, allows nearly everything you may do. It does not allow
+  managing tokens, your account, billing, or reading Vault secrets.
+- A token lasts 90 days. Change it with `expires_in_days`, at most 366.
+- It never allows more than you may do yourself at that moment.
+- Only your own login can create, list or revoke tokens. A token cannot.
+
+Set it as `DREAMLAKE_API_KEY` and everything here works, including `dreamlake.dash`. If the token
+does not cover something, the server answers 403 with code `token_scope`.
+
+A GitHub Actions job needs no stored key: see [Log in from a GitHub job](cicd.md#log-in-from-a-github-job).
 
 ## Profiles
 
