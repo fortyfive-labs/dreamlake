@@ -8,8 +8,9 @@
   key. See [Log in from a GitHub job](cicd.md#log-in-from-a-github-job).
 - **Breaking:** CI/CT is now CI/CD. `client.cict` is `client.cicd`, `dreamlake.cict` is
   `dreamlake.cicd`, `dreamlake.api.cict` is `dreamlake.api.cicd`, and the classes and errors
-  `Cict...` are `Cicd...`. The old names are gone. Saved reports keep their format:
-  `dreamlake.cict/v1`, `format: cict` and `cict.json`.
+  `Cict...` are `Cicd...`. The old names are gone.
+- New suites and runs have `schemaVersion: dreamlake.cicd/v1`. Call the file `cicd.json`, with
+  `format: cicd` in `.dreamrc`. `Suite.read` still opens suites that were saved before.
 - An API token works everywhere as `DREAMLAKE_API_KEY`. Python never reads an account name
   from it and asks the server instead. Vault one-time codes still need your own login, and say so.
 

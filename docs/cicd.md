@@ -6,7 +6,7 @@ single-use runners, and the evidence they declare is written to a Source. The
 flow, the workflow contract and the evidence files are described in the product
 guide, [CI/CD with GitHub Actions](https://docs.dreamlake.ai/lakeshore/cicd).
 The same operations are available as `dl cicd` in the CLI and as
-`dl.cicd(namespace)` in TypeScript. Until Python package 0.71.0 this was `client.cict`.
+`dl.cicd(namespace)` in TypeScript.
 
 The server must have the GitHub runner integration enabled; otherwise every call
 raises `CicdNotFound` with code `github_runners_disabled`.
@@ -138,7 +138,7 @@ raises `CicdError` with code `runner_pool_busy`.
 
 ```python
 status = client.cicd.platform.status("team")      # catalog, access, limit, occupancy, month GPU time
-client.cicd.platform.start("team")                 # creates cict-evidence; you authorize evidence writes
+client.cicd.platform.start("team")                 # creates the evidence Source; you authorize evidence writes
 client.cicd.platform.set_source("team", "1123456789abcdef01234567")
 usage = client.cicd.usage("team", month="2026-11")  # totals, byWorkflow, bySender, runs
 client.cicd.usage("team", sender="ada", limit=50)    # one person's jobs, newest first
@@ -186,7 +186,7 @@ run.select("pick", "quick-path")
 with run.test("quick"):
     assert 1 + 1 == 2
     run.record("quick", metrics={"durationMs": 0})
-run.write("outputs/cict.json")
+run.write("outputs/cicd.json")
 run.write_events("outputs/cicd-events.jsonl")
 ```
 
@@ -198,7 +198,7 @@ edges have `selected: null`. A condition is descriptive text, never executable
 code. The harness does not schedule dependent nodes or infer their outcomes.
 
 A static definition and a runtime snapshot use the same
-`schemaVersion: "dreamlake.cict/v1"`, `suiteId`, `records`, and `edges`. Runtime
+`schemaVersion: "dreamlake.cicd/v1"`, `suiteId`, `records`, and `edges`. Runtime
 snapshots add `kind: "run"` and `runId`; definitions use `kind: "suite"`.
 Each record has `id`, `testId`, `name`, `kind` (`test`, `decision`, or `group`),
 `status`, `attributes`, `metrics`, and an optional `parentId`. Declare parents
@@ -236,6 +236,7 @@ The [CPU-only example](https://github.com/fortyfive-labs/dreamlake/tree/main/exa
 includes a `.dreamrc` heatmap configuration mapping rows to
 `kind` (retaining decision nodes), columns to `testId`, values to `metrics.durationMs`, and
 status to `status`. The file names are intentional: **`results.json` is the
-existing CI/CD evidence manifest**, not a test snapshot. Use `cict.json` for
-records (saved reports and viewers use that name), and explicitly include the harness files when saving evidence with
-`dreamlake-ai/cicd-evidence@v1`. Nothing is uploaded merely by using the harness.
+existing CI/CD evidence manifest**, not a test snapshot. Use `cicd.json` for
+records, and explicitly include the harness files when saving evidence with
+`dreamlake-ai/cicd-evidence@v1`. The harness itself uploads
+nothing. On a DreamLake machine, a job that declares no files keeps each folder with a `cicd.json`.

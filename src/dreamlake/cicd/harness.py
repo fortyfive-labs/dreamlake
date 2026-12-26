@@ -9,8 +9,8 @@ import math
 from pathlib import Path
 from typing import Any, Callable, Iterator
 
-# The old name stays: saved reports and the DreamLake viewer use it.
-SCHEMA_VERSION = "dreamlake.cict/v1"
+SCHEMA_VERSION = "dreamlake.cicd/v1"
+_SAVED_VERSIONS = {SCHEMA_VERSION, "dreamlake.cict/v1"}  # suites saved before 0.71.0 have the second
 STATUSES = {"not_run", "running", "passed", "failed", "skipped", "unknown"}
 TERMINAL = {"passed", "failed", "skipped", "unknown"}
 
@@ -145,8 +145,8 @@ class Suite:
     @classmethod
     def from_dict(cls, data: dict) -> "Suite":
         """Load a static definition without evaluating conditions or running code."""
-        if not isinstance(data, dict) or data.get("schemaVersion") != SCHEMA_VERSION or data.get("kind") != "suite":
-            raise ValueError("expected a dreamlake.cict/v1 suite")
+        if not isinstance(data, dict) or data.get("schemaVersion") not in _SAVED_VERSIONS or data.get("kind") != "suite":
+            raise ValueError("expected a dreamlake.cicd/v1 suite")
         suite = cls(data.get("suiteId"), name=data.get("name"))
         records, edges = data.get("records"), data.get("edges")
         if not isinstance(records, list) or not isinstance(edges, list):

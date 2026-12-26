@@ -1,8 +1,8 @@
 {
   "version": 1,
   "dataset": {
-    "format": "cict",
-    "file": "outputs/cict.json"
+    "format": "cicd",
+    "file": "outputs/cicd.json"
   },
   "views": [
     {

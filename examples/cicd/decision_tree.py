@@ -17,5 +17,5 @@ with run.test("small"):
     assert sum([1, 2, 3]) == 6
     run.record("small", metrics={"durationMs": 0}, attributes={"samples": 3})
 # large remains not_run, and use-large selected:false, rather than guessed passed.
-run.write(out / "cict.json")
+run.write(out / "cicd.json")
 run.write_events(out / "cicd-events.jsonl")

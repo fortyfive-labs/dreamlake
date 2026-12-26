@@ -274,7 +274,7 @@ class CicdPlatform(_Base):
         return self._request("GET", self._ns(namespace) + "/cicd/platform")
 
     def start(self, namespace, *, source_id=None):
-        """Start using DreamLake GPU: use ``source_id`` or create ``cict-evidence``; the caller authorizes evidence writes."""
+        """Start using DreamLake GPU: use ``source_id`` or create a Source for the results; the caller authorizes evidence writes."""
         body = {} if source_id is None else {"sourceId": _text(source_id, _ID, "Source ID")}
         return self._request("POST", self._ns(namespace) + "/cicd/platform/activate", body=body)
 
