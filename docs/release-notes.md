@@ -1,6 +1,6 @@
 # Release notes
 
-## 0.70.10 — `dreamlake.dash` import (unreleased)
+## 0.70.10 — `dreamlake.dash` import
 
 `from dreamlake.dash import Experiment` works after `pip install dreamlake-dash`,
 with or without the `dreamlake` package. The files come from `dreamlake-dash`
@@ -12,7 +12,7 @@ Existing imports do not change.
 directory, such as an editable checkout.
 
 `dreamlake-dash` 0.1.1 also adds `name` to `Experiment` as an alternative to
-`prefix`. Publish `dreamlake-dash` 0.1.1 before `dreamlake` 0.70.10.
+`prefix`.
 
 ## 0.70.9 — Sandbox directory pages
 
