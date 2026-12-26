@@ -20,13 +20,9 @@ A simple and flexible SDK for ML experiment tracking and data storage.
 
 ## Installation
 
-The commands below are for **0.70.10, which is not published yet**. Until it is,
-install 0.70.9.
-
-**0.70.9 is published on PyPI**, including sandbox directory listing. The public
-wheel and source distribution match the release artifacts, and a fresh isolated
-installation passed the LIST checks against generated local HTTP servers.
-Live-host acceptance remains separate.
+**0.70.10 is published on PyPI**, with `dreamlake-dash` 0.1.1. The commands below
+install it. In a fresh environment, `dreamlake.dash` recorded a run on
+dreamlake.ai.
 
 <table>
 <tr>
