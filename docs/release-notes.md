@@ -1,6 +1,6 @@
 # Release notes
 
-## 0.71.0 — API tokens, trusted GitHub repositories, CI/CD (unreleased)
+## 0.71.0 — API tokens, trusted GitHub repositories, CI/CD
 
 - `client.tokens` creates, lists and revokes API tokens: named keys that expire and can be
   limited to some bundles and Dash projects. See [API tokens](authentication.md#api-tokens).

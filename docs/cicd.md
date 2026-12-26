@@ -112,7 +112,7 @@ client.cicd.dispatches("team", limit=10)
 ```
 
 `dispatch` sends GitHub's `workflow_dispatch` through the namespace's GitHub
-App installation (needs `lakeshore:use`); the workflow must declare
+App installation. Any member of the namespace can do this. The workflow must declare
 `workflow_dispatch:` and each input. `ref` defaults to the default branch and
 `installation_id` to the one active installation. `failed` carries GitHub's
 reason in `message`; `unknown` means the answer was lost, so check the
@@ -145,8 +145,8 @@ client.cicd.usage("team", sender="ada", limit=50)    # one person's jobs, newest
 ```
 
 `status["authorizer"]` names who authorizes evidence writes and whether they
-still can (`writable`). While it is false, jobs wait in the queue; a namespace
-admin calls `set_source` with the current Source to become the authorizer.
+still can (`writable`). While it is false, jobs wait in the queue; a member
+who can edit the current Source calls `set_source` with it to become the authorizer.
 
 Workflows then use a label from `status["machines"]`, such as
 `runs-on: blacksmith-4vcpu-gpu-rtx5090-ubuntu-2404`. Admins of the platform namespace manage it
@@ -237,6 +237,6 @@ includes a `.dreamrc` heatmap configuration mapping rows to
 `kind` (retaining decision nodes), columns to `testId`, values to `metrics.durationMs`, and
 status to `status`. The file names are intentional: **`results.json` is the
 existing CI/CD evidence manifest**, not a test snapshot. Use `cicd.json` for
-records, and explicitly include the harness files when saving evidence with
-`dreamlake-ai/cicd-evidence@v1`. The harness itself uploads
-nothing. On a DreamLake machine, a job that declares no files keeps each folder with a `cicd.json`.
+records. The harness itself uploads nothing. On a DreamLake machine, a job that declares no
+files keeps each folder with a `cicd.json`. A job that lists its own files in `results.json`
+must list the harness files too.
