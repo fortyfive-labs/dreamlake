@@ -33,9 +33,6 @@ A simple and flexible SDK for ML experiment tracking and data storage.
 
 ## Installation
 
-The commands below are for **0.71.0, which is not published yet**. Until it is,
-install 0.70.11.
-
 <table>
 <tr>
 <td>Using uv (recommended)</td>
@@ -45,14 +42,14 @@ install 0.70.11.
 <td>
 
 ```shell
-uv add dreamlake@0.71.0
+uv add dreamlake@0.71.1
 ```
 
 </td>
 <td>
 
 ```shell
-pip install dreamlake==0.71.0
+pip install dreamlake==0.71.1
 ```
 
 </td>

@@ -136,8 +136,10 @@ class TextTrack:
             raw_hash = sha256_file(tmp)
             file_size = tmp.stat().st_size
 
-            filename = os.path.basename(self._prefix) or "track"
-            full_name = f"/{self._prefix}/{filename}.jsonl"
+            # The server refuses "//" in a folder path.
+            folder = self._prefix.strip("/")
+            filename = os.path.basename(folder) or "track"
+            full_name = f"/{folder}/{filename}.jsonl" if folder else f"/{filename}.jsonl"
 
             authorization = self._client.authorize_upload(
                 namespace,

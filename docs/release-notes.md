@@ -1,5 +1,11 @@
 # Release notes
 
+## 0.71.1 — Slashes in upload paths
+
+- `dl.upload` accepts a `prefix` or `path` that ends with a slash, such as `path="camera/"`.
+  The server refused these uploads after the bytes were sent.
+- `TextTrack` accepts a `prefix` that starts or ends with a slash.
+
 ## 0.71.0 — API tokens, trusted GitHub repositories, CI/CD
 
 - `client.tokens` creates, lists and revokes API tokens: named keys that expire and can be
