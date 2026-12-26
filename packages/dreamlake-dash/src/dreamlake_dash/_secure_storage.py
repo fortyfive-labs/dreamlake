@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Optional
 
 from ._login_errors import StorageError
+from ._shared import config_dir as _config_dir
 
 
 class TokenStorage(ABC):
@@ -172,7 +173,7 @@ def get_token_storage(config_dir: Optional[Path] = None) -> TokenStorage:
     Tries in order: KeyringStorage → EncryptedFileStorage → PlaintextFileStorage.
     """
     if config_dir is None:
-        config_dir = Path.home() / ".dreamlake"
+        config_dir = _config_dir()
 
     try:
         return KeyringStorage()
@@ -185,6 +186,23 @@ def get_token_storage(config_dir: Optional[Path] = None) -> TokenStorage:
         pass
 
     return PlaintextFileStorage(config_dir)
+
+
+def load_legacy_token(directory: Path) -> Optional[str]:
+    """The token of an old Python login, kept in the OS keyring or an encrypted file.
+
+    Python logins before dreamlake 0.70.11 wrote there, where ``dl`` cannot see
+    them. Once ``tokens.json`` or ``auth.yml`` exists, those files are the whole
+    answer: after a logout, an old token must not log the user in again. The
+    keyring belongs to the user, not to a folder, so it is only read for the
+    default folder.
+    """
+    directory = Path(directory)
+    if (directory / "tokens.json").exists() or (directory / "auth.yml").exists():
+        return None
+    if _config_dir() != Path.home() / ".dreamlake":
+        return None
+    return get_token_storage().load("dreamlake-token")
 
 
 def decode_jwt_payload(token: str) -> dict:

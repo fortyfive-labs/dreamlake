@@ -24,7 +24,7 @@ from urllib.parse import quote, urlsplit
 
 import httpx
 
-from ._shared import ExperimentRequestError, _error_code
+from ._shared import LOGIN_HELP, ExperimentRequestError, _error_code
 
 __all__ = ["DashRun", "DashWriterError", "dash_writer"]
 
@@ -270,7 +270,7 @@ class DashRun:
 
     def _dreamlake(self, method: str, suffix: str, body=None) -> dict:
         if not self._client._token:
-            raise DashWriterError(401, "DreamLake authentication is required")
+            raise DashWriterError(401, f"DreamLake authentication is required. {LOGIN_HELP}")
         try:
             with self._client.http() as http:
                 response = http.request(method, self._base + suffix, json=body)

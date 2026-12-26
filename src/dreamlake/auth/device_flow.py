@@ -124,7 +124,7 @@ class DeviceFlowClient:
                     continue
                 elif error == "expired_token":
                     raise DeviceCodeExpiredError(
-                        "Device code expired. Please run 'dreamlake login' again."
+                        "Device code expired. Please log in again."
                     )
                 elif error == "access_denied":
                     raise AuthorizationDeniedError("User denied authorization request.")
@@ -139,7 +139,7 @@ class DeviceFlowClient:
                 continue
 
         raise TimeoutError(
-            "Authorization timed out after 10 minutes. Please run 'dreamlake login' again."
+            "Authorization timed out after 10 minutes. Please log in again."
         )
 
     def exchange_token(self, vuer_auth_token: str) -> str:

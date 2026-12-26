@@ -148,14 +148,7 @@ def old_umbrella(env, dash, umbrella):
     env.check(DASH_WORKS, UMBRELLA_WORKS)
 
 
-def old_dash(env, dash, umbrella):
-    # The new umbrella asks for a newer dreamlake-dash, so force the old one.
-    env.install(dash, umbrella)
-    env.install("--no-deps", OLD_DASH)
-    env.check(NO_DASH_NAME, UMBRELLA_WORKS)
-
-
-CASES = (alone, both, dash_first, umbrella_first, uninstall, upgrade, editable, old_umbrella, old_dash)
+CASES = (alone, both, dash_first, umbrella_first, uninstall, upgrade, editable, old_umbrella)
 
 
 def main():

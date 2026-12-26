@@ -5,7 +5,7 @@ Resolved from env vars → ~/.dreamlake/config.json → defaults.
 
 from params_proto import proto, EnvVar
 
-from dreamlake.config import DEFAULT_REMOTE_URL
+from dreamlake.config import DEFAULT_REMOTE_URL, config
 
 # Dev secrets (local only — never used in production)
 _DEBUG_NAMESPACE = "testuser"
@@ -26,7 +26,7 @@ def _make_debug_token() -> str:
 
 @proto.prefix
 class ServerConfig:
-    remote: str = EnvVar @ "DREAMLAKE_REMOTE" | DEFAULT_REMOTE_URL
+    remote: str = EnvVar @ "DREAMLAKE_REMOTE" | (config.remote_url or DEFAULT_REMOTE_URL)
     token: str | None = EnvVar @ "DREAMLAKE_API_KEY" | None
     debug: bool = False  # skip auth checks, use dev tokens and local URLs
 

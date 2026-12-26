@@ -4,6 +4,8 @@ from pathlib import Path
 from urllib.parse import urlsplit, quote, parse_qsl
 import httpx
 
+from ._shared import LOGIN_HELP, config_dir as _config_dir
+
 def _url(value: str) -> str:
     p = urlsplit(value)
     if (p.scheme != 'https' and not (p.scheme == 'http' and p.hostname in ('127.0.0.1', 'localhost'))) or not p.hostname or p.username or p.password or p.query or p.fragment:
@@ -28,12 +30,12 @@ def _page_url(value: str, run_id=None) -> str:
 def _login_provider(dreamlake_url=None, config_dir=None, *, token_storage_fallback=None):
     """The selected DreamLake URL and a provider of the current login token for it.
 
-    Reads ``~/.dreamlake`` (or ``config_dir``) at each call; never writes files,
+    Reads ``config_dir``, ``DREAMLAKE_CONFIG_DIR`` or ``~/.dreamlake`` at each call; never writes files,
     invokes Keychain or starts a login flow by default. The historical managed
     writer may explicitly supply its existing secure-store fallback. A login for one server is never
     returned for a different selected server.
     """
-    directory = Path(config_dir or os.environ.get('DREAMLAKE_CONFIG_DIR') or os.environ.get('ML_DASH_MANAGED_CONFIG_DIR') or Path.home() / '.dreamlake')
+    directory = Path(config_dir or _config_dir())
 
     def read(name):
         try:
@@ -57,7 +59,7 @@ def _login_provider(dreamlake_url=None, config_dir=None, *, token_storage_fallba
         if (not isinstance(token, str) or not token) and selected == current and token_storage_fallback is not None:
             token = token_storage_fallback(directory)
         if not isinstance(token, str) or not token:
-            raise ValueError('No DreamLake login for this server; run dreamlake login for the intended environment')
+            raise ValueError(f'No DreamLake login for {selected}. {LOGIN_HELP}')
         return token
 
     return selected, provider

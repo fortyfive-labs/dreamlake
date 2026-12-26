@@ -29,6 +29,7 @@ import tempfile
 from pathlib import Path
 from textwrap import dedent
 
+from dreamlake.auth.constants import LOGIN_HELP
 from dreamlake.cli._config import ServerConfig
 
 RESET = "\033[0m"; BOLD = "\033[1m"; DIM = "\033[2m"
@@ -69,11 +70,11 @@ def _auth(ns_arg):
     """Return (token, namespace, remote) or None after printing a friendly error."""
     token = ServerConfig.resolve_token()
     if not token:
-        _err("not authenticated. run 'dreamlake login' first.")
+        _err(f"not authenticated. {LOGIN_HELP}")
         return None
     namespace = ns_arg or ServerConfig.resolve_namespace()
     if not namespace:
-        _err("could not resolve a namespace. run 'dreamlake login', or pass --ns <slug>.")
+        _err(f"could not resolve a namespace. Pass --ns <slug>, or log in. {LOGIN_HELP}")
         return None
     return token, namespace, ServerConfig.remote
 
@@ -266,7 +267,7 @@ def cmd_create(args) -> int:
     if st == 404:
         _err(f"namespace '{ns}' not found."); return 1
     if st == 401:
-        _err("your login expired. run 'dreamlake login' again."); return 1
+        _err(f"your login expired. {LOGIN_HELP}"); return 1
     if st == 403:
         _err(f"not allowed to create a source in '{ns}'. you must be its owner "
              f"(organisation members are read-only)."); return 1
@@ -534,10 +535,10 @@ def _help() -> None:
                 Slice videos into 2s CMAF fragments and write them (folder or manifest).
 
         {BOLD}Example:{RESET}
-            dreamlake login
-            dreamlake source create my-videos
-            dreamlake source collection create trip --source my-videos --preset video
-            dreamlake source push ./clips --source my-videos --collection trip
+            dl login
+            python -m dreamlake.cli source create my-videos
+            python -m dreamlake.cli source collection create trip --source my-videos --preset video
+            python -m dreamlake.cli source push ./clips --source my-videos --collection trip
 
         {BOLD}schema.json / manifest:{RESET}
             {{ "fields": [

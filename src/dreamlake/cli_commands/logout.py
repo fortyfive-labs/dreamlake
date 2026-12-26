@@ -1,26 +1,19 @@
-"""Logout command for dreamlake CLI."""
+"""Log out of the active login, or of one saved profile."""
 
-from dreamlake.auth.token_storage import get_token_storage
-
-TOKEN_KEY = "dreamlake-token"
+from dreamlake.auth import Auth
 
 
-def add_parser(subparsers):
-    subparsers.add_parser("logout", help="Log out and remove stored credentials")
+def add_arguments(parser):
+    parser.add_argument("--profile", "--env", dest="profile", help="saved profile to remove (default: the active one)")
 
 
-def cmd_logout(args) -> int:
+def main(args) -> int:
+    auth = Auth()
     try:
-        from rich.console import Console
-        console = Console()
-        _print = console.print
-    except ImportError:
-        _print = print
-    try:
-        storage = get_token_storage()
-        storage.delete(TOKEN_KEY)
-        _print("[green]✓ Logged out successfully.[/green]")
-        return 0
+        auth.logout(args.profile)
+        active = next((row["profile"] for row in auth.profiles() if row["active"]), None)
     except Exception as e:
-        _print(f"[red]✗ Logout failed:[/red] {e}")
+        print(f"✗ Logout failed: {e}")
         return 1
+    print("✓ Logged out." + (f" The active profile is now '{active}'." if active else ""))
+    return 0

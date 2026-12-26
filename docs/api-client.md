@@ -5,7 +5,7 @@ For saved account profiles and workspace defaults, see
 
 `DreamLakeClient`, `RemoteClient`, and remote or hybrid `Episode` instances use
 one credential order: an explicit client token, then `DREAMLAKE_API_KEY`, then
-the session saved by `dreamlake login`. `Episode` delegates to `RemoteClient`.
+the login saved by `dl login` or `dreamlake login`. `Episode` delegates to `RemoteClient`.
 Local Episodes do not need credentials. `DreamLakeClient` supports anonymous
 requests; `RemoteClient` and remote Episodes raise `NotAuthenticatedError` when
 no token is available.

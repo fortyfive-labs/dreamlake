@@ -8,6 +8,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import tempfile
 from pathlib import Path
 from typing import Callable
@@ -15,15 +16,25 @@ from typing import Callable
 import httpx
 import yaml
 
+from .constants import LOGIN_HELP
 from .exceptions import NotAuthenticatedError
 from .namespace_config import NamespaceScope, namespace_config, validate_namespace, write_local_namespace
 
 BUILTIN_ENVIRONMENTS = {
-    "prod": {"server": "https://api.dreamlake.ai", "auth": "https://auth.vuer.ai",
+    "prod": {"server": "https://api.dreamlake.ai", "auth": "https://auth.dreamlake.ai",
              "bss": "https://bs-66d8a7267cdf47e1809553f1b0c00edf.ecs.us-east-1.on.aws"},
     "staging": {"server": "https://staging-api.dreamlake.ai", "auth": "https://staging-auth.vuer.ai",
                 "bss": "https://bs-0b713023d6574ac2936eb1e9cbe9cfaa.ecs.us-east-1.on.aws"},
 }
+# The rule `dl` uses, so that it can read and switch every profile saved here.
+_PROFILE_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,63}\Z")
+# Defaults that belong to one login: key in its auth.yml profile, key in config.json, field name there.
+_LOGIN_DEFAULTS = (("defaultNamespace", "default_namespace", "namespace"),
+                   ("defaultCompute", "default_compute", "compute"))
+
+
+def _binding(token: str, server: str) -> dict:
+    return {"remote": server.rstrip("/"), "tokenSha256": hashlib.sha256(token.encode()).hexdigest()}
 
 
 def _read(path: Path) -> dict:
@@ -69,7 +80,7 @@ def bound_namespace(token: str, remote: str, config_dir: Path | None = None) -> 
 
 
 class Auth:
-    """Manage the same local profiles as ``dreamlake auth``.
+    """Manage the same local profiles as ``dl auth``.
 
     Status and profile listings never include tokens. Global persistent operations
     are refused under environment overrides and machine identity. Namespace scope
@@ -79,7 +90,8 @@ class Auth:
 
     def __init__(self, config_dir: str | Path | None = None, *, transport: httpx.BaseTransport | None = None,
                  scope: NamespaceScope = "auto", cwd: str | Path | None = None):
-        self.config_dir = Path(config_dir) if config_dir is not None else Path.home() / ".dreamlake"
+        from dreamlake.config import default_config_dir
+        self.config_dir = Path(config_dir) if config_dir is not None else default_config_dir()
         self.transport = transport
         self.scope = scope
         self.cwd = cwd
@@ -90,7 +102,16 @@ class Auth:
 
     def _store(self) -> dict:
         data = _read(self.config_dir / "auth.yml")
-        data.setdefault("envs", {})
+        if not isinstance(data.get("envs"), dict):
+            # The first `dl` releases saved one login without a name.
+            envs = {}
+            if isinstance(data.get("server"), str) and isinstance(data.get("token"), str):
+                name = next((name for name, urls in BUILTIN_ENVIRONMENTS.items()
+                             if urls["server"] == data["server"].rstrip("/")), "default")
+                envs[name] = {key: data[key] for key in ("server", "namespace", "token") if data.get(key)}
+            data = {"envs": envs}
+        if not isinstance(data.get("current"), str):
+            data["current"] = next(iter(data["envs"]), None)
         return data
 
     def _guard(self) -> None:
@@ -104,7 +125,7 @@ class Auth:
         name = name or store.get("current")
         profile = store["envs"].get(name)
         if not profile:
-            raise NotAuthenticatedError("No saved profile selected. Run 'dreamlake auth login'.")
+            raise NotAuthenticatedError((f"No saved profile {name!r}. " if name else "No saved login. ") + LOGIN_HELP)
         return name, profile
 
     def token(self, profile: str | None = None) -> str:
@@ -116,10 +137,10 @@ class Auth:
         else:
             value = _read(self.config_dir / "tokens.json").get("dreamlake-token")
             if not value and self.config_dir == Path.home() / ".dreamlake":
-                from .token_storage import get_token_storage
-                value = get_token_storage(self.config_dir).load("dreamlake-token")
+                from .token_storage import load_legacy_token
+                value = load_legacy_token(self.config_dir)
         if not value:
-            raise NotAuthenticatedError("Not authenticated. Run 'dreamlake auth login'.")
+            raise NotAuthenticatedError(f"Not authenticated. {LOGIN_HELP}")
         return value
 
     def _context(self, profile: str | None = None) -> tuple[str, str]:
@@ -196,39 +217,40 @@ class Auth:
     def _project(self, name: str | None, entry: dict | None, store: dict) -> None:
         config = _read(self.config_dir / "config.json")
         tokens = _read(self.config_dir / "tokens.json")
-        config.pop("default_namespace", None)
+        for key in ("remote_url", "namespace", "bss_url", "default_namespace", "default_compute",
+                    "managed_namespace"):
+            config.pop(key, None)
+        tokens.pop("dreamlake-token", None)
         if entry:
-            config.update(remote_url=entry["server"], namespace=entry.get("namespace"))
+            tokens["dreamlake-token"] = entry["token"]
+            login = _binding(entry["token"], entry["server"])
+            config["remote_url"] = login["remote"]
+            if entry.get("namespace"):
+                config["namespace"] = entry["namespace"]
             if entry.get("bss"):
                 config["bss_url"] = entry["bss"]
-            else:
-                config.pop("bss_url", None)
-            tokens["dreamlake-token"] = entry["token"]
-            if entry.get("defaultNamespace"):
-                config["default_namespace"] = {
-                    "namespace": entry["defaultNamespace"], "remote": entry["server"].rstrip("/"),
-                    "tokenSha256": hashlib.sha256(entry["token"].encode()).hexdigest()}
-        else:
-            for key in ("remote_url", "namespace", "bss_url"):
-                config.pop(key, None)
-            tokens.pop("dreamlake-token", None)
+            if entry.get("managedNamespace"):
+                config["managed_namespace"] = login
+            for saved, projected, field in _LOGIN_DEFAULTS:
+                if entry.get(saved):
+                    config[projected] = {field: entry[saved], **login}
         store["current"] = name
         _write(self.config_dir / "auth.yml", store)
         _write(self.config_dir / "config.json", config)
         _write(self.config_dir / "tokens.json", tokens)
-        # Refresh singleton consumers in this process without touching another home.
-        from dreamlake.config import config as singleton
-        if singleton.config_dir == self.config_dir:
-            singleton._load()
 
     def login(self, token: str, *, profile: str = "prod", server: str | None = None,
-              environment: str | None = None, activate: bool = True) -> dict:
-        """Validate a token before saving; existing unrelated profiles survive."""
+              environment: str | None = None, activate: bool = True,
+              auth_url: str | None = None) -> dict:
+        """Validate a token before saving; existing unrelated profiles survive.
+
+        ``auth_url`` is the sign-in server of a custom deployment, saved for ``refresh``.
+        """
         self._guard()
-        if not profile or profile.strip() != profile:
-            raise ValueError("Profile name must be nonempty without surrounding whitespace.")
         from dreamlake.config import DEFAULT_REMOTE_URL
         store = self._store()
+        if profile not in store["envs"] and not _PROFILE_NAME.fullmatch(profile):
+            raise ValueError("Profile name must be 1-64 letters, digits, dots, underscores or hyphens.")
         old = store["envs"].get(profile, {})
         builtin = BUILTIN_ENVIRONMENTS.get(environment) if environment else None
         if environment and not builtin and not server:
@@ -247,13 +269,16 @@ class Auth:
             for key in ("auth", "bss"):
                 if old.get(key):
                     entry[key] = old[key]
+        if auth_url:
+            entry["auth"] = auth_url
         if environment is not None:
             entry["environment"] = environment
         elif old.get("environment") and old.get("server", "").rstrip("/") == server:
             entry["environment"] = old["environment"]
         if old.get("server", "").rstrip("/") == server and old.get("namespace") == namespace:
-            if old.get("defaultNamespace"):
-                entry["defaultNamespace"] = old["defaultNamespace"]
+            for key in ("defaultNamespace", "defaultCompute", "managedNamespace"):
+                if old.get(key):
+                    entry[key] = old[key]
         store["envs"][profile] = entry
         if activate or store.get("current") == profile:
             self._project(profile, entry, store)
@@ -267,25 +292,46 @@ class Auth:
         name, entry = self._profile(profile)
         if not entry.get("token"):
             raise NotAuthenticatedError(f"Profile {name!r} has no token. Log in again.")
-        self._project(name, entry, self._store())
+        store = self._store()
+        # `dl` can save a default only in config.json. Keep it with the login it belongs to.
+        outgoing = store["envs"].get(store.get("current")) or {}
+        if outgoing.get("token") and outgoing.get("server"):
+            config = _read(self.config_dir / "config.json")
+            login = _binding(outgoing["token"], outgoing["server"])
+            for saved, projected, field in _LOGIN_DEFAULTS:
+                value = config.get(projected)
+                if not outgoing.get(saved) and isinstance(value, dict) and value.get(field) \
+                        and {key: value.get(key) for key in login} == login:
+                    outgoing[saved] = value[field]
+        self._project(name, store["envs"][name], store)
         return self.status(scope="global")
 
     def logout(self, profile: str | None = None) -> None:
-        """Remove local credentials only; this does not revoke server tokens."""
+        """Remove local credentials only; this does not revoke server tokens.
+
+        With no saved profile, this clears a login that is active but not saved.
+        """
         self._guard()
-        name, _ = self._profile(profile)
         store = self._store()
-        del store["envs"][name]
-        if store.get("current") == name:
-            # Remove legacy credentials before projecting a successor: the
-            # plaintext fallback shares the active projection's token slot.
-            if self.config_dir == Path.home() / ".dreamlake":
-                from .token_storage import get_token_storage
-                get_token_storage(self.config_dir).delete("dreamlake-token")
-            successor = next(iter(store["envs"]), None)
-            self._project(successor, store["envs"].get(successor), store)
-        else:
-            _write(self.config_dir / "auth.yml", store)
+        name, entry = (None, None) if profile is None and not store["envs"] else self._profile(profile)
+        store["envs"].pop(name, None)
+        current = name == store.get("current")
+        if current:
+            store["current"] = next(iter(store["envs"]), None)
+        if name is not None:
+            # The active login can be another one: a token saved without a profile. Leave it.
+            token = _read(self.config_dir / "tokens.json").get("dreamlake-token")
+            remote = _read(self.config_dir / "config.json").get("remote_url") or ""
+            if not (current and token == entry.get("token")
+                    and remote.rstrip("/") == entry.get("server", "").rstrip("/")):
+                _write(self.config_dir / "auth.yml", store)
+                return
+        # Remove legacy credentials before projecting a successor: the
+        # plaintext fallback shares the active projection's token slot.
+        if self.config_dir == Path.home() / ".dreamlake":
+            from .token_storage import get_token_storage
+            get_token_storage(self.config_dir).delete("dreamlake-token")
+        self._project(store["current"], store["envs"].get(store["current"]), store)
 
     def refresh(self, *, profile: str | None = None, token: str | None = None,
                 on_device_code: Callable | None = None) -> dict:
@@ -342,7 +388,7 @@ class Auth:
             return status["defaultNamespace"]
         status = self.status(verify=True, scope="global")
         if not status["defaultNamespace"]:
-            raise NotAuthenticatedError("No namespace configured; run 'dreamlake auth login'.")
+            raise NotAuthenticatedError(f"No namespace configured. {LOGIN_HELP}")
         return status["defaultNamespace"]
 
     def set_default_namespace(self, namespace: str, *, profile: str | None = None,

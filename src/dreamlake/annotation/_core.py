@@ -32,8 +32,8 @@ byte-for-byte with the TypeScript CLI.
 
 Backends: by default the annotation lives in the DreamLake platform bucket
 (``VideoAnnotation.create("name")`` — the preset registers the catalog row and
-brokers scoped credentials internally; requires ``dreamlake login`` or
-``DREAMLAKE_API_KEY``). Pass ``backend=`` to write anywhere dreamdb can
+brokers scoped credentials internally; requires ``dl login``,
+``dreamlake login`` or ``DREAMLAKE_API_KEY``). Pass ``backend=`` to write anywhere dreamdb can
 reach instead, with no platform involvement.
 
 Per-episode operations live on the :class:`Episode` handle

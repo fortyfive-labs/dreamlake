@@ -1,20 +1,18 @@
-"""Profile command for dreamlake CLI — shows current authenticated user."""
+"""Show the account of the active login."""
 
 import time
 
-from dreamlake.auth.token_storage import get_token_storage, decode_jwt_payload
-from dreamlake.config import config, DEFAULT_REMOTE_URL
-
-TOKEN_KEY = "dreamlake-token"
-
-
-def add_parser(subparsers):
-    parser = subparsers.add_parser("profile", help="Show current authenticated user")
-    parser.add_argument("--url", type=str, help="DreamLake server URL")
+from dreamlake import _session
+from dreamlake.auth.constants import LOGIN_HELP
+from dreamlake.auth.token_storage import decode_jwt_payload
 
 
-def _fetch_server_profile(token: str, server_url: str) -> dict | None:
-    """Fetch live user info from GET /auth/me. Returns None on failure."""
+def add_arguments(parser):
+    parser.add_argument("--url", help="DreamLake server URL")
+
+
+def _fetch_server_profile(token: str, server_url: str) -> tuple[int | None, dict | None]:
+    """The status and body of GET /auth/me. The status is None if the server did not answer."""
     try:
         import httpx
         resp = httpx.get(
@@ -22,11 +20,9 @@ def _fetch_server_profile(token: str, server_url: str) -> dict | None:
             headers={"Authorization": f"Bearer {token}"},
             timeout=5.0,
         )
-        if resp.status_code == 200:
-            return resp.json()
+        return resp.status_code, resp.json() if resp.status_code == 200 else None
     except Exception:
-        pass
-    return None
+        return None, None
 
 
 def _print_profile(data: dict, console=None) -> None:
@@ -64,33 +60,30 @@ def _print_profile(data: dict, console=None) -> None:
             print(f"member since: {str(created)[:10]}")
 
 
-def cmd_profile(args) -> int:
+def main(args) -> int:
     try:
         from rich.console import Console
         console = Console()
     except ImportError:
         console = None
 
-    storage = get_token_storage()
-    token = storage.load(TOKEN_KEY)
-
+    token = _session.get_token_or_none()
     if not token:
-        print("Not logged in. Run: dreamlake login")
+        print(f"Not logged in. {LOGIN_HELP}")
         return 1
 
-    # Determine server URL: --url flag > config file > default (prod)
-    server_url = getattr(args, "url", None) or config.remote_url or DEFAULT_REMOTE_URL
-
-    if server_url:
-        server_data = _fetch_server_profile(token, server_url)
-        if server_data:
-            _print_profile(server_data, console)
-            return 0
-        # Fall through to local JWT decode if server unreachable
-        if console:
-            console.print("[yellow]Warning: could not reach server, showing local token info.[/yellow]")
-        else:
-            print("Warning: could not reach server, showing local token info.")
+    status, server_data = _fetch_server_profile(token, args.url or _session.remote_url())
+    if server_data:
+        _print_profile(server_data, console)
+        return 0
+    if status == 401:
+        print(f"The login has expired or was refused. {LOGIN_HELP}")
+        return 1
+    # Fall through to local JWT decode if server unreachable
+    if console:
+        console.print("[yellow]Warning: could not reach server, showing local token info.[/yellow]")
+    else:
+        print("Warning: could not reach server, showing local token info.")
 
     # Fallback: decode JWT locally
     payload = decode_jwt_payload(token)

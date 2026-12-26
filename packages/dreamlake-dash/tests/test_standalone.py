@@ -165,7 +165,10 @@ def test_managed_default_reads_selected_login_and_preserves_route(tmp_path, monk
 def test_managed_legacy_secure_store_fallback_is_preserved_and_server_pinned(tmp_path, monkeypatch):
     from dreamlake_dash._control import ManagedControlClient
     from dreamlake_dash import _secure_storage
-    monkeypatch.setenv("DREAMLAKE_CONFIG_DIR", str(tmp_path))
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.delenv("DREAMLAKE_CONFIG_DIR", raising=False)
+    home, tmp_path = tmp_path, tmp_path / ".dreamlake"
+    tmp_path.mkdir()
     monkeypatch.delenv("DREAMLAKE_API_KEY", raising=False)
     monkeypatch.delenv("DREAMLAKE_REMOTE", raising=False)
     calls = []
@@ -173,7 +176,7 @@ def test_managed_legacy_secure_store_fallback_is_preserved_and_server_pinned(tmp
         def load(self, key):
             calls.append(key)
             return "secure-token"
-    monkeypatch.setattr(_secure_storage, "get_token_storage", lambda directory: Storage())
+    monkeypatch.setattr(_secure_storage, "get_token_storage", lambda: Storage())
     (tmp_path / "config.json").write_text(json.dumps({"remote_url": "https://first.test"}))
     client = ManagedControlClient()
     assert client._token == "secure-token"
@@ -184,3 +187,26 @@ def test_managed_legacy_secure_store_fallback_is_preserved_and_server_pinned(tmp
     (tmp_path / "config.json").write_text(json.dumps({"remote_url": "https://other.test"}))
     assert client._token is None
     assert calls == ["dreamlake-token"]
+    # After a logout, and in another folder, the old login is not used again.
+    (tmp_path / "config.json").write_text(json.dumps({"remote_url": "https://first.test"}))
+    (tmp_path / "tokens.json").write_text("{}")
+    assert client._token is None
+    (home / "other").mkdir()
+    monkeypatch.setenv("DREAMLAKE_CONFIG_DIR", str(home / "other"))
+    assert ManagedControlClient()._token is None
+    assert calls == ["dreamlake-token"]
+
+
+def test_login_messages_name_commands_that_exist(tmp_path, monkeypatch, capsys):
+    monkeypatch.setenv("DREAMLAKE_CONFIG_DIR", str(tmp_path))
+    monkeypatch.delenv("DREAMLAKE_API_KEY", raising=False)
+    monkeypatch.delenv("DREAMLAKE_REMOTE", raising=False)
+    _, provider = _login_provider()
+    with pytest.raises(ValueError) as error:
+        provider()
+    assert "Run `dl login`, or set DREAMLAKE_API_KEY." in str(error.value)
+    Experiment._print_auth_error(None)
+    panel = capsys.readouterr().out
+    for text in ("dl login", "DREAMLAKE_API_KEY", "https://dl.dreamlake.ai/install.sh"):
+        assert text in panel
+    assert "dreamlake login" not in str(error.value) + panel

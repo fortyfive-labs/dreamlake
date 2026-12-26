@@ -1,7 +1,9 @@
 DreamLake
 =========
 
-Python SDK for ML experiment tracking and data storage.
+Python SDK for ML experiment tracking and data storage. For the ``dl`` command
+line run ``curl -fsSL https://dl.dreamlake.ai/install.sh | bash``. To log in, see
+:doc:`authentication`.
 
 **Version:** |RELEASE|
 

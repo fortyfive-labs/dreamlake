@@ -6,10 +6,9 @@ Reads config from environment variables:
   DREAMLAKE_API_KEY   (token)
   QDRANT_URL          (default: http://localhost:6333)
 
-With no DREAMLAKE_API_KEY, the token and server saved by `dreamlake login`
-are used instead. Both tools keep them in ~/.dreamlake, so logging in once
-is enough — otherwise a user who had just logged in would find the Python
-side unauthenticated with nothing to say why.
+With no DREAMLAKE_API_KEY, the token and server saved by `dl login` (or
+`dreamlake login`) are used instead. Both keep them in ~/.dreamlake, so
+logging in once is enough.
 """
 
 import os
@@ -31,11 +30,11 @@ _DEFAULT_QDRANT = "http://localhost:6333"
 
 
 def _saved_remote() -> str | None:
-    """The server `dreamlake env use` selected, if any."""
+    """The server of the active saved login, if any."""
     try:
-        from dreamlake.config import Config
+        from dreamlake.config import config
 
-        return Config().remote_url
+        return config.remote_url
     except Exception:
         return None
 

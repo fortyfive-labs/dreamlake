@@ -1,11 +1,38 @@
 # Authentication profiles and default namespaces
 
+## Log in
+
+Do one of these:
+
+- Run `dl login`. `dl` is the DreamLake command line. Install it with
+  `curl -fsSL https://dl.dreamlake.ai/install.sh | bash`.
+- Run `dreamlake login` if only the Python package is installed. It runs `dl`
+  if it finds it, and else logs in from Python.
+- Set `DREAMLAKE_API_KEY`, for example in CI. It is used before any saved login.
+
+`dl` and Python share one saved login. Log in, switch profiles or log out with
+either one, and the other follows. `dreamlake logout` and `dreamlake profile`
+work the same way.
+
+The login is in `~/.dreamlake`: `auth.yml` has all saved profiles, and
+`tokens.json` and `config.json` have the active token and server. With
+`DREAMLAKE_CONFIG_DIR` set, Python uses that folder, but `dl` still uses
+`~/.dreamlake`. `dreamlake login` then logs in from Python, for that folder only.
+
+Before 0.70.11, a Python login could be stored in the system keyring or in an
+encrypted file, where `dl` does not see it. Python still reads such a login
+until you log in or out again. Log in once more to share it with `dl`.
+
+If an API call answers 401, the login has expired or was refused: log in again.
+
+## Profiles
+
 A profile selects your account and server. A namespace selects the workspace
 used by resource paths without an explicit namespace. You can use `fortyfive`
 and `acme-robotics` with one account if that account belongs to both
 organizations. Selecting a namespace never grants membership or switches identity.
 
-Python 0.57.0 shares profiles with the standalone DreamLake CLI:
+Python shares profiles with `dl`:
 
 ```python
 from dreamlake.auth import Auth
@@ -68,8 +95,7 @@ Profiles use `~/.dreamlake/auth.yml`; the active profile is projected into
 `tokens.json` and `config.json`. Credential files use owner-only permissions.
 The default projection contains the namespace, server, and token SHA-256, never
 an extra copy of the token. `Auth(config_dir=...)` supports an isolated store;
-`transport=` accepts a caller-owned synchronous httpx transport. The SDK reads
-the current CLI token projection before falling back to legacy token storage.
+`transport=` accepts a caller-owned synchronous httpx transport.
 
 Saved global authentication and defaults cannot be changed while `DREAMLAKE_API_KEY`,
 `DREAMLAKE_REMOTE`, or `DREAMLAKE_IDENTITY=machine` overrides are active. Machine

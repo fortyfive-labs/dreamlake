@@ -24,6 +24,7 @@ from urllib.parse import quote, urlsplit
 import httpx
 
 from .exceptions import MetricRowsError, MlDashError, NetworkError, StorageError
+from ._shared import LOGIN_HELP, config_dir as _config_dir
 from .managed import _authorization, _login_provider, _url
 from .metric_rows import MetricColumn, MetricRowBlock, MetricRowsPage
 from .utils import _serialize_value
@@ -131,7 +132,7 @@ class NativeConnection:
         if explicit:
             return explicit
         selected, provider = _login_provider(dreamlake_url, config_dir)
-        directory = Path(config_dir or os.environ.get('DREAMLAKE_CONFIG_DIR') or os.environ.get('ML_DASH_MANAGED_CONFIG_DIR') or Path.home() / '.dreamlake')
+        directory = Path(config_dir or _config_dir())
         try:
             config = json.loads((directory / 'config.json').read_text())
         except (OSError, ValueError):
@@ -157,7 +158,7 @@ class NativeConnection:
 
     @classmethod
     def from_login(cls, namespace: str, project: str, dreamlake_url=None, config_dir=None, auto_create_project=False, **writer):
-        """Use the DreamLake login already on this machine (``~/.dreamlake``), or an
+        """Use the login that ``dl login`` saved on this machine (``~/.dreamlake``), or an
         explicitly provided ``DREAMLAKE_API_KEY`` for ``DREAMLAKE_REMOTE``.
 
         Same login source and server-pinning rules as
@@ -896,13 +897,13 @@ class NativeRemoteClient:
         from .auth.exceptions import AuthenticationError
         provider = getattr(self.connection, '_provider', None)
         if provider is None:
-            raise AuthenticationError('Not authenticated: get_current_user needs a DreamLake login')
+            raise AuthenticationError(f'Not authenticated: get_current_user needs a DreamLake login. {LOGIN_HELP}')
         try:
             response = self._http.get(self.connection.dreamlake_url + '/auth/me', headers={'Authorization': _authorization(provider())})
         except httpx.HTTPError as error:
             raise NetworkError(f'Failed to fetch current user from server: {type(error).__name__}') from None
         if response.status_code == 401:
-            raise AuthenticationError('Not authenticated: the DreamLake login was refused')
+            raise AuthenticationError(f'Not authenticated: the DreamLake login has expired or was refused. {LOGIN_HELP}')
         if response.status_code != 200:
             raise NetworkError(f'Failed to fetch current user from server: HTTP {response.status_code}')
         try:

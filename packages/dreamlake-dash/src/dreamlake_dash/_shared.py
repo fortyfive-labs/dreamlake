@@ -1,10 +1,26 @@
 """Shared recording primitives, also re-exported by the umbrella SDK."""
 
+import os
 from enum import Enum
+from pathlib import Path
 
 import httpx
 
 DEFAULT_REMOTE_URL = "https://api.dreamlake.ai"
+
+# How to install `dl`, the DreamLake command line, and how to log in with it.
+CLI_INSTALL = "curl -fsSL https://dl.dreamlake.ai/install.sh | bash"
+LOGIN_HELP = "Run `dl login`, or set DREAMLAKE_API_KEY."
+
+
+def config_dir() -> Path:
+    """The folder with the saved login: ``DREAMLAKE_CONFIG_DIR``, else ``~/.dreamlake``.
+
+    ``dl`` always uses ``~/.dreamlake``.
+    """
+    chosen = os.environ.get("DREAMLAKE_CONFIG_DIR") or os.environ.get("ML_DASH_MANAGED_CONFIG_DIR")
+    return Path(chosen).expanduser() if chosen else Path.home() / ".dreamlake"
+
 
 class OperationMode(Enum):
     """Operation mode for the episode."""

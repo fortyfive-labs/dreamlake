@@ -22,6 +22,7 @@ from enum import Enum
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Union
 
+from ._shared import CLI_INSTALL
 from .auth.exceptions import AuthenticationError
 from .buffer import BackgroundBufferManager, BufferConfig
 from .client import RemoteClient
@@ -459,9 +460,8 @@ class Experiment:
         "[bold red]Authentication Required[/bold red]\n\n"
         "You need to authenticate before using remote experiments.\n\n"
         "[bold]To authenticate:[/bold]\n"
-        "  [cyan]dreamlake login[/cyan]\n\n"
-        "[dim]This will open your browser for secure OAuth2 authentication.\n"
-        "Your token will be stored securely in your system keychain.[/dim]\n\n"
+        "  Run [cyan]dl login[/cyan], or set [cyan]DREAMLAKE_API_KEY[/cyan]\n\n"
+        f"[dim]To install dl: {CLI_INSTALL}[/dim]\n\n"
         "[bold]Alternative:[/bold]\n"
         "  Use [cyan]local_path[/cyan] instead of [cyan]remote[/cyan] for offline experiments"
       )
@@ -480,7 +480,8 @@ class Experiment:
       print("=" * 60)
       print("\nYou need to authenticate before using remote experiments.\n")
       print("To authenticate:")
-      print("  dreamlake login\n")
+      print("  Run `dl login`, or set DREAMLAKE_API_KEY")
+      print(f"  To install dl: {CLI_INSTALL}\n")
       print("Alternative:")
       print("  Use local_path instead of remote for offline experiments\n")
       print("=" * 60 + "\n")

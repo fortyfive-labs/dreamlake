@@ -28,6 +28,7 @@ import sys
 import argparse
 from pathlib import Path
 
+from dreamlake.auth.constants import LOGIN_HELP
 from dreamlake.cli._config import ServerConfig
 
 RESET = "\033[0m"
@@ -397,11 +398,11 @@ def cmd_push(args: list) -> int:
 
     token = ServerConfig.resolve_token()
     if not token:
-        print(f"{RED}error:{RESET} not authenticated. run 'dreamlake login' first.", file=sys.stderr)
+        print(f"{RED}error:{RESET} not authenticated. {LOGIN_HELP}", file=sys.stderr)
         return 1
     namespace = ns.namespace or ServerConfig.resolve_namespace()
     if not namespace:
-        print(f"{RED}error:{RESET} namespace not resolved. run 'dreamlake login'.", file=sys.stderr)
+        print(f"{RED}error:{RESET} namespace not resolved. {LOGIN_HELP}", file=sys.stderr)
         return 1
 
     content = json.dumps(spec, indent=2).encode("utf-8")
@@ -593,7 +594,7 @@ def cmd_list(args: list) -> int:
 
     token = ServerConfig.resolve_token()
     if not token:
-        print(f"{RED}error:{RESET} not authenticated. run 'dreamlake login' first.", file=sys.stderr)
+        print(f"{RED}error:{RESET} not authenticated. {LOGIN_HELP}", file=sys.stderr)
         return 1
     namespace = ns.namespace or ServerConfig.resolve_namespace()
     if not namespace:
