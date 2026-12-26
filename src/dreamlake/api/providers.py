@@ -8,6 +8,8 @@ from urllib.parse import quote, urlencode
 
 import httpx
 
+from .access_rules import access_rule_text
+
 _SEGMENT = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}\Z")
 _ID = re.compile(r"[a-f0-9]{24}\Z")
 _REQUEST = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}\Z")
@@ -130,9 +132,10 @@ class Providers:
             data = None
         if not response.is_success:
             code = data.get("code") if isinstance(data, dict) else None
-            code = code if isinstance(code, str) and code in _CODES else None
+            refusal = access_rule_text(data)
+            code = code if isinstance(code, str) and (code in _CODES or refusal) else None
             error = ProviderAuthorizationError if response.status_code in {401, 403} else ProviderConflictError if response.status_code == 409 else ProviderNotFound if response.status_code == 404 else ProviderError
-            raise error(f"Provider request failed (HTTP {response.status_code})" + (f": {code}" if code else ""), status=response.status_code, code=code, request_id=request_id)
+            raise error(refusal or f"Provider request failed (HTTP {response.status_code})" + (f": {code}" if code else ""), status=response.status_code, code=code, request_id=request_id)
         if not isinstance(data, dict):
             raise ProviderError("Provider response is invalid; recover submitted writes by request ID", status=response.status_code, request_id=request_id)
         if check:

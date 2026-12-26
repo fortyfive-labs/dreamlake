@@ -24,6 +24,8 @@ from urllib.parse import quote, urlsplit
 
 import httpx
 
+from .access_rules import access_rule_text
+
 if TYPE_CHECKING:
     from ._client import DreamLakeClient
 
@@ -328,10 +330,11 @@ class Hosts:
             if not response.is_success:
                 cls = HostAuthorizationError if response.status_code in {401, 403} else HostConflictError if response.status_code == 409 else HostNotFound if response.status_code == 404 else HostError
                 try:
-                    recovery = _recovery(response.json())
+                    data = response.json()
                 except ValueError:
-                    recovery = {}
-                raise cls(f"Host API request failed (HTTP {response.status_code})", status=response.status_code,
+                    data = None
+                recovery = _recovery(data)
+                raise cls(access_rule_text(data) or f"Host API request failed (HTTP {response.status_code})", status=response.status_code,
                           request_id=request_id, **recovery)
             data = response.json()
             if not isinstance(data, dict):

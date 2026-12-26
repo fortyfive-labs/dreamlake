@@ -1,7 +1,7 @@
 """CI/CD through GitHub Actions (channel A): GitHub connection, runner pools and runs.
 
 The server owns validation and access; this module checks shapes before a
-request is sent and never forwards server error text.
+request is sent. It forwards server error text only for a refusal by an access rule.
 """
 from __future__ import annotations
 
@@ -12,6 +12,7 @@ from urllib.parse import quote, urlencode
 
 import httpx
 
+from .access_rules import access_rule_text
 from .tokens import limited_access
 
 _SEGMENT = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}\Z")
@@ -80,7 +81,7 @@ class _Base:
             code = data.get("code") or data.get("error") if isinstance(data, dict) else None
             code = code if isinstance(code, str) and _CODE.fullmatch(code) else None
             error = CicdNotFound if response.status_code == 404 else CicdError
-            raise error(f"CI/CD request failed (HTTP {response.status_code})" + (f": {code}" if code else ""),
+            raise error(access_rule_text(data) or f"CI/CD request failed (HTTP {response.status_code})" + (f": {code}" if code else ""),
                         status=response.status_code, code=code)
         if not isinstance(data, dict):
             raise CicdError("CI/CD response is invalid", status=response.status_code)
@@ -371,7 +372,7 @@ class Cicd:
     def dispatch(self, namespace, *, repository, workflow, ref=None, inputs=None, installation_id=None, request_id=None):
         """Run a GitHub Actions workflow (``workflow_dispatch``) through the namespace's GitHub App
         installation, as the App. Its DreamLake jobs run, queue and are billed like any other; the
-        runs then carry ``dispatchedBy``. Needs ``lakeshore:use``.
+        runs then carry ``dispatchedBy``. Every member may.
 
         ``ref`` defaults to the repository's default branch and ``installation_id`` to the one
         active installation. ``inputs`` must be inputs the workflow declares. A retry with the same
