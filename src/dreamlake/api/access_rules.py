@@ -63,7 +63,7 @@ def _ids(values, known, kind):
 class AccessRules:
     """List, set and remove the access rules of an organization.
 
-    Without a rule every member may add hosts and launch machines. A rule binds owners too. Every
+    Without a rule every member may add hosts, launch machines, and change and run CI/CD. A rule binds owners too. Every
     member can list the rules; only owners change them, with their own login, not an API token.
     """
 
@@ -105,7 +105,7 @@ class AccessRules:
 
     def _scope(self, ns, action, provider, repo):
         if action not in ACTIONS:
-            raise ValueError("action must be 'hosts.add' or 'machines.launch'")
+            raise ValueError("action must be one of " + ", ".join(ACTIONS))
         if provider is not None and action != "machines.launch":
             raise ValueError("provider goes only with machines.launch")
         if repo is not None and not action.startswith("cicd."):
@@ -146,17 +146,18 @@ class AccessRules:
         return next((r for r in self.list(organization) if r["action"] == action and r["scope"] == scope), None)
 
     def list(self, organization):
-        """The rules: ``action``, ``scope`` (a provider ID, or None for the organization), ``allowTeams``,
+        """The rules: ``action``, ``scope`` (a provider or GitHub repository ID, or None for the organization), ``allowTeams``,
         ``denyUsers``, ``denyTeams``, and who set each one last and when."""
         return self._request("GET", self._ns(organization) + "/access-rules")["rules"]
 
     def set(self, organization, action, *, provider=None, repo=None, allow_teams=(), deny_users=(), deny_teams=()):
-        """Set who may ``hosts.add`` or ``machines.launch``. This replaces the whole rule.
+        """Set who may do ``action``, one of ``ACTIONS``. This replaces the whole rule.
 
         With ``allow_teams`` only members of these teams may. ``deny_users`` and ``deny_teams`` may
         not. Name teams by slug or name, people by email, username or name; IDs also work.
-        ``provider`` (a name or ID) makes a ``machines.launch`` rule for that provider only, which
-        replaces the organization's rule there. Returns ``{"rule": ..., "previous": ...}``;
+        ``provider`` (a name or ID) makes a ``machines.launch`` rule for that provider only, and
+        ``repo`` (``"owner/name"`` or its number) a ``cicd.change`` or ``cicd.run`` rule for that
+        repository only. It replaces the organization's rule there. Returns ``{"rule": ..., "previous": ...}``;
         ``previous`` is None when there was no rule.
         """
         ns, allow_teams = self._ns(organization), _names(allow_teams, "allow_teams")

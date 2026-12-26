@@ -54,27 +54,34 @@ A GitHub Actions job needs no stored key: see [Log in from a GitHub job](cicd.md
 
 ## Access rules
 
-Every member of an organization may add hosts and launch machines. An owner can narrow this
-with a rule for the whole organization, or for one provider. Rules apply to everybody, owners
-too, and to API tokens, which act as a person. Added in 0.72.0.
+Every member of an organization may add hosts, launch machines, and change and run CI/CD. An
+owner can narrow this with a rule for the whole organization, for one provider, or for one
+GitHub repository. Rules apply to everybody, owners too, and to API tokens and trusted
+repositories, which act as a person. Added in 0.72.0.
 
 ```python
 client.access_rules.set("my-team", "hosts.add", allow_teams=["robotics"])
 client.access_rules.set("my-team", "machines.launch", provider="gcp-main", deny_users=["alice@example.com"])
+client.access_rules.set("my-team", "cicd.run", repo="my-team/sim", allow_teams=["robotics"])
 client.access_rules.list("my-team")                    # any member
 client.access_rules.remove("my-team", "hosts.add")
 ```
 
 - `hosts.add` covers enrolling a host, and launching a machine that registers itself as a host.
   `machines.launch` covers launching, starting, stopping and rebooting on a provider.
+- `cicd.change` covers GitHub connections, runner pools, DreamLake GPU and trusted
+  repositories. `cicd.run` covers starting a workflow, cancelling a run, and logging in from a
+  trusted repository. Rules do not stop jobs that GitHub starts, such as on a push.
 - With `allow_teams` only these teams may. `deny_users` and `deny_teams` may not.
 - `set` replaces the whole rule and returns `{"rule", "previous"}`.
-- A rule for one `provider` replaces the organization's rule there. Without teams or people, it
-  lets every member use that provider.
+- A rule for one `provider` or `repo` replaces the organization's rule there. Without teams or
+  people, it lets every member in.
+- `repo` finds a repository that the organization's GitHub App or a trust reaches. For another
+  one, give its number.
 - Only an owner sets or removes a rule, with their own login: an API token cannot.
 
 If a rule stops you, the call raises its usual error (`HostAuthorizationError`,
-`ProviderAuthorizationError`) with `code` `access_rule` and the server's sentence, for example
+`ProviderAuthorizationError`, `CicdError`) with `code` `access_rule` and the server's sentence, for example
 "Only the team robotics may launch machines on gcp-main."
 
 ## Profiles
