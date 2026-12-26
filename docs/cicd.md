@@ -149,7 +149,7 @@ still can (`writable`). While it is false, jobs wait in the queue; a member
 who can edit the current Source calls `set_source` with it to become the authorizer.
 
 Workflows then use a label from `status["machines"]`, such as
-`runs-on: blacksmith-4vcpu-gpu-rtx5090-ubuntu-2404`. Admins of the platform namespace manage it
+`runs-on: dreamlake-gpu-rtx5090`. Admins of the platform namespace manage it
 with `client.cicd.admin`: `overview(month=...)` (namespaces, machine types and
 the month's platform total), `providers()` (Slurm providers in the platform
 namespace and what one job gets on each), `set_namespace(slug,
