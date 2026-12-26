@@ -184,9 +184,9 @@ def upload(
     file_size = fp.stat().st_size
 
     # Build full asset name
-    full_name = f"{resolved_path}/{fp.name}" if resolved_path else fp.name
-    if not full_name.startswith("/"):
-        full_name = f"/{full_name}"
+    # The server refuses "//" in a folder path, so "camera/" must be "camera".
+    folder = resolved_path.strip("/")
+    full_name = f"/{folder}/{fp.name}" if folder else f"/{fp.name}"
 
     size_str = f"{file_size / 1024 / 1024:.1f} MB" if file_size > 1024 * 1024 else f"{file_size / 1024:.1f} KB"
     print(f"  uploading {fp.name} (kind={asset_type}, {size_str})")
