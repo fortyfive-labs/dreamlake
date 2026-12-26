@@ -23,6 +23,21 @@ Before 0.70.11, a Python login could be stored in the system keyring or in an
 encrypted file, where `dl` does not see it. Python still reads such a login
 until you log in or out again. Log in once more to share it with `dl`.
 
+### Another server
+
+The saved login goes only to the server it was saved for. If `DREAMLAKE_REMOTE`,
+`DreamLakeClient(dl_url=...)` or `RemoteClient(...)` names another one, Python raises
+`dreamlake.auth.OtherServerLogin`, a `NotAuthenticatedError`, and sends nothing. Give a token
+of that server:
+
+```python
+client = DreamLakeClient(dl_url="https://api.example.com", token=its_token)
+```
+
+Or set `DREAMLAKE_API_KEY` to it, or log in there with
+`dl login --env <name> --url https://api.example.com`. Setting `DREAMLAKE_REMOTE` to the
+login's own server changes nothing. Added in 0.73.0.
+
 If an API call answers 401, the login has expired or was refused: log in again.
 
 ## API tokens

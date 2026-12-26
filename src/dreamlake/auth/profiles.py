@@ -18,6 +18,7 @@ import yaml
 
 from .constants import LOGIN_HELP
 from .exceptions import NotAuthenticatedError
+from .server import OtherServerLogin, check_server, server_id
 from .namespace_config import NamespaceScope, namespace_config, validate_namespace, write_local_namespace
 
 BUILTIN_ENVIRONMENTS = {
@@ -73,7 +74,7 @@ def bound_namespace(token: str, remote: str, config_dir: Path | None = None) -> 
         return None
     namespace = binding.get("namespace")
     if (isinstance(namespace, str) and namespace
-            and binding["remote"].rstrip("/") == remote.rstrip("/")
+            and server_id(binding["remote"]) == server_id(remote)
             and binding.get("tokenSha256") == hashlib.sha256(token.encode()).hexdigest()):
         return namespace
     return None
@@ -148,7 +149,11 @@ class Auth:
         saved = self._profile(profile)[1] if profile else _read(self.config_dir / "config.json")
         remote = saved.get("server") or saved.get("remote_url") or DEFAULT_REMOTE_URL
         if profile is None:
-            remote = os.environ.get("DREAMLAKE_REMOTE") or remote
+            chosen = os.environ.get("DREAMLAKE_REMOTE") or remote
+            token = self.token()
+            if not os.environ.get("DREAMLAKE_API_KEY"):
+                check_server(remote, chosen, self.config_dir)
+            return token, chosen.rstrip("/")
         return self.token(profile), remote.rstrip("/")
 
     def _request(self, method: str, path: str, token: str, remote: str, **kwargs) -> dict:
@@ -170,7 +175,7 @@ class Auth:
         machine = os.environ.get("DREAMLAKE_IDENTITY") == "machine"
         return [{"profile": name,
                  "active": not machine and name == store.get("current")
-                 and value.get("token") == token and value.get("server", "").rstrip("/") == remote,
+                 and value.get("token") == token and remote is not None and server_id(value.get("server", "")) == server_id(remote),
                  **{key: value.get(key) for key in ("server", "account", "environment", "namespace")},
                  "defaultNamespace": value.get("defaultNamespace") or value.get("namespace"),
                  "authenticated": bool(value.get("token"))}
@@ -196,6 +201,8 @@ class Auth:
                   "configScope": local.scope}
         try:
             token, remote = self._context()
+        except OtherServerLogin as error:
+            return {**result, "authenticated": False, "error": str(error)}
         except NotAuthenticatedError:
             return {**result, "authenticated": False}
         selected = bound_namespace(token, remote, self.config_dir)
@@ -388,6 +395,7 @@ class Auth:
             return status["defaultNamespace"]
         status = self.status(verify=True, scope="global")
         if not status["defaultNamespace"]:
+            self._context()  # says why, if the login is missing or for another server
             raise NotAuthenticatedError(f"No namespace configured. {LOGIN_HELP}")
         return status["defaultNamespace"]
 

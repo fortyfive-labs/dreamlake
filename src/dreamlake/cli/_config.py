@@ -39,7 +39,11 @@ class ServerConfig:
         if cls.token:
             return cls.token
         from dreamlake import _session
-        return _session.get_token_or_none()
+        from dreamlake.auth.server import OtherServerLogin
+        try:
+            return _session.get_token_or_none(cls.remote)
+        except OtherServerLogin as error:
+            raise SystemExit(str(error))
 
     @classmethod
     def resolve_namespace(cls) -> str | None:
