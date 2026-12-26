@@ -563,7 +563,7 @@ class TestNoExamplesFromRealAccounts:
 
 
 class TestPicksUpTheCliLogin:
-    """`dreamlake login` then Python should just work.
+    """`dl login` or `python -m dreamlake login`, then Python should just work.
 
     Both tools keep the token under ~/.dreamlake, so a user who logged in
     once should not have to also export DREAMLAKE_API_KEY. The failure this
@@ -572,11 +572,9 @@ class TestPicksUpTheCliLogin:
     pointing at the cause.
     """
 
-    def test_the_storage_key_matches_the_one_login_writes(self, monkeypatch, tmp_path):
+    def test_an_old_secure_store_login_is_still_read(self, monkeypatch, tmp_path):
         from unittest.mock import Mock
 
-        login_src = Path(__file__).parent.parent / "src/dreamlake/cli_commands/login.py"
-        key = re.search(r'TOKEN_KEY\s*=\s*"([^"]+)"', login_src.read_text()).group(1)
         storage = Mock()
         storage.load.return_value = "saved-login-token"
         monkeypatch.delenv("DREAMLAKE_API_KEY", raising=False)
@@ -585,7 +583,7 @@ class TestPicksUpTheCliLogin:
         monkeypatch.setattr("dreamlake.auth.token_storage.get_token_storage", lambda: storage)
 
         assert DreamLakeClient()._token == "saved-login-token"
-        storage.load.assert_called_once_with(key)
+        storage.load.assert_called_once_with("dreamlake-token")
 
     def test_an_explicit_token_still_wins(self, server):
         c = DreamLakeClient(dl_url="https://api.test", token="explicit", transport=None)

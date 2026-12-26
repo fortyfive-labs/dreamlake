@@ -476,7 +476,7 @@ class TestSessionToken:
         )
 
         assert _session.get_token_or_none() is None
-        with pytest.raises(NotAuthenticatedError, match="dreamlake login"):
+        with pytest.raises(NotAuthenticatedError, match="dl login"):
             _session.get_token()
 
 

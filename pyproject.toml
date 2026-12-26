@@ -1,7 +1,7 @@
 [project]
 name = "dreamlake"
-version = "0.70.10"
-description = "ML experiment tracking and data storage"
+version = "0.70.11"
+description = "Python SDK for DreamLake. For the `dl` command line run: curl -fsSL https://dl.dreamlake.ai/install.sh | bash"
 readme = "README.md"
 requires-python = ">=3.11"
 license = {text = "MIT"}
@@ -24,7 +24,7 @@ classifiers = [
     "Topic :: Scientific/Engineering :: Artificial Intelligence",
 ]
 dependencies = [
-    "dreamlake-dash>=0.1.1,<0.2.0",
+    "dreamlake-dash>=0.1.2,<0.2.0",
     "httpx>=0.27.0",
     "PyYAML>=6.0",
     "ruamel.yaml>=0.18.6,<0.20",
@@ -100,11 +100,19 @@ embed = [
     "pillow>=10",
 ]
 
-# No console script: the user-facing CLI is the standalone DreamLake CLI
-# (curl -fsSL https://dl.dreamlake.ai/install.sh | bash), which owns the
-# `dreamlake` bin. The Python CLI code remains importable — the canonical
-# `artifact|workflow append-local` DreamDB writers are reachable via
-# `python -m dreamlake.cli` (point WORKFLOWS_APPLY_BIN at a wrapper).
+[project.urls]
+Documentation = "https://py.dreamlake.ai"
+Source = "https://github.com/fortyfive-labs/dreamlake"
+Issues = "https://github.com/fortyfive-labs/dreamlake/issues"
+"Release notes" = "https://github.com/fortyfive-labs/dreamlake/blob/main/docs/release-notes.md"
+
+# No console script: the command line is the standalone DreamLake CLI
+# (curl -fsSL https://dl.dreamlake.ai/install.sh | bash), which owns both the
+# `dl` and `dreamlake` commands. `dl` is a link to `dreamlake` in ~/.local/bin,
+# so a script here could replace the CLI, stop its installer from creating `dl`,
+# or hide it in a virtual environment. Use `python -m dreamlake login` to log in
+# without the CLI, and `python -m dreamlake.cli` for the `append-local` DreamDB
+# writers (point WORKFLOWS_APPLY_BIN at a wrapper).
 
 [tool.uv]
 

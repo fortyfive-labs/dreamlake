@@ -122,7 +122,7 @@ _NAMED_GROUP = _re.compile(r"\(\?<(?![=!])([^>]*)>")
 
 
 def _named_groups(pattern: str) -> set[str]:
-    """Which named groups a pattern declares.
+    r"""Which named groups a pattern declares.
 
     Needed because `\k<name>` means two different things in JavaScript
     depending on the answer, and picking the wrong one silently changes what

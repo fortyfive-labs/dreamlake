@@ -1,6 +1,8 @@
 """DreamLake configuration management (~/.dreamlake/config.json)."""
 
 import json
+import os
+import tempfile
 from pathlib import Path
 from typing import Any, Optional
 
@@ -9,47 +11,59 @@ from typing import Any, Optional
 # `--url`, the DREAMLAKE_REMOTE env var, a stored `remote_url` in config.json,
 # or `--debug` (which points at the local dev server).
 from dreamlake_dash._shared import DEFAULT_REMOTE_URL
+from dreamlake_dash._shared import config_dir as default_config_dir
 
 
 class Config:
-    """Manages persistent configuration stored in ~/.dreamlake/config.json."""
+    """Settings in config.json, shared with the ``dl`` command line.
 
-    DEFAULT_CONFIG_DIR = Path.home() / ".dreamlake"
+    The folder is ``config_dir``, else ``DREAMLAKE_CONFIG_DIR``, else
+    ``~/.dreamlake``. Another process can switch the login at any time, so reads
+    use the file as it is now, and ``save()`` only changes the keys set here.
+    """
 
     def __init__(self, config_dir: Optional[Path] = None):
-        self.config_dir = Path(config_dir) if config_dir else self.DEFAULT_CONFIG_DIR
-        self.config_file = self.config_dir / "config.json"
-        self._data: dict = {}
-        self._load()
-
-    def _load(self) -> None:
-        """Load config from disk."""
+        self.config_dir = Path(config_dir) if config_dir else default_config_dir()
+        self._changes: dict = {}
         self.config_dir.mkdir(parents=True, exist_ok=True)
-        if self.config_file.exists():
-            try:
-                self._data = json.loads(self.config_file.read_text())
-            except (json.JSONDecodeError, IOError):
-                self._data = {}
+
+    @property
+    def config_file(self) -> Path:
+        return self.config_dir / "config.json"
+
+    def _read(self) -> dict:
+        try:
+            data = json.loads(self.config_file.read_text())
+        except (OSError, ValueError):
+            data = {}
+        return {**(data if isinstance(data, dict) else {}), **self._changes}
 
     def save(self) -> None:
         """Persist config to disk."""
         self.config_dir.mkdir(parents=True, exist_ok=True)
-        self.config_file.write_text(json.dumps(self._data, indent=2))
-        self.config_file.chmod(0o600)
+        fd, temporary = tempfile.mkstemp(dir=self.config_dir, prefix=".config.json.")
+        try:
+            with os.fdopen(fd, "w") as stream:
+                stream.write(json.dumps(self._read(), indent=2) + "\n")
+            os.replace(temporary, self.config_file)
+        finally:
+            if os.path.exists(temporary):
+                os.unlink(temporary)
+        self._changes = {}
 
     def get(self, key: str, default: Any = None) -> Any:
-        return self._data.get(key, default)
+        return self._read().get(key, default)
 
     def set(self, key: str, value: Any) -> None:
-        self._data[key] = value
+        self._changes[key] = value
 
     @property
     def device_secret(self) -> Optional[str]:
-        return self._data.get("device_secret")
+        return self.get("device_secret")
 
     @property
     def remote_url(self) -> Optional[str]:
-        return self._data.get("remote_url")
+        return self.get("remote_url")
 
     @property
     def config_dir_path(self) -> Path:

@@ -11,7 +11,7 @@ class ManagedControlClient:
     @staticmethod
     def _legacy_token(directory):
         try:
-            return _secure_storage.get_token_storage(directory).load("dreamlake-token")
+            return _secure_storage.load_legacy_token(directory)
         except Exception:
             return None
 

@@ -21,14 +21,14 @@ pip install "dreamlake[search]"   # [search] adds CLIP/BGE for embed/search;
 pip install dreamdb               # the storage engine (separate package)
 brew install ffmpeg               # transcoding + frame sampling
 
-dreamlake login                   # once, interactive browser authorization
+dl login                          # once, in the browser. With only the Python
+                                  # package: python -m dreamlake login
 # or, for CI / scripts:
 export DREAMLAKE_API_KEY=<token>
 ```
 
-`dreamlake login` runs a device-code flow: it opens a browser page, you
-approve, and a long-lived token is stored on this machine (OS keychain when
-available). Every platform call the SDK makes carries that token; the server
+The login opens a browser page, you approve, and a long-lived token is stored
+on this machine. See [Log in](authentication.md#log-in). Every platform call the SDK makes carries that token; the server
 checks your namespace membership and mints temporary, prefix-scoped S3
 credentials — you never handle bucket keys.
 

@@ -77,7 +77,7 @@ def test_missing_login_preserves_anonymous_api_and_local_episode(tmp_path):
     Episode("project/run", root=str(tmp_path))
     with pytest.raises(NotAuthenticatedError, match="DREAMLAKE_API_KEY"):
         RemoteClient("https://api.invalid")
-    with pytest.raises(NotAuthenticatedError, match="dreamlake login"):
+    with pytest.raises(NotAuthenticatedError, match="dl login"):
         Episode("project/run", url="https://api.invalid", root=None)
 
 

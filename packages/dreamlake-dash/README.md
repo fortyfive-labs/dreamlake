@@ -22,7 +22,10 @@ with Experiment(prefix="team/research/smoke", root="./runs").run as run:
     run.files("reports").save_json({"passed": True}, to="summary.json")
 ```
 
-Use the existing DreamLake CLI login for native recording:
+To record on DreamLake, log in first: run `dl login`, or set `DREAMLAKE_API_KEY`.
+`dl` is the DreamLake command line. pip does not install it; run
+`curl -fsSL https://dl.dreamlake.ai/install.sh | bash`. If the `dreamlake` package
+is installed, `python -m dreamlake login` works too. They all share one saved login.
 
 ```python
 from dreamlake.dash import Experiment, NativeConnection
@@ -43,8 +46,8 @@ installing this package does not provision a service.
 separate from `Experiment`'s native recording routes, and do not migrate a run
 between backends. An existing `DreamLakeClient` can still be passed via `client=`;
 the standalone default reads the same server-pinned CLI login without importing
-the umbrella SDK. Its historical secure-store fallback remains available with
-`dreamlake-dash[auth]`; the native writer retains its existing CLI-file behavior.
+the umbrella SDK. With `dreamlake-dash[auth]` it can also read an old Python login
+from the system keyring, until you log in or out again; the native writer retains its existing CLI-file behavior.
 
 `dreamlake-eval` owns test discovery, definitions and verdicts. Dash records
 measurements and artifacts; it does not discover tests or decide their outcomes.

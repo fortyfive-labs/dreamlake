@@ -1,15 +1,17 @@
 """Unified auth / remote / namespace resolution for the dreamlake SDK.
 
 Single source of truth for "who am I, against which server?" — shared by the
-SDK (``dreamlake.db``), the API client, and the CLI, so ``dreamlake login``
-works the same everywhere.
+SDK (``dreamlake.db``), the API client, and the CLI. The files are the ones the
+``dl`` command line writes, so one login works for both.
 
 Precedence:
 
-* token:      ``DREAMLAKE_API_KEY`` env var → active CLI token projection → token storage
-              (keyring → encrypted file → plaintext, see ``auth.token_storage``)
+* token:      ``DREAMLAKE_API_KEY`` env var → ``tokens.json`` → an old Python login
+              in the keyring or encrypted file, only while neither ``tokens.json``
+              nor ``auth.yml`` exists (see ``auth.token_storage``)
 * remote:     ``DREAMLAKE_REMOTE`` env var → ``remote_url`` in
-              ``~/.dreamlake/config.json`` → ``DEFAULT_REMOTE_URL``
+              ``config.json`` → ``DEFAULT_REMOTE_URL``
+              Both files are in ``~/.dreamlake``, or ``DREAMLAKE_CONFIG_DIR``.
 * namespace:  explicit argument → repository .dreamrc → credential-bound default →
               ``GET {remote}/auth/me`` (authoritative personal slug, cached per
               (remote, token)) → JWT payload fallback (``username``/``sub``,
@@ -26,9 +28,10 @@ import os
 import json
 
 import dreamlake.config as _config
+from dreamlake.auth.constants import LOGIN_HELP
 from dreamlake.auth.exceptions import NotAuthenticatedError
 
-# The key under which `dreamlake login` stores the API token.
+# The key under which a login stores the API token.
 TOKEN_STORAGE_KEY = "dreamlake-token"
 
 # Authoritative namespace slugs, keyed by (remote, token). Only server
@@ -40,23 +43,20 @@ _namespace_cache: dict[tuple[str, str], str] = {}
 def get_token_or_none() -> str | None:
     """Resolve the API token, or None if the user is not logged in.
 
-    ``DREAMLAKE_API_KEY`` env var wins; otherwise the token stored by
-    ``dreamlake login`` (keyring / encrypted file / plaintext fallback).
+    ``DREAMLAKE_API_KEY`` wins; otherwise the active saved login.
     """
     env = os.environ.get("DREAMLAKE_API_KEY")
     if env:
         return env
     try:
-        # The standalone CLI projects the selected profile here. Prefer it to
-        # legacy secure-store entries left by older Python login commands.
         token_file = _config.config.config_dir / "tokens.json"
         if token_file.exists():
             projected = json.loads(token_file.read_text()).get(TOKEN_STORAGE_KEY)
             if projected:
                 return projected
-        from dreamlake.auth.token_storage import get_token_storage
+        from dreamlake.auth.token_storage import load_legacy_token
 
-        return get_token_storage().load(TOKEN_STORAGE_KEY)
+        return load_legacy_token(_config.config.config_dir)
     except Exception:
         return None
 
@@ -66,8 +66,7 @@ def get_token() -> str:
     token = get_token_or_none()
     if not token:
         raise NotAuthenticatedError(
-            "Not authenticated. Run 'dreamlake login' or set the "
-            "DREAMLAKE_API_KEY environment variable."
+            f"Not authenticated. {LOGIN_HELP}"
         )
     return token
 
@@ -146,5 +145,5 @@ def get_personal_namespace(token: str | None = None, remote: str | None = None) 
     raise RuntimeError(
         f"Could not resolve your namespace: {rem}/auth/me did not answer and "
         "the token carries no 'username'/'sub' claim. Check that the server "
-        "is reachable, or run 'dreamlake login' to refresh your token."
+        f"is reachable, or log in again. {LOGIN_HELP}"
     )

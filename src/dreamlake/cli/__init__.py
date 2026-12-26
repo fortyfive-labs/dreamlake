@@ -55,19 +55,6 @@ def print_help():
 
 def main():
     """Main CLI entry point."""
-    # Deprecation pointer: the CLI moved to the standalone DreamLake CLI
-    # (curl -fsSL https://dl.dreamlake.ai/install.sh | bash). argv[0]-gated
-    # — `python -m dreamlake.cli` and the internal append-local writers
-    # stay silent.
-    from dreamlake.cli._notice import migration_notice
-
-    notice = migration_notice(
-        sys.argv[0],
-        sys.argv[1:],
-    )
-    if notice:
-        print(notice, file=sys.stderr)
-
     # Strip --debug early (before params-proto sees argv) and apply globally
     if "--debug" in sys.argv:
         sys.argv = [a for a in sys.argv if a != "--debug"]
@@ -86,39 +73,22 @@ def main():
         return 0
 
     # Auth commands
-    if command == "login":
-        from dreamlake.cli_commands.login import cmd_login
-        import argparse as ap
-        p = ap.ArgumentParser(prog="dreamlake login")
-        p.add_argument("--url", type=str)
-        p.add_argument("--no-browser", action="store_true")
-        return cmd_login(p.parse_args(sys.argv[2:]))
-
-    elif command == "logout":
-        from dreamlake.cli_commands.logout import cmd_logout
-        return cmd_logout(None)
-
-    elif command == "profile":
-        from dreamlake.cli_commands.profile import cmd_profile
-        import argparse as ap
-        p = ap.ArgumentParser(prog="dreamlake profile")
-        p.add_argument("--url", type=str)
-        return cmd_profile(p.parse_args(sys.argv[2:]))
+    if command in ("login", "logout", "profile"):
+        from dreamlake.cli_commands import run
+        return run(command, sys.argv[2:])
 
     # Asset commands (upload / download / list / create / delete / update /
     # vectorize) were removed — they live in the standalone DreamLake CLI now.
-    # `_notice._KNOWN_COMMANDS` still names them on purpose, so a stale
-    # `dreamlake` bin left by an old install prints the right pointer.
     elif command == "vectorize":
         print("The vectorize command was removed. Run dl --help for supported commands.", file=sys.stderr)
         return 1
 
     elif command in ("upload", "download", "list", "create", "delete", "update"):
         print(
-            f"{RED}removed:{RESET} `dreamlake {command}` now lives in the standalone "
+            f"{RED}removed:{RESET} `{command}` now lives in the standalone "
             f"DreamLake CLI.\n"
             f"    curl -fsSL https://dl.dreamlake.ai/install.sh | bash\n"
-            f"then run:  dreamlake {command} ...",
+            f"then run:  dl {command} ...",
             file=sys.stderr,
         )
         return 1

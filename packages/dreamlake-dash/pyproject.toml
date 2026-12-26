@@ -1,6 +1,6 @@
 [project]
 name = "dreamlake-dash"
-version = "0.1.1"
+version = "0.1.2"
 description = "DreamLake experiment recording: metrics, tracks, artifacts and run lifecycle"
 readme = "README.md"
 requires-python = ">=3.11"

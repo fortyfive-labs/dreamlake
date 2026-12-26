@@ -5,8 +5,8 @@
 # (routes/workflows.ts:1370) and `${ARTIFACTS_APPLY_BIN:-…} artifact append-local …`
 # (routes/artifacts.ts:137). The default `dreamlake` on PATH is the standalone TS
 # CLI, which has no DreamDB writer and answers {"error":"no_writer"}. `pip install
-# dreamlake` installs no bin at all — see pyproject.toml:75-79, which is deliberate
-# and which tells you to point the apply bin at a wrapper. This is that wrapper.
+# dreamlake` installs no command, on purpose: see pyproject.toml. Point the apply bin
+# at this wrapper.
 #
 #   WORKFLOWS_APPLY_BIN=/path/to/dreamlake-py/bin/dreamlake-append-local
 #   ARTIFACTS_APPLY_BIN=/path/to/dreamlake-py/bin/dreamlake-append-local

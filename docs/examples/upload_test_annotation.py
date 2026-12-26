@@ -16,7 +16,8 @@ annotations, so you can open it in the web app.
 
 Kept short on purpose: only the first --seconds of the source are trimmed and
 uploaded, so there's no large-file CPU/bandwidth cost. Auth uses your
-`dreamlake login` session automatically (or set DREAMLAKE_API_KEY).
+saved login: run `dl login`. With only the Python package:
+`python -m dreamlake login`. Or set DREAMLAKE_API_KEY.
 Requires ffmpeg on PATH.
 """
 
@@ -34,36 +35,6 @@ DOWNLOADS = Path.home() / "Downloads"
 REAL_VIDEO = DOWNLOADS / "claru_ego__Ceramics.mov"
 REAL_JOINTS = DOWNLOADS / "claru_ego__Ceramics.json"
 REAL_SUBTASKS = DOWNLOADS / "ours_subtasks_713488.json"  # a stand-in segmentation
-
-
-# ── make the SDK find your existing `dreamlake login` ────────────────────────
-def _adopt_cli_login() -> None:
-    """Bridge the CLI's saved token (~/.config/dreamlake/auth.yml) into the env
-    when the SDK's own store is empty, so this script just works after
-    `dreamlake login`."""
-    if os.environ.get("DREAMLAKE_API_KEY"):
-        return
-    try:
-        from dreamlake import _session
-
-        if _session.get_token_or_none():
-            return
-    except Exception:
-        pass
-    auth = Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config")) / "dreamlake" / "auth.yml"
-    if not auth.exists():
-        return
-    try:
-        import yaml
-
-        doc = yaml.safe_load(auth.read_text()) or {}
-        env = (doc.get("envs") or {}).get(doc.get("current"))
-        if env and env.get("token"):
-            os.environ["DREAMLAKE_API_KEY"] = env["token"]
-            if env.get("server") and not os.environ.get("DREAMLAKE_REMOTE"):
-                os.environ["DREAMLAKE_REMOTE"] = env["server"]
-    except Exception:
-        pass
 
 
 # ── real source: trim the video, slice the annotations to match ──────────────
@@ -145,8 +116,8 @@ def main() -> int:
     ap.add_argument("--search", action="store_true", help="also embed + run a sample search")
     args = ap.parse_args()
 
-    _adopt_cli_login()
     from dreamlake.annotation import VideoAnnotation, AnnotationError
+    from dreamlake.auth.constants import LOGIN_HELP
 
     # 1. Open or create the annotation.
     if args.local:
@@ -167,7 +138,7 @@ def main() -> int:
             except AnnotationError as e:
                 print(f"error: {e}", file=sys.stderr)
                 if "auth" in str(e).lower() or "login" in str(e).lower():
-                    print("→ run `dreamlake login` first, or set DREAMLAKE_API_KEY.", file=sys.stderr)
+                    print(f"→ {LOGIN_HELP}", file=sys.stderr)
                 return 1
             print(f"created annotation '{args.name}' on the platform")
 

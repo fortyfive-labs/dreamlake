@@ -1,5 +1,35 @@
 # Release notes
 
+## 0.70.11 — One login for `dl` and Python (unreleased)
+
+`pip install dreamlake` does not install the command line, and installs no
+command. The command line is `dl`:
+`curl -fsSL https://dl.dreamlake.ai/install.sh | bash`.
+
+With only the Python package, use `python -m dreamlake login`, `logout` and
+`profile`. They run `dl` if it is installed. If not, they log in from Python and
+write the files `dl` reads. Any other `python -m dreamlake` command says how to
+install `dl` and exits with an error. See [Log in](authentication.md#log-in).
+
+Fixed: Python and `dl` could use different accounts or servers.
+
+- A Python login now has the same place as a `dl login`. It could go to the
+  system keyring, and with an active `dl` login it had no effect.
+- After `dl logout`, Python no longer uses an old login from the keyring.
+- A running Python process follows a switch of server as well as of token.
+- `python -m dreamlake.cli` uses the server of the active login, not always
+  production, and `profile` shows the account the SDK uses.
+- `dreamlake` uses `DREAMLAKE_CONFIG_DIR`, as `dreamlake-dash` already did.
+- `Auth.switch` and `Auth.login` keep the default compute connection and the
+  managed namespace setting that `dl` saves with a login.
+- `Auth.logout` only changes the active login if it is the one removed. With no
+  saved profile it clears the active login, and no longer raises an error.
+- New profile names follow the rule of `dl`: letters, digits, dots, underscores
+  and hyphens.
+
+All "log in" messages now name commands that exist. Publish `dreamlake-dash`
+0.1.2 before `dreamlake` 0.70.11.
+
 ## 0.70.10 — `dreamlake.dash` import
 
 `from dreamlake.dash import Experiment` works after `pip install dreamlake-dash`,

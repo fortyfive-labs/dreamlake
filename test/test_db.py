@@ -318,7 +318,7 @@ class TestCreatePlatformFlow:
             "dreamlake.auth.token_storage.get_token_storage",
             lambda config_dir=None: NoToken(),
         )
-        with pytest.raises(NotAuthenticatedError, match="dreamlake login"):
+        with pytest.raises(NotAuthenticatedError, match="dl login"):
             _platform.create_annotation("robo-set", object(), schema_type="robot")
 
 

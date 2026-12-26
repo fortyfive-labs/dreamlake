@@ -17,7 +17,8 @@ Run it three ways:
         --joints Ceramics.joints.json --subtasks Ceramics.subtasks.json
 
     # Platform mode — the annotation lives in the DreamLake bucket
-    # (run `dreamlake login` once, or set DREAMLAKE_API_KEY):
+    # (run `dl login` once. With only the Python package:
+    # `python -m dreamlake login`. Or set DREAMLAKE_API_KEY):
     python 09_robot_annotation.py --demo --platform my-first-annotation
 
 With `pip install "dreamlake[search]"` the demo also embeds the episode and
@@ -135,7 +136,7 @@ def main() -> None:
     ap.add_argument("--backend", default=BACKEND, help=f"annotation location (default: {BACKEND})")
     ap.add_argument("--platform", metavar="NAME",
                     help="store the annotation in the DreamLake platform bucket under NAME "
-                         "(needs `dreamlake login` or DREAMLAKE_API_KEY)")
+                         "(needs `dl login`, `python -m dreamlake login` or DREAMLAKE_API_KEY)")
     args = ap.parse_args()
 
     # 1. Open the annotation, creating it on first use. One annotation = one task's
