@@ -13,7 +13,7 @@ index recorded and the facts it did NOT establish. Without ``--materialize``,
 nothing is downloaded or written, and no suitability (gripper fit, bin
 interior, articulation, controller) is judged.
 
-Credentials: ``dl login``, ``dreamlake login`` or DREAMLAKE_API_KEY; a public bundle needs none.
+Credentials: ``dl login``, ``python -m dreamlake login`` or DREAMLAKE_API_KEY; a public bundle needs none.
 """
 from __future__ import annotations
 

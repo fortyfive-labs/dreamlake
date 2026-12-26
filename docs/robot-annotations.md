@@ -21,8 +21,8 @@ pip install "dreamlake[search]"   # [search] adds CLIP/BGE for embed/search;
 pip install dreamdb               # the storage engine (separate package)
 brew install ffmpeg               # transcoding + frame sampling
 
-dl login                          # once, in the browser; or `dreamlake login`
-                                  # if only the Python package is installed
+dl login                          # once, in the browser. With only the Python
+                                  # package: python -m dreamlake login
 # or, for CI / scripts:
 export DREAMLAKE_API_KEY=<token>
 ```

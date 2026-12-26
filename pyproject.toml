@@ -106,12 +106,13 @@ Source = "https://github.com/fortyfive-labs/dreamlake"
 Issues = "https://github.com/fortyfive-labs/dreamlake/issues"
 "Release notes" = "https://github.com/fortyfive-labs/dreamlake/blob/main/docs/release-notes.md"
 
-# The command line is `dl`, a separate program. This script only logs in and
-# out, and tells anyone who runs another command how to install `dl`. Never add
-# a script named `dl` here: inside a virtual environment it would hide the real
-# one. The `append-local` writers are run with `python -m dreamlake.cli`.
-[project.scripts]
-dreamlake = "dreamlake.__main__:main"
+# No console script: the command line is the standalone DreamLake CLI
+# (curl -fsSL https://dl.dreamlake.ai/install.sh | bash), which owns both the
+# `dl` and `dreamlake` commands. `dl` is a link to `dreamlake` in ~/.local/bin,
+# so a script here could replace the CLI, stop its installer from creating `dl`,
+# or hide it in a virtual environment. Use `python -m dreamlake login` to log in
+# without the CLI, and `python -m dreamlake.cli` for the `append-local` DreamDB
+# writers (point WORKFLOWS_APPLY_BIN at a wrapper).
 
 [tool.uv]
 

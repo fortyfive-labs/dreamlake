@@ -1,13 +1,14 @@
 # DreamLake
 
-Python SDK for DreamLake. For the `dl` command line run:
+Python SDK for DreamLake. `pip install dreamlake` does not install the command
+line. For the `dl` command line run:
 
 ```shell
 curl -fsSL https://dl.dreamlake.ai/install.sh | bash
 ```
 
-To log in: run `dl login`, or `dreamlake login` if only this Python package is installed, or
-set `DREAMLAKE_API_KEY`. `dl` and Python share one login. See
+To log in, run `dl login`. With only the Python package: `python -m dreamlake login`.
+Or set `DREAMLAKE_API_KEY`. `dl` and Python share one login. See
 [Log in](https://github.com/fortyfive-labs/dreamlake/blob/main/docs/authentication.md#log-in).
 
 For experiment recording alone, install `dreamlake-dash` and use
@@ -75,8 +76,8 @@ hostname is being corrected.
 
 ## CLI (deprecated — use the standalone DreamLake CLI)
 
-The Python CLI bundled in this package is **deprecated**. Its `dreamlake`
-command only has `login`, `logout` and `profile`. Install the standalone
+The Python CLI bundled in this package is **deprecated**, and this package
+installs no command. Install the standalone
 [DreamLake CLI](https://github.com/dreamlake-ai/dreamlake-cli) instead —
 use `dl --help` for its commands and `dl auth env use <name>` to switch environments:
 
@@ -95,7 +96,7 @@ What is still here, reachable through `python -m dreamlake.cli`:
 | `workflow push\|list` | deprecated; the standalone CLI has these |
 | `source create\|collection create\|push` | kept — no standalone-CLI equivalent yet |
 | `video upload\|download\|list` | deprecated; the standalone CLI has these |
-| `login`, `logout`, `profile` | kept — they use the same saved login as `dl`; also available as `dreamlake login` and so on |
+| `login`, `logout`, `profile` | kept — they use the same saved login as `dl`; also available as `python -m dreamlake login` and so on |
 
 ### The `append-local` writers are not deprecated
 
@@ -116,8 +117,8 @@ error (either)         →  {"error": "...", "message": "..."}   # exit 1
 
 The server spawns `${WORKFLOWS_APPLY_BIN:-dreamlake} workflow append-local …`
 and `${ARTIFACTS_APPLY_BIN:-…} artifact append-local …`. The `dreamlake` on
-`PATH` is the standalone TS CLI or this package's login command, and neither
-has a DreamDB writer. So point both env vars at the wrapper shipped in this repo:
+`PATH` is the standalone TS CLI, which has no DreamDB writer, and this
+package installs no command. So point both env vars at the wrapper shipped in this repo:
 
 ```shell
 export WORKFLOWS_APPLY_BIN=/path/to/dreamlake-py/bin/dreamlake-append-local
@@ -126,7 +127,8 @@ export ARTIFACTS_APPLY_BIN=/path/to/dreamlake-py/bin/dreamlake-append-local
 
 It is a one-line `exec python3 -m dreamlake.cli "$@"` and must stay one —
 anything the wrapper prints would corrupt the JSON contract above. It is
-not registered in `[project.scripts]`.
+not registered in `[project.scripts]`, on purpose: the standalone CLI owns the
+command names `dl` and `dreamlake`.
 
 ## Sandbox directory pages (0.70.9)
 

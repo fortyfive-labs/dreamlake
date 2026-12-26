@@ -33,7 +33,7 @@ class RemoteClient:
             base_url: Base URL of dreamlake server (e.g., "http://localhost:3000")
             api_key: JWT token for authentication. If omitted, auto-loaded from
                      DREAMLAKE_API_KEY, then the login saved by `dl login` or
-                     `dreamlake login`.
+                     `python -m dreamlake login`.
         """
         self.base_url = base_url.rstrip("/")
 

@@ -8,6 +8,6 @@ def run(command: str, argv: list[str]) -> int:
     from . import login, logout, profile
 
     module = {"login": login, "logout": logout, "profile": profile}[command]
-    parser = argparse.ArgumentParser(prog=f"dreamlake {command}", description=module.__doc__)
+    parser = argparse.ArgumentParser(prog=f"python -m dreamlake {command}", description=module.__doc__)
     module.add_arguments(parser)
     return module.main(parser.parse_args(argv))

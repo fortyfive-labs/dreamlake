@@ -9,6 +9,7 @@ import stat
 import subprocess
 import sys
 import threading
+import zipfile
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -123,13 +124,13 @@ def write_as_dl(machine, token, server, **extra):
         "prod": {"server": server, "auth": server, "namespace": f"ns-{token}", "token": token}}}))
 
 
-# ── the `dreamlake` command ──────────────────────────────────────────
+# ── `python -m dreamlake` ─────────────────────────────────────────────
 
 @pytest.mark.parametrize("args", [[], ["upload", "x"], ["workflow", "push"], ["dl"], ["--unknown"]])
 def test_other_commands_say_where_the_cli_is(machine, args):
     done = machine.python("-m", "dreamlake", *args, code=2)
     assert done.stdout == ""
-    assert "Python SDK" in done.stderr and "`dl`" in done.stderr and INSTALL in done.stderr
+    assert "pip does not install the command line, `dl`" in done.stderr and INSTALL in done.stderr
     assert len(done.stderr.splitlines()) == 3
 
 
@@ -140,10 +141,14 @@ def test_help_and_version(machine):
     assert machine.python("-m", "dreamlake", "--version").stdout.strip() == version
 
 
-def test_only_a_dreamlake_script_is_installed():
-    import tomllib
-    scripts = tomllib.loads((ROOT / "pyproject.toml").read_text())["project"]["scripts"]
-    assert scripts == {"dreamlake": "dreamlake.__main__:main"}  # A `dl` here would hide the real one.
+@pytest.mark.skipif(not shutil.which("uv"), reason="needs uv to build the wheel")
+def test_the_wheel_installs_no_command(machine, tmp_path):
+    """The standalone CLI owns both `dl` and `dreamlake`."""
+    machine.run(shutil.which("uv"), "build", "-q", "--wheel", "--out-dir", tmp_path / "dist", ROOT)
+    (wheel,) = (tmp_path / "dist").glob("dreamlake-*.whl")
+    names = zipfile.ZipFile(wheel).namelist()
+    assert "dreamlake/__main__.py" in names
+    assert [name for name in names if name.endswith("entry_points.txt") or ".data/scripts/" in name] == []
 
 
 @pytest.mark.parametrize("command", ["login", "logout", "profile"])
@@ -165,24 +170,6 @@ def test_a_custom_folder_is_logged_in_from_python(machine, servers, tmp_path):
     machine.python("-m", "dreamlake", "login", "--token", "t1", "--url", servers[0], **folder)
     assert machine.active(**folder) == ("t1", servers[0])
     assert machine.active()[0] is None
-
-
-def test_dl_replaced_by_this_script_still_reaches_the_cli(machine):
-    """`pip install --user` can replace the `dreamlake` that `dl` links to."""
-    script = machine.bin / "dreamlake"
-    script.write_text(f"#!{sys.executable}\nimport sys\nfrom dreamlake.__main__ import main\nsys.exit(main())\n")
-    script.chmod(0o755)
-    (machine.bin / "dl").symlink_to("dreamlake")
-    # Without the CLI there is nothing to run, and no endless loop.
-    assert "Not logged in" in machine.run(script, "profile", code=1).stdout
-    versions = machine.home / ".local/share/dreamlake/versions"
-    versions.mkdir(parents=True)
-    for version in ("0.99.0", "0.211.0"):
-        (versions / version).write_text(f'#!/bin/sh\necho "{version}: $*"\n')
-        (versions / version).chmod(0o755)
-    assert machine.run(script, "profile").stdout == "0.211.0: profile\n"
-    assert machine.run(machine.bin / "dl", "upload", "x").stdout == "0.211.0: upload x\n"
-    assert INSTALL in machine.run(script, "upload", code=2).stderr
 
 
 # ── the shared files, without `dl` ───────────────────────────────────

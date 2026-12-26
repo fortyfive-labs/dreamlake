@@ -2,11 +2,14 @@
 
 ## 0.70.11 — One login for `dl` and Python (unreleased)
 
-`dreamlake login`, `dreamlake logout` and `dreamlake profile` work after
-`pip install dreamlake`. They run `dl` if it is installed. If not, they log in
-from Python and write the files `dl` reads. Any other `dreamlake` command says
-that the command line is `dl`, shows how to install it, and exits with an error.
-See [Log in](authentication.md#log-in).
+`pip install dreamlake` does not install the command line, and installs no
+command. The command line is `dl`:
+`curl -fsSL https://dl.dreamlake.ai/install.sh | bash`.
+
+With only the Python package, use `python -m dreamlake login`, `logout` and
+`profile`. They run `dl` if it is installed. If not, they log in from Python and
+write the files `dl` reads. Any other `python -m dreamlake` command says how to
+install `dl` and exits with an error. See [Log in](authentication.md#log-in).
 
 Fixed: Python and `dl` could use different accounts or servers.
 

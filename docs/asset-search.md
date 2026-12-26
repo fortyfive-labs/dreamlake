@@ -90,7 +90,7 @@ or user info with `[url withheld]`. No token appears in any result. Use
 ## Credentials and errors
 
 The client sends `DREAMLAKE_API_KEY`, or the token saved by `dl login` or
-`dreamlake login`, when there is one. A public bundle can be searched without a token.
+`python -m dreamlake login`, when there is one. A public bundle can be searched without a token.
 
 `BundleSearchError` has `status` and `code`:
 

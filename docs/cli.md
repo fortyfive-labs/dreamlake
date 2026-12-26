@@ -8,9 +8,10 @@ curl -fsSL https://dl.dreamlake.ai/install.sh | bash
 
 `upload`, `download`, `list`, `create`, `delete` and `update`
 have been removed from the Python package — install the standalone CLI and
-run them there. The Python package installs a small `dreamlake` command with
-`login`, `logout` and `profile` (see [Log in](authentication.md#log-in)). Any
-other `dreamlake` command prints how to install `dl` and fails.
+run them there. `pip install dreamlake` does not install a
+command. `python -m dreamlake` has `login`, `logout` and `profile` (see
+[Log in](authentication.md#log-in)); anything else prints how to install `dl`
+and fails.
 
 What else remains in the Python package is reachable only as a module:
 
@@ -60,8 +61,8 @@ Do not reformat either writer's output, and do not add prints around it.
 
 The server spawns `${WORKFLOWS_APPLY_BIN:-dreamlake} workflow append-local …`
 and `${ARTIFACTS_APPLY_BIN:-…} artifact append-local …`. The `dreamlake` on
-`PATH` is the standalone TS CLI or the Python package's login command, and
-neither has a DreamDB writer. Point both env vars at the wrapper shipped in this repo:
+`PATH` is the standalone TS CLI, which has no DreamDB writer, and the Python
+package installs no command. Point both env vars at the wrapper shipped in this repo:
 
 ```bash
 export WORKFLOWS_APPLY_BIN=/path/to/dreamlake-py/bin/dreamlake-append-local

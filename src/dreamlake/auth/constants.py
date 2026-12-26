@@ -12,8 +12,8 @@ CLIENT_ID = "dreamlake-app"
 # Default OAuth scopes
 DEFAULT_SCOPE = "openid profile email"
 
-# The one sentence every "log in" message ends with.
+# Every "log in" message ends with this.
 LOGIN_HELP = (
-    "Run `dl login` (or `dreamlake login` if only the Python package is installed), "
-    "or set DREAMLAKE_API_KEY."
+    "Run `dl login`. With only the Python package: `python -m dreamlake login`. "
+    "Or set DREAMLAKE_API_KEY."
 )

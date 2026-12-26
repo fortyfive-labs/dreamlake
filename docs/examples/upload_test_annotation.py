@@ -16,8 +16,8 @@ annotations, so you can open it in the web app.
 
 Kept short on purpose: only the first --seconds of the source are trimmed and
 uploaded, so there's no large-file CPU/bandwidth cost. Auth uses your
-saved login: run `dl login`, or `dreamlake login` if only the Python package is
-installed, or set DREAMLAKE_API_KEY.
+saved login: run `dl login`. With only the Python package:
+`python -m dreamlake login`. Or set DREAMLAKE_API_KEY.
 Requires ffmpeg on PATH.
 """
 

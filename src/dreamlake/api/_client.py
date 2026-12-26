@@ -7,7 +7,7 @@ Reads config from environment variables:
   QDRANT_URL          (default: http://localhost:6333)
 
 With no DREAMLAKE_API_KEY, the token and server saved by `dl login` (or
-`dreamlake login`) are used instead. Both keep them in ~/.dreamlake, so
+`python -m dreamlake login`) are used instead. Both keep them in ~/.dreamlake, so
 logging in once is enough.
 """
 

@@ -563,7 +563,7 @@ class TestNoExamplesFromRealAccounts:
 
 
 class TestPicksUpTheCliLogin:
-    """`dl login` or `dreamlake login`, then Python should just work.
+    """`dl login` or `python -m dreamlake login`, then Python should just work.
 
     Both tools keep the token under ~/.dreamlake, so a user who logged in
     once should not have to also export DREAMLAKE_API_KEY. The failure this

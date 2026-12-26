@@ -23,9 +23,9 @@ with Experiment(prefix="team/research/smoke", root="./runs").run as run:
 ```
 
 To record on DreamLake, log in first: run `dl login`, or set `DREAMLAKE_API_KEY`.
-`dl` is the DreamLake command line; install it with
+`dl` is the DreamLake command line. pip does not install it; run
 `curl -fsSL https://dl.dreamlake.ai/install.sh | bash`. If the `dreamlake` package
-is installed, `dreamlake login` works too. They all share one saved login.
+is installed, `python -m dreamlake login` works too. They all share one saved login.
 
 ```python
 from dreamlake.dash import Experiment, NativeConnection

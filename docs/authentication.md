@@ -4,20 +4,20 @@
 
 Do one of these:
 
-- Run `dl login`. `dl` is the DreamLake command line. Install it with
+- Run `dl login`. `dl` is the DreamLake command line. pip does not install it. Run
   `curl -fsSL https://dl.dreamlake.ai/install.sh | bash`.
-- Run `dreamlake login` if only the Python package is installed. It runs `dl`
-  if it finds it, and else logs in from Python.
+- With only the Python package, run `python -m dreamlake login`. It runs `dl` if
+  it finds it, and else logs in from Python.
 - Set `DREAMLAKE_API_KEY`, for example in CI. It is used before any saved login.
 
 `dl` and Python share one saved login. Log in, switch profiles or log out with
-either one, and the other follows. `dreamlake logout` and `dreamlake profile`
-work the same way.
+either one, and the other follows. `python -m dreamlake logout` and
+`python -m dreamlake profile` work the same way.
 
 The login is in `~/.dreamlake`: `auth.yml` has all saved profiles, and
 `tokens.json` and `config.json` have the active token and server. With
 `DREAMLAKE_CONFIG_DIR` set, Python uses that folder, but `dl` still uses
-`~/.dreamlake`. `dreamlake login` then logs in from Python, for that folder only.
+`~/.dreamlake`. `python -m dreamlake login` then logs in from Python, for that folder only.
 
 Before 0.70.11, a Python login could be stored in the system keyring or in an
 encrypted file, where `dl` does not see it. Python still reads such a login
