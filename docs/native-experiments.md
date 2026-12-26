@@ -99,7 +99,7 @@ with Experiment(prefix="team/research/trial-2", url="https://api.dreamlake.ai",
 Local data uses the `.dash` experiment directory format, so existing experiment
 archives can be transferred without a runtime dependency on the old SDK.
 `RUN` provides prefix templates and context/decorator configuration.
-`DREAMLAKE_EXPERIMENT_PREFIX`, `DREAMLAKE_REMOTE` and `DREAMLAKE_NAMESPACE`
+`DREAMLAKE_RUN_PREFIX`, `DREAMLAKE_REMOTE` and `DREAMLAKE_NAMESPACE`
 select defaults. Buffer settings use `DREAMLAKE_EXPERIMENT_BUFFER_ENABLED`,
 `DREAMLAKE_EXPERIMENT_FLUSH_INTERVAL`, `DREAMLAKE_EXPERIMENT_LOG_BATCH_SIZE`,
 `DREAMLAKE_EXPERIMENT_METRIC_BATCH_SIZE` and `DREAMLAKE_EXPERIMENT_TRACK_BATCH_SIZE`.
