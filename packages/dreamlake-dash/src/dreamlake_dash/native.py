@@ -13,6 +13,7 @@ import fnmatch
 import os
 import hashlib
 import json
+import random
 import re
 import threading
 import time
@@ -38,6 +39,10 @@ _SESSION_SECONDS = 50
 # The native metric rows route returns at most this many rows per request; ml-dash's rows read
 # allows a page of up to 10000 (default 1000), which is filled from several requests.
 _ROWS_REQUEST_MAX = 1000
+# 409 OPERATION_CONFLICT: other writers of the project were first, and the server undid this write completely.
+# So any write may be sent again, an append too. Random waits keep parallel jobs apart.
+_CONFLICT_SECONDS = 60.0
+_CONFLICT_WAIT_MAX = 4.0
 _ROWS_DEFAULT, _ROWS_MAX = 1000, 10000
 
 
@@ -54,7 +59,7 @@ class NativeExperimentError(MlDashError):
     ``status`` is the HTTP status (None for transport failures) and ``code`` the
     server's ``error.code`` (for example ``NATIVE_FORBIDDEN`` or
     ``NATIVE_RUN_WRITE_PROTECTED``). Writes are never replayed after an
-    ambiguous failure; the message never echoes a credential or response body.
+    ambiguous failure, only after ``OPERATION_CONFLICT``, which the server undid; the message never echoes a credential or response body.
     """
 
     def __init__(self, status: int | None, message: str, code: str | None = None):
@@ -272,6 +277,20 @@ def _confirmed_bindrs(result, names):
     return result
 
 
+def _retry_conflict(error: 'NativeExperimentError', attempt: int, started: float, kwargs: dict) -> bool:
+    """Wait and return True if this refused request may be sent again (``_CONFLICT_SECONDS``)."""
+    if error.status != 409 or error.code != 'OPERATION_CONFLICT':
+        return False
+    body = kwargs.get('content', b'')
+    if iter(body) is body:
+        return False  # a one-time stream cannot be sent again (a file upload opens its file anew)
+    wait = random.uniform(0, min(_CONFLICT_WAIT_MAX, 0.2 * 2 ** min(attempt, 8)))
+    if time.monotonic() - started + wait > _CONFLICT_SECONDS:
+        return False
+    time.sleep(wait)
+    return True
+
+
 def _error(response: httpx.Response, action: str) -> NativeExperimentError:
     try:
         body = response.json()
@@ -401,7 +420,8 @@ class NativeRemoteClient:
         # The session mode actually used (an explicit writer reads with its write session), so a 401 clears that one.
         mode = 'write' if not read or self._explicit_writer() else 'read'
         extra_headers = kwargs.pop('headers', {})
-        for attempt in range(2):
+        renewed, conflicts, started = False, 0, time.monotonic()
+        while True:
             headers = {**extra_headers, **({} if anonymous else {'Authorization': _authorization(self._token_for(mode))})}
             try:
                 response = self._http.send(self._http.build_request(method, self.connection._root + path, headers=headers, **kwargs),
@@ -409,8 +429,9 @@ class NativeRemoteClient:
             except httpx.HTTPError:
                 raise NativeExperimentError(None, f'{action} failed: DreamLake unavailable; '
                                                   'reconcile before retrying writes') from None
-            if response.status_code == 401 and attempt == 0 and not anonymous:
+            if response.status_code == 401 and not renewed and not anonymous:
                 # 401 is decided before any write, so one retry with a fresh session is safe.
+                renewed = True
                 response.close()
                 with self._lock:
                     self._sessions.pop(mode, None)
@@ -428,6 +449,9 @@ class NativeRemoteClient:
                 finally:
                     response.close()
             error = _error(response, action)
+            if not read and _retry_conflict(error, conflicts, started, kwargs):
+                conflicts += 1
+                continue
             if error.code == 'NATIVE_CREDENTIAL_RETIRED':
                 # Rotated: the next explicit call renews under the new generation. Retired: that
                 # renewal is refused. Nothing is replayed here (the failed write stays failed).
@@ -435,7 +459,6 @@ class NativeRemoteClient:
                     self._sessions.clear()
                     self._token = None
             raise error
-        raise AssertionError('unreachable')
 
     def _json(self, method: str, path: str, action: str, **kwargs) -> dict:
         response = self._send(method, path, action, **kwargs)
@@ -561,12 +584,14 @@ class NativeRemoteClient:
         return token
 
     def _person_json(self, method: str, path: str, action: str, **kwargs) -> dict:
-        """One request under a fresh person's session: a 401 (decided before any write) renews it once; any
-        other failure is not replayed. A refusal is final: there is no fallback to a writer's session."""
+        """One request under a fresh person's session: a 401 (decided before any write) renews it once, and a
+        write conflict (undone by the server) is sent again; any other failure is not replayed. A refusal is
+        final: there is no fallback to a writer's session."""
         if getattr(self.connection, '_provider', None) is None:
             # Anonymous (or no login at all): refused before any request, as every native write is.
             raise NativeExperimentError(401, f'{action} needs a DreamLake login (this connection is anonymous)', 'NATIVE_LOGIN_REQUIRED')
-        for attempt in range(2):
+        renewed, conflicts, started = False, 0, time.monotonic()
+        while True:
             token = self._person_session()
             try:
                 response = self._http.request(method, self.connection._root + path,
@@ -574,10 +599,15 @@ class NativeRemoteClient:
             except httpx.HTTPError:
                 raise NativeExperimentError(None, f'{action} failed: DreamLake unavailable; '
                                                   'reconcile before retrying writes') from None
-            if response.status_code == 401 and attempt == 0:
+            if response.status_code == 401 and not renewed:
+                renewed = True
                 continue
             if not response.is_success:
-                raise _error(response, action)
+                error = _error(response, action)
+                if _retry_conflict(error, conflicts, started, kwargs):
+                    conflicts += 1
+                    continue
+                raise error
             try:
                 result = response.json()
                 if not isinstance(result, dict):
@@ -585,7 +615,6 @@ class NativeRemoteClient:
                 return result
             except (ValueError, TypeError):
                 raise NativeExperimentError(None, f'{action} returned an invalid response') from None
-        raise AssertionError('unreachable')
 
     def update_experiment_status(self, experiment_id, status):
         return self._json('POST', self._run(experiment_id) + '/status', 'Native run status',

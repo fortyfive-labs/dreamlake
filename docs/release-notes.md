@@ -4,14 +4,19 @@
 
 - `client.access_rules` lists, sets and removes the rules that limit who may add hosts,
   launch machines, or change and run CI/CD. Teams, people, providers and repositories are given
-  by name. Without a rule every member
-  may. See [Access rules](authentication.md#access-rules).
+  by name. Without a rule every member may. See [Access rules](authentication.md#access-rules).
 - When a rule stops a host, provider or CI/CD call, the error has the server's sentence, which
   says who may.
 - The documentation no longer asks for an owner where every member may: running a workflow,
   and seeing and accepting shared projects.
 
 The server must have the access rule routes first.
+
+## `dreamlake-dash` 0.1.4 — Parallel jobs that write to one project
+
+- When several jobs write to the same Dash project at once, the server can refuse a write with
+  409 `OPERATION_CONFLICT`. It saved nothing. The recorder now sends the write again, for up to
+  a minute, instead of losing the run, metric or log. No code changes are needed.
 
 ## 0.71.1 — Slashes in upload paths
 
