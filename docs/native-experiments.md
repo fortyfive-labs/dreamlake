@@ -2,7 +2,8 @@
 
 
 Install the standalone recorder with `pip install dreamlake-dash` and import
-`Experiment`, `experiment`, `RUN` and `NativeConnection` from `dreamlake_dash`.
+`Experiment`, `experiment`, `RUN` and `NativeConnection` from `dreamlake.dash`
+(0.1.1 or later; `dreamlake_dash` is the same package).
 DreamLake 0.63.0+ re-exports the same implementation for existing imports.
 The standalone package needs only HTTPX, params-proto and Rich; image helpers
 are available through `dreamlake-dash[media]`. It does not depend on the
@@ -84,7 +85,7 @@ Torch and plotting helpers use the corresponding libraries already in your envir
 ### Local and hybrid recording
 
 ```python
-from dreamlake_dash import Experiment
+from dreamlake.dash import Experiment
 
 with Experiment(prefix="team/research/trial-1", root=".dreamlake/experiments") as run:
     run.metrics("train").log(step=0, loss=1.2)
@@ -131,7 +132,7 @@ accepts `checkpoints` in its file-directory create/update helpers.
 ### Run inside a DreamLake job
 
 ```python
-from dreamlake_dash import Experiment
+from dreamlake.dash import Experiment
 
 with Experiment() as run:
     run.params.set(seed=7)

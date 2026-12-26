@@ -1,6 +1,6 @@
 # Dash writer (managed Dash)
 
-The managed writer is also available as `from dreamlake_dash import dash_writer`
+The managed writer is also available as `from dreamlake.dash import dash_writer`
 after `pip install dreamlake-dash`. Existing `dreamlake.experiments` imports
 remain aliases. This historical managed backend remains distinct from native
 `Experiment` recording; extracting the package does not switch backends.

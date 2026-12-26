@@ -12,7 +12,7 @@ pip install dreamlake-dash
 ```
 
 ```python
-from dreamlake_dash import Experiment
+from dreamlake.dash import Experiment
 
 # Local recording: no account, server, upload or output capture.
 with Experiment(prefix="team/research/smoke", root="./runs").run as run:
@@ -25,7 +25,7 @@ with Experiment(prefix="team/research/smoke", root="./runs").run as run:
 Use the existing DreamLake CLI login for native recording:
 
 ```python
-from dreamlake_dash import Experiment, NativeConnection
+from dreamlake.dash import Experiment, NativeConnection
 
 connection = NativeConnection.from_login("team", "research")
 with Experiment(prefix="team/research/smoke", connection=connection).run as run:
@@ -49,13 +49,26 @@ the umbrella SDK. Its historical secure-store fallback remains available with
 `dreamlake-eval` owns test discovery, definitions and verdicts. Dash records
 measurements and artifacts; it does not discover tests or decide their outcomes.
 
+## The `dreamlake.dash` import
+
+This package installs two folders: `dreamlake_dash/`, with the code, and
+`dreamlake/dash/`, which makes `dreamlake.dash` the same package. It does not
+install `dreamlake/__init__.py`, because the `dreamlake` package owns that file.
+Without `dreamlake` installed, Python treats the folder as a namespace package.
+
+`dreamlake` 0.70.9 and older also work when both packages are in the same
+`site-packages`. If one of them is an editable install, use `dreamlake` 0.70.10
+or later. `python scripts/check_namespace_installs.py` tests these cases with
+real wheels.
+
 ## Compatibility
 
 Existing `from dreamlake import Experiment, RUN` and
 `from dreamlake.experiments import ...` continue to work in DreamLake 0.63.0+.
 The old private `dreamlake.experiments._native.*` paths alias the canonical
 modules too, preserving exception/enum identities and existing test patches.
-New code should import from `dreamlake_dash`. This package does not install an
+New code should import from `dreamlake.dash` (0.1.1 or later). `dreamlake_dash`
+is the same package and keeps working. This package does not install an
 `ml_dash` module or replace a separately installed historical `ml-dash` SDK.
 
 The default install needs only HTTPX, params-proto and Rich. Use

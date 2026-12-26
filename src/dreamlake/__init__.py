@@ -23,6 +23,11 @@ Usage:
     # Hybrid mode (local + remote): pass both url and root.
 """
 
+# Other distributions add subpackages here (dreamlake-dash adds `dreamlake.dash`).
+# This finds them when they are installed in another directory, such as an
+# editable checkout. Keep it before the other imports.
+__path__ = __import__("pkgutil").extend_path(__path__, __name__)
+
 from importlib.metadata import PackageNotFoundError
 from importlib.metadata import version as _dist_version
 
