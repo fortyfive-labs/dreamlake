@@ -8,7 +8,7 @@ from mjlab.managers.recorder_manager import RecorderTerm, RecorderTermCfg
 from mjlab.tasks.cartpole.cartpole_env_cfg import cartpole_balance_env_cfg
 
 
-def collect(dash, device="cpu"):
+def collect(run, device="cpu"):
     class CartPoleTracks(RecorderTerm):
         def __init__(self, cfg, env):
             super().__init__(cfg, env)
@@ -17,7 +17,7 @@ def collect(dash, device="cpu"):
 
         def state(self, i, **flags):
             cart = self._env.scene["cartpole"]
-            dash.tracks(f"world/{i}/episode/0/cartpole").append(
+            run.tracks(f"world/{i}/episode/0/cartpole").append(
                 _ts=self.steps[i] * self._env.step_dt,
                 position=cart.data.joint_pos[i].tolist(),
                 velocity=cart.data.joint_vel[i].tolist(), **flags)
@@ -29,7 +29,7 @@ def collect(dash, device="cpu"):
 
         def transition(self, i):
             env = self._env
-            dash.tracks(f"world/{i}/episode/0/action").append(
+            run.tracks(f"world/{i}/episode/0/action").append(
                 _ts=self.steps[i] * env.step_dt,
                 action=env.action_manager.action[i].tolist())
             self.steps[i] += 1
@@ -53,7 +53,7 @@ def collect(dash, device="cpu"):
     cfg.recorders["dash"] = RecorderTermCfg(func=CartPoleTracks)
     env = ManagerBasedRlEnv(cfg=cfg, device=device)
     try:
-        dash.params.set(task="cartpole_balance", mjlab=version("mjlab"),
+        run.params.set(task="cartpole_balance", mjlab=version("mjlab"),
                         mujoco=version("mujoco"), seed=0, dt_s=env.step_dt,
                         joints=list(env.scene["cartpole"].joint_names),
                         position_units=["m", "rad"], velocity_units=["m/s", "rad/s"],
@@ -63,9 +63,9 @@ def collect(dash, device="cpu"):
             env.step(torch.tensor([[0.1], [-0.1]], device=device))
     finally:
         env.close()
-    dash.tracks.flush()
+    run.tracks.flush()
 
 
 if __name__ == "__main__":
-    with Experiment(prefix="team/cartpole/mjlab", root="./.dash") as dash:
-        collect(dash)
+    with Experiment(prefix="team/cartpole/mjlab", root="./.dash").run as run:
+        collect(run)

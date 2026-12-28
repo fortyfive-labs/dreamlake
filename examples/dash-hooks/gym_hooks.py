@@ -6,10 +6,10 @@ from dreamlake.dash import Experiment
 
 
 class CartPoleTracks(gym.Wrapper):
-    def __init__(self, env, dash):
+    def __init__(self, env, run):
         super().__init__(env)
-        self.obs = dash.tracks("episode/observation")
-        self.actions = dash.tracks("episode/action")
+        self.obs = run.tracks("episode/observation")
+        self.actions = run.tracks("episode/action")
         self.dt = env.unwrapped.tau
 
     def reset(self, **kwargs):
@@ -30,20 +30,20 @@ class CartPoleTracks(gym.Wrapper):
         return observation, reward, terminated, truncated, info
 
 
-def collect(dash):
-    with CartPoleTracks(gym.make("CartPole-v1", max_episode_steps=12), dash) as env:
-        dash.params.set(task="CartPole-v1", gymnasium=version("gymnasium"),
+def collect(run):
+    with CartPoleTracks(gym.make("CartPole-v1", max_episode_steps=12), run) as env:
+        run.params.set(task="CartPole-v1", gymnasium=version("gymnasium"),
                         dt_s=env.dt, seed=0, capture="observations", horizon=12)
         obs, _ = env.reset(seed=0)
         while True:
             obs, _, terminated, truncated, _ = env.step(int(obs[2] > 0))
             if terminated or truncated:
                 break
-    dash.tracks.flush()
+    run.tracks.flush()
     return env.step_id
 
 
 if __name__ == "__main__":
-    with Experiment(prefix="team/cartpole/gym", root="./.dash") as dash:
-        n = collect(dash)
+    with Experiment(prefix="team/cartpole/gym", root="./.dash").run as run:
+        n = collect(run)
         print(n, "actions and", n + 1, "observations")

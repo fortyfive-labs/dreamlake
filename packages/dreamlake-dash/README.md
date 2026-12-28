@@ -15,7 +15,7 @@ pip install dreamlake-dash
 from dreamlake.dash import Experiment
 
 # Local recording: no account, server, upload or output capture.
-with Experiment(prefix="team/research/smoke", root="./runs") as run:
+with Experiment(prefix="team/research/smoke", root="./runs").run as run:
     run.params.set(seed=0, learning_rate=0.001)
     run.metrics("train").log(step=0, loss=0.25)
     run.log("Recorded one explicit measurement")
@@ -32,7 +32,7 @@ is installed, `python -m dreamlake login` works too. They all share one saved lo
 from dreamlake.dash import Experiment, NativeConnection
 
 connection = NativeConnection.from_login("team", "research")
-with Experiment(prefix="team/research/smoke", connection=connection) as run:
+with Experiment(prefix="team/research/smoke", connection=connection).run as run:
     run.metrics("eval").log(step=0, accuracy=0.95)
 ```
 

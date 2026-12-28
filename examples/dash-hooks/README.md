@@ -22,9 +22,9 @@ from dreamlake.dash import Experiment
 from gym_hooks import collect
 
 with Experiment(prefix="team/project/cartpole-01",
-                url="https://api.dreamlake.ai", root=None) as dash:
-    collect(dash)
-    print(dash.tracks("episode/action").read()["entries"][0])
+                url="https://api.dreamlake.ai", root=None).run as run:
+    collect(run)
+    print(run.tracks("episode/action").read()["entries"][0])
 ```
 
 ## Gymnasium
@@ -53,8 +53,8 @@ use those joint states. They do not constitute a complete physics checkpoint.
 
 ## Buffering
 
-`dash.tracks(topic).append(_ts=t, **fields)` uses Dash's existing buffer.
-`dash.tracks.flush()` drains it before readback. A second append at the
+`run.tracks(topic).append(_ts=t, **fields)` uses Dash's existing buffer.
+`run.tracks.flush()` drains it before readback. A second append at the
 same timestamp can merge fields. Use a new episode topic before restarting
 the clock. For large GPU batches, measure host transfer time before adding a
 chunk helper. This small CPU example copies each world separately.
