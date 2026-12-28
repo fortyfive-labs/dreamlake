@@ -13,6 +13,8 @@ Or set `DREAMLAKE_API_KEY` to an
 `dl` and Python share one login. See
 [Log in](https://github.com/fortyfive-labs/dreamlake/blob/main/docs/authentication.md#log-in).
 
+See [Gymnasium and mjlab](examples/dash-hooks/) for streaming observations, actions and joint states to Dash Tracks.
+
 For experiment recording alone, install `dreamlake-dash` and use
 `from dreamlake.dash import Experiment, RUN`. It works with or without this
 package (needs `dreamlake-dash` 0.1.1 or later). `dreamlake_dash` and the
@@ -246,10 +248,10 @@ See [examples/](examples/) for more complete examples.
 
 ## Dash writer
 
-`dreamlake.experiments.dash_writer(namespace, project)` logs a run to the project's built-in Dash service with DreamLake-minted 60 s tokens (refreshed automatically) and an `ml_dash`-style surface: `params.set`, `metrics(name).log/read`, `files(prefix).upload`, `log`, `set_status`. See [docs/dash-writer.md](docs/dash-writer.md).
+`dreamlake.dash.dash_writer(namespace, project)` logs a run to the project's built-in Dash service with DreamLake-minted 60 s tokens (refreshed automatically) and an `ml_dash`-style surface: `params.set`, `metrics(name).log/read`, `files(prefix).upload`, `log`, `set_status`. See [docs/dash-writer.md](docs/dash-writer.md).
 
 ```python
-from dreamlake.experiments import dash_writer
+from dreamlake.dash import dash_writer
 
 with dash_writer("team", "research", run_key="trial_1") as run:
     run.params.set(lr=3e-4)

@@ -5,7 +5,7 @@ after `pip install dreamlake-dash`. Existing `dreamlake.experiments` imports
 remain aliases. This historical managed backend remains distinct from native
 `Experiment` recording; extracting the package does not switch backends.
 
-`dreamlake.experiments.dash_writer(namespace, project)` logs a run to the project's
+`dreamlake.dash.dash_writer(namespace, project)` logs a run to the project's
 built-in Dash service. DreamLake stays the only identity: the writer asks
 dreamlake-server for a 60-second, project-scoped token
 (`POST /managed-experiments/ns/{ns}/projects/{p}/session` with `{"mode": "write"}`)
@@ -15,7 +15,7 @@ account is involved. For the DreamLake-native store use
 
 ```python
 from dreamlake import DreamLakeClient
-from dreamlake.experiments import dash_writer, DashWriterError
+from dreamlake.dash import dash_writer, DashWriterError
 
 client = DreamLakeClient(token="...")       # or the saved login / DREAMLAKE_API_KEY
 
