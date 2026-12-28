@@ -1,5 +1,4 @@
-# Native Experiments
-
+# Dash experiments
 
 Install the standalone recorder with `pip install dreamlake-dash` and import
 `Experiment`, `experiment`, `RUN` and `NativeConnection` from `dreamlake.dash`
