@@ -1,0 +1,363 @@
+"""Where events go. Sending never blocks the agents and never stops their work."""
+
+from __future__ import annotations
+
+import json
+import logging
+import os
+import queue
+import secrets
+import threading
+import time
+from pathlib import Path
+from typing import Any, Callable, Iterable, Protocol
+from urllib.parse import quote
+
+import httpx
+from websockets.sync.client import ClientConnection, connect
+
+from .images import Blob
+
+log = logging.getLogger("dreamlake.workflow")
+Event = dict[str, Any]
+MAX_BATCH = 200
+MAX_BYTES = 900_000
+SILENCE = 40.0  # the server says something every 15 s
+News = Callable[[Event], None]
+
+
+class WorkflowError(RuntimeError):
+    pass
+
+
+class Sink(Protocol):
+    url: str | None
+
+    def open(self, info: dict[str, Any]) -> None: ...
+    def blob(self, blob: Blob) -> None: ...
+    def events(self, events: list[Event]) -> None: ...
+    def close(self) -> None: ...
+
+
+class MemorySink:
+    """Keeps everything. For tests and notebooks."""
+
+    url = None
+
+    def __init__(self) -> None:
+        self.info: dict[str, Any] = {}
+        self.log: list[Event] = []
+        self.blobs: dict[str, Blob] = {}
+
+    def open(self, info: dict[str, Any]) -> None:
+        self.info = info
+
+    def blob(self, blob: Blob) -> None:
+        self.blobs[blob.ref] = blob
+
+    def events(self, events: list[Event]) -> None:
+        self.log.extend(events)
+
+    def close(self) -> None:
+        pass
+
+
+class FileSink:
+    """Records a session in a folder: session.json, events.jsonl and blobs/."""
+
+    url = None
+
+    def __init__(self, folder: str | os.PathLike) -> None:
+        self.folder = Path(folder)
+
+    def open(self, info: dict[str, Any]) -> None:
+        (self.folder / "blobs").mkdir(parents=True, exist_ok=True)
+        (self.folder / "session.json").write_text(json.dumps(info))
+        self._file = open(self.folder / "events.jsonl", "w", encoding="utf-8")
+
+    def blob(self, blob: Blob) -> None:
+        name = blob.ref.removeprefix("blob:") + "." + blob.mime.split("/")[1]
+        (self.folder / "blobs" / name).write_bytes(blob.data)
+
+    def events(self, events: list[Event]) -> None:
+        self._file.writelines(json.dumps(e, separators=(",", ":")) + "\n" for e in events)
+        self._file.flush()
+
+    def close(self) -> None:
+        self._file.close()
+
+
+class HttpSink:
+    """DreamLake. Uses DREAMLAKE_API_KEY and DREAMLAKE_REMOTE, else the `dl login`.
+
+    Events go over one WebSocket, and by POST while there is none. A batch keeps its `ref` on both ways, so
+    the server applies it once. What people do comes back on the same socket, or on the event stream.
+    """
+
+    RETRY = {408, 425, 429, 500, 502, 503, 504}
+
+    def __init__(self, namespace: str, *, remote: str | None = None, token: str | None = None,
+                 web: str | None = None, patience: float = 60.0) -> None:
+        from dreamlake._session import get_token_or_none, remote_url
+
+        self.remote = (remote or remote_url()).rstrip("/")
+        token = token or get_token_or_none(self.remote)
+        if not token:
+            raise WorkflowError("Not signed in. Run `dl login`, or set DREAMLAKE_API_KEY.")
+        self.namespace = namespace.removeprefix("@")
+        self.web = (web or os.environ.get("DREAMLAKE_WEB") or "https://dreamlake.ai").rstrip("/")
+        self.patience = patience
+        self.url: str | None = None
+        self._sent: set[str] = set()
+        self._socket: ClientConnection | None = None
+        self._waiting: tuple[str, queue.Queue[Event | None]] | None = None
+        self._closing = threading.Event()
+        self._news: News | None = None
+        self._client = httpx.Client(headers={"Authorization": f"Bearer {token}"}, timeout=20)
+
+    def _post(self, path: str, *, base: str | None = None, **kwargs: Any) -> httpx.Response:
+        """Retry what a retry can fix. Every call of the protocol is safe to repeat."""
+        deadline, wait = time.monotonic() + self.patience, 0.25
+        while True:
+            try:
+                reply = self._client.post((base or self.base) + path, **kwargs)
+                if reply.is_success:
+                    return reply
+                problem = f"{reply.status_code}: {reply.text[:300]}"
+                again = reply.status_code in self.RETRY
+            except httpx.TransportError as error:
+                problem, again = f"{type(error).__name__}: {error}", True
+            if not again or time.monotonic() + wait > deadline:
+                raise WorkflowError(f"DreamLake refused {(base or '') + path or '/'} ({problem})")
+            time.sleep(wait)
+            wait = min(wait * 2, 5)
+
+    def _get(self, path: str, **kwargs: Any) -> httpx.Response:
+        reply = self._client.get(self.base + path, **kwargs)
+        if not reply.is_success:
+            raise WorkflowError(f"DreamLake refused {path or '/'} ({reply.status_code}: {reply.text[:300]})")
+        return reply
+
+    def open(self, info: dict[str, Any]) -> None:
+        self.prepare(info)
+        self._post("", json={k: info[k] for k in ("session", "title", "description") if info.get(k)})
+        if info.get("project"):
+            self._file(info["project"])
+
+    def prepare(self, info: dict[str, Any]) -> None:
+        """Make the URL available before the background sender connects."""
+        name = quote(info["workflow"], safe="")
+        self.base = f"{self.remote}/namespaces/{quote(self.namespace, safe='')}/workflows/{name}/live"
+        self.session = info["session"]
+        self.url = f"{self.web}/{quote(self.namespace, safe='')}/workflows/{name}?session={self.session}"
+
+    def _file(self, project: str) -> None:
+        """Put the workflow in a Project, as "Add to project" does. One that is there already stays where it is."""
+        namespace, _, slug = project.removeprefix("@").rpartition("/")
+        if (namespace or self.namespace) != self.namespace:
+            raise WorkflowError(f"The Project must be in the namespace of the workflow, {self.namespace!r}, got {project!r}")
+        reply = self._client.get(self.base.removesuffix("/live"))
+        if not reply.is_success:
+            raise WorkflowError(f"DreamLake refused the workflow ({reply.status_code}: {reply.text[:300]})")
+        projects = f"{self.remote}/namespaces/{quote(self.namespace, safe='')}/projects/{quote(slug, safe='')}"
+        self._post("/resources", base=projects, json={"resourceType": "workflow", "resourceId": reply.json()["id"]})
+
+    def blob(self, blob: Blob) -> None:
+        if blob.ref in self._sent:
+            return
+        reply = self._post("/blobs", content=blob.data, headers={"Content-Type": blob.mime})
+        if reply.json().get("ref") != blob.ref:
+            raise WorkflowError("DreamLake stored a different image than the one sent")
+        self._sent.add(blob.ref)
+
+    def events(self, events: list[Event]) -> None:
+        ref = secrets.token_hex(12)
+        reply = self._send(ref, events)
+        if reply is None:
+            reply = self._post(f"/{self.session}/events", json={"ref": ref, "events": events}).json()
+        elif reply["type"] == "refused":
+            raise WorkflowError(f"DreamLake refused an update ({reply['message']})")
+        if self._news and (last := reply.get("seq")):  # a program does not get its own events, but a person may type in its texts
+            self._news({"type": "events", "events": [{**e, "seq": last - len(events) + i} for i, e in enumerate(events, 1)]})
+
+    def _send(self, ref: str, events: list[Event]) -> Event | None:
+        """The answer of the server, or None when the socket is gone and nobody knows."""
+        answer: queue.Queue[Event | None] = queue.Queue()
+        self._waiting = ref, answer  # before the look at the socket: its end wakes only who waits
+        socket = self._socket
+        try:
+            if socket is None:
+                return None
+            socket.send(json.dumps({"type": "events", "ref": ref, "events": events}))
+            return answer.get(timeout=SILENCE)
+        except Exception as error:
+            log.debug("The socket did not take a batch: %s", error)
+            return None
+        finally:
+            self._waiting = None
+
+    def listen(self, news: News) -> None:
+        """Keep a connection, and call `news` with a snapshot and then with every event."""
+        self._news = news
+        threading.Thread(target=self._listen, args=(news,), name="dreamlake-workflow-news", daemon=True).start()
+
+    def _listen(self, news: News) -> None:
+        wait = 0.25
+        while not self._closing.is_set():
+            began = time.monotonic()
+            for follow in (self._follow_socket, self._follow_stream):
+                try:
+                    follow(news)
+                    break
+                except Exception as error:
+                    if self._closing.is_set():
+                        return
+                    log.debug("%s ended: %s", follow.__name__, error)
+                    if time.monotonic() - began > 5:  # it did work: begin with the socket again
+                        break
+            wait = 0.25 if time.monotonic() - began > 5 else min(wait * 2, 5)
+            self._closing.wait(wait)
+
+    def _follow_socket(self, news: News) -> None:
+        path = f"{self.base}/{self.session}/socket"
+        reply = self._client.post(path + "/ticket").raise_for_status()
+        with connect("ws" + path.removeprefix("http"), max_size=None, open_timeout=10, close_timeout=2) as socket:
+            socket.send(json.dumps({"type": "hello", "ticket": reply.json()["ticket"], "as": "program"}))
+            try:
+                while not self._closing.is_set():
+                    message = json.loads(socket.recv(timeout=SILENCE))
+                    if message["type"] in ("ok", "refused"):
+                        if (waiting := self._waiting) and waiting[0] == message["ref"]:
+                            waiting[1].put(message)
+                    elif message["type"] in ("snapshot", "events"):
+                        news(message)
+                        self._socket = socket
+            finally:
+                self._socket = None
+                if waiting := self._waiting:
+                    waiting[1].put(None)
+
+    def _follow_stream(self, news: News) -> None:
+        until, kind = time.monotonic() + 300, ""  # then try the socket again
+        with self._client.stream("GET", f"{self.base}/{self.session}/stream", timeout=SILENCE) as reply:
+            reply.raise_for_status()
+            for line in reply.iter_lines():
+                if line.startswith("event: "):
+                    kind = line[7:]
+                elif line.startswith("data: "):
+                    data = json.loads(line[6:])
+                    news({"type": kind, "snapshot": data} if kind == "snapshot" else {"type": kind, **data})
+                if self._closing.is_set() or time.monotonic() > until:
+                    return
+
+    def close(self) -> None:
+        self._closing.set()
+        if socket := self._socket:
+            socket.close()
+        self._client.close()
+
+
+class Outbox:
+    """One sender thread: keeps order, batches, and reports trouble instead of raising it."""
+
+    def __init__(self, sink: Sink, interval: float = 0.05, *, start: Callable[[], None] | None = None) -> None:
+        self.sink, self.interval = sink, interval
+        self.error: Exception | None = None
+        self._queue: queue.Queue[Any] = queue.Queue()
+        self._thread = threading.Thread(target=self._run, args=(start,), name="dreamlake-workflow", daemon=True)
+        self._thread.start()
+
+    def put(self, item: Event | Blob) -> None:
+        self._queue.put(item)
+
+    def flush(self, timeout: float | None = 90) -> None:
+        done = threading.Event()
+        self._queue.put(done)
+        if not done.wait(timeout):
+            raise WorkflowError("Timed out while sending the last events")
+
+    def close(self, timeout: float = 5) -> None:
+        self._queue.put(None)
+        self._thread.join(timeout=timeout)
+        if self._thread.is_alive():
+            log.warning("The live canvas is still sending. Call flush() before close() to wait for delivery.")
+
+    def _send(self, events: list[Event]) -> None:
+        start = size = 0
+        for i, event in enumerate(events):
+            n = len(json.dumps(event).encode())
+            if i > start and (size + n > MAX_BYTES or i - start >= MAX_BATCH):
+                self._try(self.sink.events, events[start:i])
+                start, size = i, 0
+            size += n
+        if events[start:]:
+            self._try(self.sink.events, events[start:])
+
+    def _try(self, call: Any, arg: Any) -> None:
+        try:
+            call(arg)
+        except Exception as error:  # the canvas may be wrong; the work must go on
+            self.error = self.error or error
+            log.warning("The live canvas missed an update: %s", error)
+
+    def _run(self, start: Callable[[], None] | None) -> None:
+        if start:
+            self._try(lambda _: start(), None)
+        opened = self.error is None
+        stop = False
+        while not stop:
+            items = [self._queue.get()]
+            if self.interval and not isinstance(items[0], threading.Event):
+                time.sleep(self.interval)
+            while True:
+                try:
+                    items.append(self._queue.get_nowait())
+                except queue.Empty:
+                    break
+            pending: list[Event] = []
+            for item in items:
+                if not opened and isinstance(item, (dict, Blob)):
+                    continue
+                if isinstance(item, dict):
+                    pending.append(item)
+                    continue
+                if isinstance(item, Blob):
+                    # An image goes ahead of the events that show it.
+                    self._try(self.sink.blob, item)
+                    continue
+                self._try(self._send, pending)
+                pending = []
+                if item is None:
+                    stop = True
+                else:
+                    item.set()
+            self._try(self._send, pending)
+        self._try(lambda _: self.sink.close(), None)
+
+
+def replay(folder: str | os.PathLike, sink: Sink, *, speed: float = 1.0,
+           workflow: str | None = None, session: str | None = None) -> str | None:
+    """Play a FileSink recording into another sink. speed=0 sends it at once."""
+    root = Path(folder)
+    info = json.loads((root / "session.json").read_text())
+    info.update({k: v for k, v in (("workflow", workflow), ("session", session)) if v})
+    sink.open(info)
+    for file in sorted((root / "blobs").iterdir()):
+        kind = {".mp4": "video/mp4", ".gltf-binary": "model/gltf-binary"}.get(file.suffix, f"image/{file.suffix[1:]}")
+        sink.blob(Blob(file.read_bytes(), kind, 0, 0))
+    events: Iterable[Event] = map(json.loads, (root / "events.jsonl").read_text().splitlines())
+    last, batch = None, []
+    for event in events:
+        if speed and last is not None and event["at"] - last > 20:
+            sink.events(batch)
+            batch = []
+            time.sleep(min((event["at"] - last) / 1000 / speed, 5))
+        last = event["at"]
+        batch.append(event)
+        if len(batch) >= MAX_BATCH:
+            sink.events(batch)
+            batch = []
+    if batch:
+        sink.events(batch)
+    sink.close()
+    return sink.url

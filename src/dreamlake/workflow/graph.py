@@ -1,0 +1,633 @@
+"""The imperative graph: each call adds or changes one thing on the canvas."""
+
+from __future__ import annotations
+
+import math
+import re
+import secrets
+import threading
+import time
+from contextlib import contextmanager
+from typing import TYPE_CHECKING, Any, Iterable, Iterator, Literal, Mapping, Sequence, get_args
+
+from .images import Blob, encode, video
+from .people import Act, Handler, People, Stopped
+from .transport import HttpSink, Outbox, Sink, WorkflowError
+
+if TYPE_CHECKING:
+    from .source import Source
+
+Relation = Literal["spawned", "inherits", "input", "output", "depends", "reviews"]
+LinkKind = Literal["source", "dash", "artifact", "memo", "bundle", "scene", "thread", "repo", "url"]
+Role = Literal["input", "output"]
+State = Literal["idle", "queued", "running", "stalled", "ok", "error"]
+Point = tuple[float, float]
+LIMIT = 4000
+PROMPT = 32_000
+LINKS = 12
+BEAT = 5.0
+ALIVE = ("waiting", "working", "blocked")
+
+
+def _now() -> int:
+    return int(time.time() * 1000)
+
+
+def _text(value: Any, limit: int = LIMIT) -> str:
+    value = str(value)
+    return value if len(value) <= limit else value[: limit - 1] + "…"
+
+
+def _many(value: Any) -> list[Any]:
+    if value is None:
+        return []
+    return list(value) if isinstance(value, (list, tuple)) else [value]
+
+
+# As strict as the server, which refuses a whole batch of events for one bad address.
+
+def _web_address(ref: str) -> bool:
+    return len(ref) <= 2000 and ref.isprintable() and bool(re.fullmatch(r"(?i:https)://(?![^/?#]*@)[^\s\\/?#][^\s\\]*", ref))
+
+
+def _resource_ref(ref: str) -> bool:
+    found = re.fullmatch(r"@?[A-Za-z0-9][A-Za-z0-9._-]*/([^/#?\\]+)(?:#([^#\\]*))?", ref)
+    if not found or len(ref) > 1000 or not ref.isprintable():
+        return False
+    name, path = found[1], found[2] or ""
+    return bool(name.strip()) and name not in (".", "..") and not path.startswith("/") and not {".", ".."} & set(path.split("/"))
+
+
+def _with_link(links: list[dict[str, str]], kind: str, ref: str, label: str | None, role: str | None) -> list[dict[str, str]]:
+    """The links with one more. The same address again replaces the first one."""
+    ref = str(ref).strip()
+    if kind not in get_args(LinkKind):
+        raise ValueError(f"a link is one of {', '.join(get_args(LinkKind))}, got {kind!r}")
+    if role not in (None, *get_args(Role)):
+        raise ValueError(f"the role of a link is 'input' or 'output', got {role!r}")
+    web = kind in ("repo", "url")
+    if not (_web_address(ref) if web else _resource_ref(ref)):
+        raise ValueError(f"a {kind} link needs {'an https:// address' if web else 'namespace/name, with a path after # if there is one'}, got {ref!r}")
+    link = {"kind": kind, "ref": ref, **({"label": _text(label)} if label else {}), **({"role": role} if role else {})}
+    known = [i for i, old in enumerate(links) if (old["kind"], old["ref"]) == (kind, ref)]
+    if known:
+        return [link if i == known[0] else old for i, old in enumerate(links)]
+    if len(links) >= LINKS:
+        raise ValueError(f"at most {LINKS} links")
+    return [*links, link]
+
+
+# Marks. Points are fractions of the image, (0, 0) top left, (1, 1) bottom right.
+
+def _spot(node: Node | None, spot: Sequence[float] | None) -> list[float] | None:
+    return [min(1.0, max(0.0, float(v))) for v in spot] if node and spot is not None else None
+
+
+def _mark(kind: str, points: Iterable[Sequence[float]], label, color, score) -> dict[str, Any]:
+    clean = [[round(min(max(float(x), 0.0), 1.0), 5), round(min(max(float(y), 0.0), 1.0), 5)] for x, y in points]
+    mark: dict[str, Any] = {"kind": kind, "points": clean}
+    for key, value in (("label", label), ("color", color), ("score", score)):
+        if value is not None:
+            mark[key] = value
+    return mark
+
+
+def point(at: Point, label: str | None = None, *, color: int | None = None, score: float | None = None):
+    return _mark("point", [at], label, color, score)
+
+
+def box(top_left: Point, bottom_right: Point, label: str | None = None, *, color: int | None = None,
+        score: float | None = None):
+    return _mark("box", [top_left, bottom_right], label, color, score)
+
+
+def polygon(points: Iterable[Point], label: str | None = None, *, color: int | None = None,
+            score: float | None = None):
+    return _mark("polygon", points, label, color, score)
+
+
+def line(points: Iterable[Point], label: str | None = None, *, color: int | None = None,
+         score: float | None = None):
+    return _mark("line", points, label, color, score)
+
+
+class Node:
+    """Anything on the canvas. Pass it to other calls to connect things."""
+
+    def __init__(self, session: Session, id: str) -> None:
+        self.session, self.id = session, id
+        self._frame = -1
+        session._things[id] = self
+        self._links: list[dict[str, str]] = []
+
+    def update(self, **fields: Any) -> Node:
+        self.session._emit("node", id=self.id, set=fields)
+        return self
+
+    # What the node reports while it works. The canvas shows this below the node.
+
+    def progress(self, value: float | None = None, text: str | None = None) -> Node:
+        """How far the work is, 0..1, with a short text such as "12 of 40 photos". Without a value it works,
+        and nobody knows for how long."""
+        if value is not None and not 0 <= value <= 1:
+            raise ValueError(f"progress is 0..1, got {value}")
+        return self.update(progress={**({"value": float(value)} if value is not None else {}), **({"text": _text(text)} if text else {})})
+
+    def log(self, *lines: Any) -> None:
+        """Append to the log. The canvas shows the last three lines, the detail panel shows more."""
+        text = [_text(part) for line in lines for part in str(line).splitlines() if part.strip()]
+        for i in range(0, len(text), 100):
+            self.session._emit("log", id=self.id, lines=text[i:i + 100])
+
+    def push(self, image: Any = None, *, step: int | None = None, text: str | None = None, **values: float) -> None:
+        """One update: a picture, named numbers, a short text, or all of them.
+
+            render.push(picture, step=300, psnr=24.1)
+        """
+        self._frame = self._frame + 1 if step is None else int(step)
+        numbers = {k: float(v) for k, v in values.items()}
+        if any(not math.isfinite(v) for v in numbers.values()):
+            raise ValueError(f"the numbers of an update must be finite, got {numbers}")
+        update = {"image": self.session._image(image) if image is not None else None, "values": numbers or None,
+                  "text": _text(text) if text else None}
+        update = {k: v for k, v in update.items() if v is not None}
+        if not update:
+            raise ValueError("an update needs an image, a number or a text")
+        self.session._emit("frame", id=self.id, step=self._frame, **update)
+
+    def dash(self, *charts: Mapping[str, Any] | str) -> Node:
+        """What the detail panel shows: charts in the manner of a `.dashrc`, or the YAML text of one."""
+        found: list[Any] = []
+        for chart in charts:
+            if isinstance(chart, str):
+                import yaml
+
+                chart = yaml.safe_load(chart) or {}
+            found += chart["charts"] if "charts" in chart else [chart]
+        return self.update(dash={"charts": [{k: v.id if isinstance(v, Node) else v for k, v in c.items()} for c in found]})
+
+    def link(self, kind: LinkKind, ref: str, *, label: str | None = None, role: Role | None = None) -> Node:
+        """Where a person sees more of this: the Dash of a run, the Source of the photos, a memo, a web page.
+
+            trainer.link("dash", "acme/cup-policy", role="output")
+            photos.link("source", "acme/dataset#visit-1/")
+
+        `ref` is `namespace/name`, with a path after `#`. For `repo` and `url` it is an `https:` address.
+        A link gives nobody access to the resource."""
+        self._links = _with_link(self._links, kind, ref, label, role)
+        return self.update(links=self._links)
+
+    def remove(self) -> None:
+        self.session._emit("remove", id=self.id)
+
+    def __repr__(self) -> str:
+        return f"<{type(self).__name__} {self.id}>"
+
+
+class Edge:
+    def __init__(self, session: Session, id: str) -> None:
+        self.session, self.id = session, id
+
+    def state(self, state: State | None) -> None:
+        """Say what passes here now. None gives the choice back to the canvas."""
+        self.session._emit("edge", id=self.id, set={"state": state})
+
+    def remove(self) -> None:
+        self.session._emit("remove", id=self.id)
+
+
+class Agent(Node):
+    def __init__(self, session: Session, id: str, name: str) -> None:
+        super().__init__(session, id)
+        self.name = name
+        self.status = "waiting"
+        self._plan: list[dict[str, Any]] = []
+        self._step = -1
+        self._begun = False
+        self._prompt: dict[str, str] = {}
+
+    # What it is about to do, and what it does now.
+
+    def intent(self, text: str) -> Agent:
+        return self.update(intent=_text(text))  # type: ignore[return-value]
+
+    def prompt(self, summary: str, *, detail: str | None = None, raw: str | None = None) -> Agent:
+        """What this agent was told: one or two lines, then paragraphs and lists in Markdown, then the exact prompt."""
+        given = {"summary": _text(summary), "detail": detail and _text(detail, PROMPT), "raw": raw and _text(raw, PROMPT)}
+        self._prompt = {k: v for k, v in given.items() if v}
+        return self.update(prompt=self._prompt)  # type: ignore[return-value]
+
+    def plan(self, steps: Iterable[str]) -> Agent:
+        """Set the future actions. Steps already finished stay in front."""
+        done = [s for s in self._plan if s["status"] in ("done", "skipped")]
+        self._plan = done + [{"text": _text(s), "status": "todo"} for s in steps]
+        return self.update(plan=self._plan)  # type: ignore[return-value]
+
+    def act(self, text: str, *, skill: str | None = None, focus: Node | None = None,
+            spot: tuple[float, float] | None = None) -> Agent:
+        """Show the current action. If the plan has this step, the plan moves to it.
+
+        `focus` is the node the agent looks at, and `spot` the place on its picture (0..1 from the top left)."""
+        action = {"text": _text(text), "at": _now()}
+        if skill:
+            action["skill"] = skill
+        again = {"end": None, "error": None} if self.status in ("done", "error") else {}
+        self.status = "working"
+        if not self._begun:
+            self._begun = True
+            self.update(start=action["at"])
+        fields: dict[str, Any] = {"status": "working", "action": action, "focus": focus.id if focus else None,
+                                  "spot": _spot(focus, spot), **again}
+        texts = [s["text"] for s in self._plan if s["status"] in ("todo", "doing")]
+        if action["text"] in texts:
+            found = False
+            plan = []
+            for step in self._plan:
+                step = dict(step)
+                if step["status"] in ("todo", "doing"):
+                    if not found and step["text"] == action["text"]:
+                        step.update(status="doing", start=action["at"])
+                        found = True
+                    elif step["status"] == "doing":
+                        step.update(status="done", end=action["at"])
+                    elif not found:
+                        step["status"] = "skipped"
+                plan.append(step)
+            self._plan = fields["plan"] = plan
+        return self.update(**fields)  # type: ignore[return-value]
+
+    @contextmanager
+    def doing(self, text: str, *, skill: str | None = None, focus: Node | None = None,
+              spot: tuple[float, float] | None = None) -> Iterator[Agent]:
+        """One step. People can pause and stop the session before each one, see `Session.checkpoint`."""
+        self.session.checkpoint()
+        self.act(text, skill=skill, focus=focus, spot=spot)
+        yield self
+        for step in self._plan:
+            if step["status"] == "doing":
+                self._plan = [dict(s, status="done", end=_now()) if s["status"] == "doing" else s for s in self._plan]
+                self.update(plan=self._plan, action=None)
+                return
+        self.update(action=None)
+
+    def look(self, node: Node | None, spot: tuple[float, float] | None = None) -> Agent:
+        return self.update(focus=node.id if node else None, spot=_spot(node, spot))  # type: ignore[return-value]
+
+    def tell(self, other: Agent, text: str) -> None:
+        self.session._emit("message", id=self.session._id("msg"), text=_text(text), **{"from": self.id, "to": other.id})
+
+    # What people say to it.
+
+    def inbox(self, timeout: float | None = None, *verbs: str) -> Iterator[Act]:
+        """Messages of people to this agent: `for message in agent.inbox(): print(message.by, message.text)`.
+
+        It waits for the next one, and ends after `timeout` seconds without any. `timeout=0` gives only
+        those that wait already. Reading a message shows it as seen; `message.done("…")` answers it.
+
+            for act in agent.inbox(0, "message", "prompt", "retry"):   # other acts on this agent, too
+                again(act.prompt.get("raw") or act.text)"""
+        return self.session._people.inbox(self.id, timeout, verbs or ("message",))
+
+    def ask(self, question: str, *, timeout: float | None = None) -> Act | None:
+        """Ask the people at the canvas, and wait for approve, reject or a message.
+
+            answer = planner.ask("Use the left gripper?")
+            if answer.approved: ...      # answer.text is what the person wrote
+
+        None when nobody answers within `timeout` seconds."""
+        return self.session._people.ask(self, _text(question), timeout)
+
+    def residual(self, value: float, *, step: int | None = None, target: float | None = None,
+                 label: str | None = None) -> None:
+        """Report an error that should go to zero. The canvas shows it on a log scale."""
+        value = float(value)
+        if not math.isfinite(value) or value < 0:
+            raise ValueError(f"a residual must be finite and not negative, got {value}")
+        self._step = self._step + 1 if step is None else int(step)
+        extra = {k: v for k, v in (("target", target), ("label", label)) if v is not None}
+        self.session._emit("residual", id=self.id, step=self._step, value=value, **extra)
+
+    # Other agents.
+
+    def spawn(self, name: str, *, intent: str | None = None, input: Any = None, inherits: bool = False,
+              **fields: Any) -> Agent:
+        """Start a child agent. `inherits` says that it also takes over this agent's context."""
+        child = self.session.agent(name, intent=intent, input=input, **fields)
+        self.session.connect(self, child, "inherits" if inherits else "spawned")
+        return child
+
+    # What it makes. Each call adds one output node.
+
+    def output(self, view: str, *, title: str | None = None, sources: Any = None, **fields: Any) -> Node:
+        node = self.session._node("out", kind="output", view=view, title=title, **fields)
+        self.session.connect(self, node, "output")
+        for source in _many(sources):
+            self.session.connect(source, node, "depends")
+        return node
+
+    def image(self, image: Any, *, title: str | None = None, caption: str | None = None, **kw: Any) -> Node:
+        return self.output("image", title=title, images=[self.session._image(image, caption)], **kw)
+
+    def marks(self, image: Any, marks: Sequence[dict], *, title: str | None = None, **kw: Any) -> Node:
+        return self.output("marks", title=title, images=[self.session._image(image)], marks=list(marks), **kw)
+
+    def segments(self, image: Any, segments: Sequence[dict], *, title: str | None = None, **kw: Any) -> Node:
+        colored = [dict(s, color=s.get("color", i)) for i, s in enumerate(segments)]
+        return self.output("segments", title=title, images=[self.session._image(image)], marks=colored, **kw)
+
+    def selection(self, images: Sequence[Any], selected: Sequence[int], *, title: str | None = None, **kw: Any) -> Node:
+        return self.output("selection", title=title, images=[self.session._image(i) for i in images],
+                           selected=[int(i) for i in selected], **kw)
+
+    def compare(self, before: Any, after: Any, *, title: str | None = None,
+                captions: tuple[str, str] = ("Reference", "Result"), **kw: Any) -> Node:
+        pair = [self.session._image(before, captions[0]), self.session._image(after, captions[1])]
+        return self.output("compare", title=title, images=pair, **kw)
+
+    def space(self, *, layers: Sequence[dict] = (), cameras: Sequence[dict] = (), objects: Sequence[dict] = (),
+              title: str | None = None, into: Node | None = None, **kw: Any) -> Node:
+        """A 3D scene, from the parts that `wf.layer`, `wf.camera` and `wf.item` make.
+
+        `into` is an earlier space: it then shows these parts instead, for a scene that grows."""
+        if into:
+            return into.update(**self.session._space(layers, cameras, objects), **({"title": title} if title else {}))
+        return self.output("space", title=title, **self.session._space(layers, cameras, objects), **kw)
+
+    def live(self, title: str, *, show: Literal["latest", "film", "wipe", "stack", "values"] = "latest", **kw: Any) -> Node:
+        """An output that changes while the agent works. Add to it with `push`.
+
+            render = agent.live("Render", show="film")
+            for step in range(0, 3000, 300):
+                render.push(draw(step), step=step, psnr=score(step))
+
+        `show` is how it looks at first: the newest picture, a film strip, the first against
+        the newest, a stack, or only the numbers. A person can change it on the canvas."""
+        return self.output("live", title=title, show=show, **kw)
+
+    def data(self, values: Mapping[str, Any], *, title: str | None = None, **kw: Any) -> Node:
+        plain = {str(k): v if v is None or isinstance(v, (bool, int, str)) else round(float(v), 6)
+                 for k, v in values.items()}
+        return self.output("data", title=title, data=plain, **kw)
+
+    # How it ends.
+
+    def _set(self, status: str, **fields: Any) -> None:
+        self.status = status
+        self.update(status=status, **fields)
+
+    def blocked(self, reason: str) -> None:
+        self._set("blocked", action={"text": _text(reason), "at": _now()})
+
+    def done(self) -> None:
+        now = _now()
+        self._plan = [dict(s, status="skipped") if s["status"] == "todo" else dict(s, status="done", end=now)
+                      if s["status"] == "doing" else s for s in self._plan]
+        self._set("done", end=now, action=None, focus=None, spot=None, plan=self._plan)
+
+    def fail(self, error: Any) -> None:
+        self._set("error", end=_now(), action=None, focus=None, spot=None, error=_text(error))
+
+    def __enter__(self) -> Agent:
+        return self
+
+    def __exit__(self, kind: Any, error: BaseException | None, _trace: Any) -> None:
+        if error is not None:
+            self.fail(str(error) if isinstance(error, Stopped) else f"{type(error).__name__}: {error}")
+        elif self.status not in ("done", "error"):
+            self.done()
+
+
+class Session:
+    def __init__(self, workflow: str, sink: Sink, *, title: str | None = None, description: str | None = None,
+                 id: str | None = None, project: str | None = None) -> None:
+        if not re.fullmatch(r"[a-z0-9][a-z0-9._-]{0,63}", workflow):
+            raise ValueError("workflow name: lower-case letters, digits, '.', '_' and '-', at most 64")
+        self.workflow = workflow
+        self.id = id or "live_" + secrets.token_hex(8)
+        self.sink = sink
+        self._lock = threading.Lock()
+        self._count = 0
+        self._agents: list[Agent] = []
+        self._links: list[dict[str, str]] = []
+        self._blobs: set[str] = set()
+        self._closed = threading.Event()
+        self._things: dict[str, Node] = {}
+        self._people = People(self)
+        self._requests: list[str] = []  # acts that this session answers with its end
+        if not re.fullmatch(r"live_[a-z0-9]{8,40}", self.id):
+            raise ValueError("invalid live session id")
+        info = {"workflow": workflow, "session": self.id, "title": title or workflow,
+                **({"description": description} if description else {}), **({"project": project} if project else {})}
+
+        def start():
+            sink.open(info)
+            if listen := getattr(sink, "listen", None):
+                listen(self._people.news)
+
+        # Explicit Project filing and local file errors must be reported at the call.
+        if isinstance(sink, HttpSink) and not project:
+            sink.prepare(info)
+            self._outbox = Outbox(sink, start=start)
+        else:
+            sink.open(info)
+            self._outbox = Outbox(sink)
+            if listen := getattr(sink, "listen", None):
+                listen(self._people.news)
+        threading.Thread(target=self._beat, name="dreamlake-workflow-beat", daemon=True).start()
+
+    @property
+    def url(self) -> str | None:
+        return self.sink.url
+
+    def _id(self, prefix: str) -> str:
+        with self._lock:
+            self._count += 1
+            return f"{prefix}-{self._count}"
+
+    def _emit(self, op: str, **fields: Any) -> None:
+        if self._closed.is_set():
+            raise WorkflowError("this session is closed")
+        self._outbox.put({"op": op, "at": _now(), **fields})
+
+    def _find(self, id: str) -> Node:
+        return self._things.get(id) or Node(self, id)
+
+    def _ack(self, id: str, state: str, text: str | None = None) -> None:
+        if not self._closed.is_set():
+            self._emit("ack", id=id, state=state, **({"text": _text(text)} if text else {}))
+
+    # What people do on the canvas. Pause and stop work at each `with agent.doing(…)`. A step that takes long
+    # calls `checkpoint` by itself.
+
+    def on(self, verb: str, handler: Handler | None = None) -> Any:
+        """Call `handler(act)` when a person does this: "prompt", "message", "stop", "retry", "attach", …
+
+            @session.on("prompt")
+            def changed(act):
+                act.node.act(f"Start again, {act.by} changed the prompt")
+                restart(act.fields["prompt"])
+
+        The canvas shows the act as done when the handler returns, with the text that it returns, and as
+        refused when it raises. Handlers run one after the other, in a thread of their own."""
+        if handler is None:
+            return lambda function: self.on(verb, function) or function
+        self._people.on(verb, handler)
+
+    @property
+    def paused(self) -> bool:
+        """Whether a person paused the session. `checkpoint` is the simple way to follow that."""
+        for act in list(self._people._flow):
+            act.seen()
+        return self._people.paused
+
+    def checkpoint(self) -> None:
+        """Call this between steps. It waits while a person has paused the session, and raises `wf.Stopped`
+        when a person stopped it. Otherwise it returns at once."""
+        self._people.checkpoint()
+
+    def inbox(self, timeout: float | None = None, *verbs: str) -> Iterator[Act]:
+        """Messages to the whole session. See `Agent.inbox`."""
+        return self._people.inbox(None, timeout, verbs or ("message",))
+
+    def _space(self, layers: Sequence[dict], cameras: Sequence[dict], objects: Sequence[dict]) -> dict[str, Any]:
+        images, stations = [], []
+        for camera in cameras:
+            camera = dict(camera)
+            if "image" in camera:
+                images.append(self._image(camera["image"], camera.get("name")))
+                camera["image"] = len(images) - 1
+            stations.append(camera)
+        clouds = [dict(layer, src=self._blob(layer["src"])) for layer in layers]
+        return {"images": images or None, "space": {"layers": clouds, "cameras": stations, "objects": list(objects)}}
+
+    def _image(self, source: Any, caption: str | None = None) -> dict[str, Any]:
+        blob = source if isinstance(source, Blob) else encode(source)
+        self._blob(blob)
+        return blob.image(caption)
+
+    def _blob(self, blob: Blob) -> str:
+        if blob.ref not in self._blobs:
+            self._blobs.add(blob.ref)
+            self._outbox.put(blob)
+        return blob.ref
+
+    def _node(self, prefix: str, **fields: Any) -> Node:
+        node = Node(self, self._id(prefix))
+        node.update(at=_now(), **{k: v for k, v in fields.items() if v is not None})
+        return node
+
+    def _video(self, source: Any) -> dict[str, Any]:
+        blob, seconds = video(source)
+        self._blob(blob)
+        return {"src": blob.ref, "width": blob.width, "height": blob.height, "seconds": round(seconds, 3)}
+
+    def link(self, kind: LinkKind, ref: str, *, label: str | None = None, role: Role | None = None) -> None:
+        """A link of the whole session. The canvas shows it next to its controls. See `Node.link`."""
+        self._links = _with_link(self._links, kind, ref, label, role)
+        self._emit("session", links=self._links)
+
+    def request(self, text: str, *, images: Any = None, videos: Any = None) -> Node:
+        """What a person asked for, as the search bar of the canvas sends it."""
+        return self._node("request", kind="request", text=_text(text), images=[self._image(i) for i in _many(images)] or None,
+                          videos=[self._video(v) for v in _many(videos)] or None)
+
+    def input(self, title: str, *, images: Any = None, videos: Any = None, text: str | None = None, phase: str | None = None) -> Node:
+        return self._node("in", kind="input", title=title, text=text, phase=phase,
+                          images=[self._image(i) for i in _many(images)] or None,
+                          videos=[self._video(v) for v in _many(videos)] or None)
+
+    def source(self, name: str, path: str = "") -> Source:
+        """A DreamLake Source, or a folder in it, as an input.
+
+            dataset = session.source("acme/samples", path="day-1/")
+            mapper = session.agent("Mapper", input=dataset)
+            for file in dataset.files(): ...          # file.path, file.size
+            with dataset.open("poses.json") as f: ...
+            dataset.download("data/")
+
+        The files are read with your own login. It raises when you cannot read the Source."""
+        from .source import Source, check_name
+
+        source = Source(self, self._id("source"), check_name(name), path)
+        if isinstance(self.sink, HttpSink):
+            source._open()
+        source.update(kind="source", source=source.name, at=_now(), **({"path": path.lstrip("/")} if path.strip("/") else {}))
+        return source
+
+    def search(self, query: str, images: Sequence[Any] = (), selected: Sequence[int] = (), *,
+               title: str | None = None) -> Node:
+        return self._node("search", kind="search", query=_text(query), title=title,
+                          images=[self._image(i) for i in images], selected=[int(i) for i in selected])
+
+    def agent(self, name: str, *, intent: str | None = None, input: Any = None, text: str | None = None,
+              skills: Sequence[str] | None = None, model: str | None = None, phase: str | None = None) -> Agent:
+        """Add an agent. `input` is a node or a list of nodes and images; nodes become connections."""
+        agent = Agent(self, self._id("agent"), name)
+        sources = _many(input)
+        images = [self._image(i) for i in sources if not isinstance(i, Node)]
+        given = {k: v for k, v in (("text", text and _text(text)), ("images", images)) if v}
+        fields = {"intent": intent and _text(intent), "input": given or None, "model": model, "phase": phase,
+                  "skills": list(skills) if skills else None}
+        agent.update(kind="agent", title=name, status="waiting", at=_now(),
+                     **{k: v for k, v in fields.items() if v})
+        with self._lock:
+            self._agents.append(agent)
+        for source in sources:
+            if isinstance(source, Node):
+                self.connect(source, agent, "input")
+        return agent
+
+    def connect(self, source: Node, target: Node, relation: Relation, label: str | None = None, *,
+                cable: str | None = None, state: State | None = None) -> Edge:
+        """Connect two nodes. Connections with the same `cable` run as one ribbon. Without a `state`, the
+        canvas takes it from the two ends."""
+        edge = Edge(self, self._id("edge"))
+        extra = {k: v for k, v in (("label", label), ("cable", cable), ("state", state)) if v}
+        self._emit("edge", id=edge.id, set={
+            "from": source.id, "to": target.id, "rel": relation, "at": _now(), **extra})
+        return edge
+
+    def _beat(self) -> None:
+        while not self._closed.wait(BEAT):
+            with self._lock:
+                ids = [a.id for a in self._agents if a.status in ALIVE]
+            if ids and not self._closed.is_set():
+                self._outbox.put({"op": "beat", "at": _now(), "ids": ids})
+
+    def flush(self) -> None:
+        """Wait until the canvas has everything. Raises the first delivery problem, if any."""
+        self._outbox.flush()
+        if self._outbox.error:
+            raise WorkflowError(str(self._outbox.error)) from self._outbox.error
+
+    def close(self, status: str = "completed") -> None:
+        if self._closed.is_set():
+            return
+        for id in self._requests:
+            self._ack(id, *(("done",) if status == "completed" else ("refused", "stopped" if status == "killed" else "failed")))
+        self._emit("session", status=status)
+        self._closed.set()
+        self._people.close()
+        self._outbox.close()
+
+    def __enter__(self) -> Session:
+        return self
+
+    def __exit__(self, kind: Any, error: BaseException | None, _trace: Any) -> None:
+        if error is None:
+            self.close()
+        else:
+            self.close("killed" if isinstance(error, (KeyboardInterrupt, Stopped)) else "error")
+
+
+def session(workflow: str, *, namespace: str | None = None, title: str | None = None,
+            description: str | None = None, id: str | None = None, sink: Sink | None = None,
+            project: str | None = None) -> Session:
+    """Open a live session and start streaming to it. `session.url` is the canvas.
+
+    `project` files the workflow in a Project of the same namespace: its slug, or `namespace/slug`."""
+    if sink is None:
+        if namespace is None:
+            raise ValueError("give the namespace that owns the workflow, for example namespace='acme'")
+        sink = HttpSink(namespace)
+    return Session(workflow, sink, title=title, description=description, id=id, project=project)
