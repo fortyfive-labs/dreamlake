@@ -15,7 +15,8 @@ import os
 import dreamlake.workflow as wf
 
 widths = [800, 480, 640]
-with wf.session("tool-check-widths", namespace=os.environ["DREAMLAKE_NAMESPACE"]) as run:
+namespace = os.environ["DREAMLAKE_NAMESPACE"]
+with wf.session("tool-check-widths", namespace=namespace) as run:
     print(run.url)
     with run.agent("Check image widths") as agent:
         agent.prompt(
