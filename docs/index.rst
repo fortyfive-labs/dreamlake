@@ -31,6 +31,7 @@ line run ``curl -fsSL https://dl.dreamlake.ai/install.sh | bash``. To log in, se
    tracks
    native-experiments
    experiment-workflow
+   workflow
    dash-writer
    files
    cli
