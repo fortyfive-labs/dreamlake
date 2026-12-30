@@ -38,6 +38,19 @@ def run(body):
     return sink
 
 
+def test_agent_stages():
+    with wf.Session("demo", sink := wf.MemorySink()) as run:
+        for invalid in ("", "   ", "x" * 81, 42):
+            with pytest.raises(ValueError, match="stage_of"):
+                run.agent("Invalid", stage_of=invalid)
+        run.agent("Read", stage_of=" Release manager ")
+        run.agent("Check", stage_of="Release manager")
+        run.agent("Translate")
+    agents = [e["set"] for e in sink.log if e["op"] == "node" and e["set"].get("kind") == "agent"]
+    assert [a.get("stageOf") for a in agents] == ["Release manager", "Release manager", None]
+    assert "stageOf" not in agents[-1]
+
+
 def test_graph_grows_from_calls():
     image = np.zeros((40, 60, 3), np.uint8)
 

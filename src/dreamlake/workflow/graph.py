@@ -560,14 +560,22 @@ class Session:
                           images=[self._image(i) for i in images], selected=[int(i) for i in selected])
 
     def agent(self, name: str, *, intent: str | None = None, input: Any = None, text: str | None = None,
-              skills: Sequence[str] | None = None, model: str | None = None, phase: str | None = None) -> Agent:
-        """Add an agent. `input` is a node or a list of nodes and images; nodes become connections."""
+              skills: Sequence[str] | None = None, model: str | None = None, phase: str | None = None,
+              stage_of: str | None = None) -> Agent:
+        """Add an agent. `input` is a node or a list of nodes and images; nodes become connections.
+
+        Give successive objectives of one stateful agent the same stage_of name.
+        """
+        if stage_of is not None:
+            if not isinstance(stage_of, str) or not 1 <= len(stage_of.strip()) <= 80:
+                raise ValueError("stage_of must be a session name of 1 to 80 characters")
+            stage_of = stage_of.strip()
         agent = Agent(self, self._id("agent"), name)
         sources = _many(input)
         images = [self._image(i) for i in sources if not isinstance(i, Node)]
         given = {k: v for k, v in (("text", text and _text(text)), ("images", images)) if v}
         fields = {"intent": intent and _text(intent), "input": given or None, "model": model, "phase": phase,
-                  "skills": list(skills) if skills else None}
+                  "skills": list(skills) if skills else None, "stageOf": stage_of}
         agent.update(kind="agent", title=name, status="waiting", at=_now(),
                      **{k: v for k, v in fields.items() if v})
         with self._lock:

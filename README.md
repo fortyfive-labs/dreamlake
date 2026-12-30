@@ -42,14 +42,14 @@ A simple and flexible SDK for ML experiment tracking and data storage.
 <td>
 
 ```shell
-uv add dreamlake@0.74.0
+uv add dreamlake@0.75.0
 ```
 
 </td>
 <td>
 
 ```shell
-pip install dreamlake==0.74.0
+pip install dreamlake==0.75.0
 ```
 
 </td>
