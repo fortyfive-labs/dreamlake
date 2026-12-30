@@ -1,5 +1,9 @@
 # Release notes
 
+## 0.74.0 — Live workflows
+
+Use `dreamlake.workflow` to stream agents and results to a live canvas, answer requests or replay a recording. The CLI can also preview local sessions with the redacting swarm readers.
+
 ## 0.73.1 — Neutral examples
 
 - Neutral example names in an error message and the guides.
