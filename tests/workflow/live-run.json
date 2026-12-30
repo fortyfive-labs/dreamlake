@@ -1,8 +1,10 @@
 [
-  {"op":"node","at":1700000000000,"id":"agent-1","set":{"kind":"agent","title":"Planner","status":"working"}},
+  {"op":"node","at":1700000000000,"id":"agent-1","set":{"kind":"agent","title":"Planner","stageOf":"Release manager","status":"working"}},
   {"op":"node","at":1700000000001,"id":"out-2","set":{"kind":"output","title":"Score","view":"live"}},
   {"op":"edge","at":1700000000002,"id":"edge-3","set":{"from":"agent-1","to":"out-2","rel":"output"}},
   {"op":"frame","at":1700000000003,"id":"out-2","step":1,"values":{"score":0.9}},
   {"op":"node","at":1700000000004,"id":"agent-1","set":{"status":"done"}},
-  {"op":"session","at":1700000000005,"status":"completed"}
+  {"op":"node","at":1700000000005,"id":"agent-4","set":{"kind":"agent","title":"Check score","stageOf":"Release manager","status":"working"}},
+  {"op":"node","at":1700000000006,"id":"agent-4","set":{"status":"done"}},
+  {"op":"session","at":1700000000007,"status":"completed"}
 ]

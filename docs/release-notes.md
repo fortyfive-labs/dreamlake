@@ -1,5 +1,9 @@
 # Release notes
 
+## 0.75.0 — Stages of one session
+
+Use `run.agent(..., stage_of="Release manager")` for each objective of an agent that keeps context across streams.
+
 ## 0.74.0 — Live workflows
 
 Use `dreamlake.workflow` to stream agents and results to a live canvas, answer requests or replay a recording. The CLI can also preview local sessions with the redacting swarm readers.

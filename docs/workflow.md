@@ -35,6 +35,22 @@ Open the printed URL. Select **Width check**. The table shows three
 images checked and one below the limit. The agent and session finish
 when their blocks end. A second run creates a new session.
 
+## Stages of one session
+
+From 0.75.0, declare known stages in order before work starts. In an open
+session `run`, give each stage its own input and the same session name.
+
+```python
+changes = run.input("Merged changes")
+tests = run.input("Test runs")
+read = run.agent("Read changes", stage_of="Release manager", input=changes)
+check = run.agent("Check tests", stage_of="Release manager", input=tests)
+```
+
+Use a name of 1 to 80 characters after trimming. The canvas groups the
+objectives in a dashed block. Your program carries the context between calls.
+Omit `stage_of` for independent calls.
+
 ## Report work
 
 | Call | Effect |
