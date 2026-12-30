@@ -16,8 +16,10 @@ _INCLUDES = ("cover", "facets")
 
 
 class ArtifactError(Exception):
-    def __init__(self, status: int, code: str):
-        super().__init__(code)
+    """``code`` is stable; ``str(error)`` is the server's sentence when it sent one."""
+
+    def __init__(self, status: int, code: str, message: str | None = None):
+        super().__init__(message or code)
         self.status = status
         self.code = code
 
@@ -45,8 +47,11 @@ class Artifacts:
         except ValueError:
             raise ArtifactError(response.status_code, "INVALID_ARTIFACT_RESPONSE") from None
         if not response.is_success:
-            code = body.get("error") if isinstance(body, dict) else None
-            raise ArtifactError(response.status_code, code if isinstance(code, str) else "ARTIFACT_REQUEST_FAILED")
+            error = body.get("error") if isinstance(body, dict) else None
+            code = body.get("code") if isinstance(body, dict) else None
+            if isinstance(code, str) and isinstance(error, str):
+                raise ArtifactError(response.status_code, code, error)
+            raise ArtifactError(response.status_code, error if isinstance(error, str) else "ARTIFACT_REQUEST_FAILED")
         if not isinstance(body, dict):
             raise ArtifactError(response.status_code, "INVALID_ARTIFACT_RESPONSE")
         return body
@@ -203,3 +208,47 @@ class Artifacts:
         if result.get("shareLatestOnly") is not enabled:
             raise ArtifactError(502, "INVALID_ARTIFACT_RESPONSE")
         return result
+
+    def bundle_access(self, namespace: str, artifact: str) -> dict[str, Any]:
+        """The private bundles the latest version lists, and who may read them.
+
+        Returns ``{"bundles": [...], "grants": [...]}``. Sharing an artifact
+        does not share its private bundles: a reader needs their own access to
+        the bundle, or one of these grants.
+        """
+        return self._request(namespace, artifact, suffix="/bundle-grants")
+
+    def grant_bundle_access(self, namespace: str, artifact: str, *,
+                            user: str | None = None, team: str | None = None,
+                            bundles: dict[str, list[str] | None] | None = None) -> list[dict[str, Any]]:
+        """Let one person or one team read private bundles, only through this artifact.
+
+        Name exactly one of ``user`` (a username) and ``team``
+        (``"organization/team"``). ``bundles`` maps a listed alias to entry
+        names, or to None for all entries listed under it; omitted, it covers
+        every private bundle the artifact lists. Granting again replaces the
+        entries of that bundle. Returns the saved grants.
+        """
+        if (user is None) == (team is None):
+            raise ValueError("name exactly one user or one team")
+        if team is not None and not re.fullmatch(r"@?[A-Za-z0-9][\w.-]*/[A-Za-z0-9][\w.-]*", team):
+            raise ValueError("team must be organization/team, such as my-org/labelers")
+        if bundles is not None and (not bundles or any(entries is not None and not entries for entries in bundles.values())):
+            raise ValueError("bundles needs at least one alias; use None for all entries of a bundle")
+        body: dict[str, Any] = {"user": user} if user is not None else {"team": team}
+        if bundles is not None:
+            body["bundles"] = [{"alias": alias} if entries is None else {"alias": alias, "entries": list(entries)}
+                               for alias, entries in bundles.items()]
+        grants = self._request(namespace, artifact, method="POST", suffix="/bundle-grants", body=body).get("grants")
+        if not isinstance(grants, list):
+            raise ArtifactError(502, "INVALID_ARTIFACT_RESPONSE")
+        return grants
+
+    def revoke_bundle_access(self, namespace: str, artifact: str, grant_id: str) -> None:
+        """End one grant, by its ``id`` from :meth:`bundle_access`.
+
+        New file links stop at once; links already given out work for up to 15 minutes.
+        """
+        if not isinstance(grant_id, str) or not re.fullmatch(r"[a-f0-9]{64}", grant_id):
+            raise ValueError("grant_id must be the id of a grant from bundle_access")
+        self._request(namespace, artifact, method="DELETE", suffix=f"/bundle-grants/{grant_id}")
