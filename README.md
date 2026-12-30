@@ -42,14 +42,14 @@ A simple and flexible SDK for ML experiment tracking and data storage.
 <td>
 
 ```shell
-uv add dreamlake@0.73.1
+uv add dreamlake@0.74.0
 ```
 
 </td>
 <td>
 
 ```shell
-pip install dreamlake==0.73.1
+pip install dreamlake==0.74.0
 ```
 
 </td>
@@ -458,3 +458,26 @@ retained artifact is gone, yank the incomplete version and release the next one.
 The build job holds no publishing credential, so the bytes exist before any
 credential is in play, and the workflow refuses a `dist/` holding anything
 other than exactly this version's wheel and sdist.
+
+## Live workflows
+
+Install with `pip install -U dreamlake`. Sign in with `dl login` or set
+`DREAMLAKE_API_KEY`. Change the namespace to one you can write to.
+
+```python
+import dreamlake.workflow as wf
+
+with wf.session("demo", namespace="acme") as run:
+    agent = run.agent("Planner", intent="Check the score")
+    agent.act("Measure")
+    agent.data({"score": 0.9})
+    agent.done()
+    print(run.url)
+```
+
+The sender retries in the background. Call `run.flush()` before leaving the
+block if delivery is required. It raises `wf.WorkflowError` on a missed update.
+For offline work pass `sink=wf.FileSink(folder)` instead of a namespace.
+Use `wf.replay(folder, wf.HttpSink("acme"))` to send it later.
+Use `wf.serve("demo", handler, namespace="acme")` to handle requests from the
+canvas. One program calls `handler(run, request)` for each request.
