@@ -1,11 +1,10 @@
 """Who can open a bundle, or single entries of it.
 
-A bundle without entry settings has one audience for everything. The first entry
-setting gives each entry its own, for good; entries without one are private.
+An entry is the same as its bundle until it has its own setting.
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Iterable
 from urllib.parse import quote
 
@@ -41,8 +40,8 @@ class BundleAccess:
     """The settings of a bundle.
 
     ``entries`` maps each entry of the latest version to who can open it.
-    ``entry_scoped`` says whether entries have their own settings or follow the
-    bundle. ``warnings`` has the server's sentences about results that are easy
+    ``own`` has only the entries with their own setting; the others are the same
+    as the bundle. ``entry_scoped`` says whether any entry has one. ``warnings`` has the server's sentences about results that are easy
     to miss, such as files that stay closed because a private entry uses them;
     the server sends the first 100 of ``warning_count``.
     """
@@ -52,6 +51,7 @@ class BundleAccess:
     entries: dict[str, str]
     warnings: tuple[str, ...]
     warning_count: int
+    own: dict[str, str] = field(default_factory=dict)
 
 
 def _choice(visibility: str) -> str:
@@ -88,15 +88,16 @@ def _request(client: DreamLakeClient, namespace: str, bundle: str, body: dict[st
 
 def _parse(raw: dict[str, Any]) -> BundleAccess:
     scoped = raw.get("entryScoped") is True
-    own = raw.get("entryVisibility") if isinstance(raw.get("entryVisibility"), dict) else {}
+    own = raw.get("entryVisibility") if scoped and isinstance(raw.get("entryVisibility"), dict) else {}
     names = [e["name"] for e in raw["entries"] if isinstance(e, dict) and isinstance(e.get("name"), str)]
     warnings = tuple(w["message"] for w in raw.get("accessWarnings") or []
                      if isinstance(w, dict) and isinstance(w.get("message"), str))
     count = raw.get("accessWarningCount")
     return BundleAccess(
         visibility=raw["visibility"], entry_scoped=scoped,
-        entries={n: own.get(n, "private") if scoped else raw["visibility"] for n in names},
+        entries={n: own.get(n, raw["visibility"]) for n in names},
         warnings=warnings, warning_count=count if type(count) is int else len(warnings),
+        own=dict(own),
     )
 
 
@@ -111,15 +112,18 @@ def set_bundle(client: DreamLakeClient, namespace: str, bundle: str, visibility:
     return _parse(raw)
 
 
-def set_entries(client: DreamLakeClient, namespace: str, bundle: str, entries: dict[str, str],
+def set_entries(client: DreamLakeClient, namespace: str, bundle: str, entries: dict[str, str | None],
                 revoke_guest_link: bool) -> BundleAccess:
     if not isinstance(entries, dict) or not entries:
         raise ValueError("entries must map at least one entry name to a visibility")
     for visibility in entries.values():
-        _choice(visibility)
+        if visibility is not None:
+            _choice(visibility)
     # Refuse a wrong name before anything changes, not halfway through the parts.
-    known = _parse(_request(client, namespace, bundle)).entries
-    missing = [name for name in entries if name not in known]
+    # A setting of an entry that is only in older versions can be taken back.
+    now = _parse(_request(client, namespace, bundle))
+    missing = [name for name, value in entries.items()
+               if name not in now.entries and not (value is None and name in now.own)]
     if missing:
         raise ValueError("not in the latest version: " + ", ".join(map(str, missing[:5])))
     items, changed, raw = list(entries.items()), [], {}

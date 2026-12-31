@@ -336,20 +336,20 @@ class Bundles:
     def set_visibility(self, namespace: str, bundle: str, visibility: str) -> BundleAccess:
         """Make the bundle ``"public"``, ``"unlisted"`` or ``"private"``.
 
-        Entries follow it until the first entry setting. After that, this
-        changes only the bundle's overview.
+        Entries without their own setting change with it, in every version. So
+        check ``visibility(...)`` before you open a private bundle.
         """
         return bundle_visibility.set_bundle(self.client, namespace, bundle, visibility)
 
-    def set_entry_visibility(self, namespace: str, bundle: str, entries: dict[str, str], *,
+    def set_entry_visibility(self, namespace: str, bundle: str, entries: dict[str, str | None], *,
                              revoke_guest_link: bool = False) -> BundleAccess:
         """Set who can open single entries, such as ``{"pile-1": "public"}``.
 
-        The first call makes every entry you do not name private, and entries
-        added later start private. This cannot be undone: the entries never
-        follow the bundle again. Settings apply to every version. A file that a
-        private entry uses stays closed for others, even when an open entry
-        lists it; read ``warnings`` of the result.
+        ``None`` makes an entry the same as its bundle again, which is the
+        default; entries you do not name keep what they have. Settings apply to
+        every version. While any entry has its own setting, other people open
+        entries one by one. A file that a private entry uses stays closed for
+        others, even when an open entry lists it; read ``warnings`` of the result.
 
         A bundle with a guest link is refused, because that link opens
         everything; ``revoke_guest_link=True`` ends the link first. Large

@@ -11,10 +11,13 @@ print(access.visibility, access.entries)
 # The whole bundle.
 bundles.set_visibility("example", "piles", "unlisted")
 
-# Every entry on its own.
-access = bundles.set_entry_visibility("example", "piles", dict.fromkeys(access.entries, "unlisted"))
+# One entry. The others stay the same as the bundle.
+access = bundles.set_entry_visibility("example", "piles", {"pile-1": "public"})
 for warning in access.warnings:
     print(warning)
+
+# Make it the same as the bundle again.
+bundles.set_entry_visibility("example", "piles", {"pile-1": None})
 ```
 
 | Setting | Who can open it |
@@ -22,18 +25,24 @@ for warning in access.warnings:
 | `"public"` | Anyone, and it appears in search |
 | `"unlisted"` | Anyone who has the address |
 | `"private"` | Members of the namespace |
+| `None`, for an entry | Whoever can open the bundle. This is the default |
 
 Any member of the namespace can change these settings. They apply to all versions.
 
 ## Settings for single entries
 
-At first, every entry follows its bundle. The first `set_entry_visibility` call
-changes that:
+An entry is the same as its bundle until you give it its own setting. `access.own`
+lists the entries that have one.
 
-- Every entry you do not name becomes private. Entries added later start private too.
-- This cannot be undone. You can change each setting, but the entries never follow
-  the bundle again, and the bundle can no longer have a guest link.
-- `set_visibility` then changes only the bundle's overview.
+- Set one of 100 unlisted piles to `"public"`, and the other 99 stay unlisted. A pile
+  you add later is unlisted too.
+- `set_visibility` changes every entry without its own setting. Opening a private bundle
+  opens them all, so look at `access.own` first.
+- While any entry has its own setting, other people open the entries one by one, and the
+  bundle can't have a guest link. Both come back when `access.own` is empty:
+  `set_entry_visibility("example", "piles", dict.fromkeys(access.own))`.
+- Settings belong to the entry name. If a new version takes a private entry away, its
+  new entries start private, because one may be the same entry renamed.
 
 A file that a private entry uses stays closed for other people, even when an open
 entry lists it too. For example, 100 piles share one towel file. If all 100 are

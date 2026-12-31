@@ -28,8 +28,9 @@ class Server:
             self.patches.append(body)
             self.visibility = body.get('visibility', self.visibility)
             if 'entryVisibility' in body and not self.old:
-                self.settings = {**(self.settings or {}), **body['entryVisibility']}
-        partly = self.settings is not None and len(self.settings) < len(self.names)
+                merged = {**(self.settings or {}), **body['entryVisibility']}
+                self.settings = {n: v for n, v in merged.items() if v is not None} or None
+        partly = 'public' in (self.settings or {}).values()
         return httpx.Response(200, json={
             'name': 'piles', 'visibility': self.visibility, 'entries': [{'name': n} for n in self.names],
             'entryScoped': self.settings is not None, 'entryVisibility': self.settings or {},
@@ -42,15 +43,27 @@ def test_exported():
         assert name in dreamlake.__all__ and name in dreamlake.api.__all__
 
 
-def test_entries_follow_the_bundle_until_the_first_setting():
+def test_an_entry_is_the_same_as_the_bundle_until_it_has_its_own_setting():
     s = Server(3)
     assert s.bundles.set_visibility('@example', 'piles', 'unlisted').entries == dict.fromkeys(s.names, 'unlisted')
     result = s.bundles.set_entry_visibility('example', 'piles', {'pile-1': 'public'})
     assert s.patches == [{'visibility': 'unlisted'}, {'entryVisibility': {'pile-1': 'public'}}]
     assert result.entry_scoped and result.visibility == 'unlisted'
-    assert result.entries == {'pile-0': 'private', 'pile-1': 'public', 'pile-2': 'private'}
+    assert result.entries == {'pile-0': 'unlisted', 'pile-1': 'public', 'pile-2': 'unlisted'}
+    assert result.own == {'pile-1': 'public'}
     assert result.warnings == ('Files stay closed.',) and result.warning_count == 1
     assert s.bundles.visibility('example', 'piles') == result
+    back = s.bundles.set_entry_visibility('example', 'piles', {'pile-1': None})
+    assert s.patches[-1] == {'entryVisibility': {'pile-1': None}}
+    assert not back.entry_scoped and back.own == {} and back.entries == dict.fromkeys(s.names, 'unlisted')
+
+
+def test_a_setting_of_an_entry_that_is_gone_can_be_taken_back():
+    s = Server(1)
+    s.settings = {'removed': 'private'}
+    with pytest.raises(ValueError):
+        s.bundles.set_entry_visibility('example', 'piles', {'removed': 'public'})
+    assert s.bundles.set_entry_visibility('example', 'piles', {'removed': None}).own == {}
 
 
 def test_large_bundles_are_sent_in_parts():
