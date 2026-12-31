@@ -26,6 +26,7 @@ from .fields import (
     GIT_HELPERS,
     HELP,
     SECRET,
+    SHELL_DIRS,
     SMART_QUOTES,
     field_mask,
     is_pair,
@@ -102,6 +103,7 @@ _LEX = re.compile("(?P<help>" + HELP.pattern + r""") |
     (?P<break>[;|&()\n]) | (?P<space>[ \t\r]++|\\\n)
   | (?P<diff>^[+-](?=[a-zA-Z_][\w.]*+[ \t]*+[:=(?]))
   | (?i:<your[ _-]\w+>)
+  | (?P<pattern>\{\(\?i\)[^{}\r\n]*+\})  # a braced expect pattern is one word
   | (?P<comment>(?<!\S)\#[^\n]*+)
   | (?P<single>'(?:[^'\\]++|\\[\s\S])*+'?)
   | (?P<double>"(?:[^"\\]++|\\[\s\S])*+"?)
@@ -258,6 +260,10 @@ def _shell(words: Iterator[tuple[str, str]], depth: int) -> list[str]:
             out.append(raw)
             continue
         previous, last_word = last_word, word
+        if not pending and word == "private" and _OPTION.fullmatch(previous):
+            last_word = ""  # An option value cannot introduce the next switch.
+            out.append(raw)
+            continue
         if depth and not pending and raw.startswith("#"):
             # Quotes in a shell comment cannot absorb the next command.
             out.append("#" + scrub(raw[1:], depth - 1))
@@ -275,6 +281,10 @@ def _shell(words: Iterator[tuple[str, str]], depth: int) -> list[str]:
             positional -= 1
             if not positional and not placeholder(word):
                 raw = SECRET
+            out.append(raw)
+            continue
+        if not pending and word in SHELL_DIRS:
+            last_word = ""
             out.append(raw)
             continue
         if raw.startswith("-") and not pending and re.fullmatch(r"[\w.][\w.-]*", previous) and sensitive(previous):
@@ -297,6 +307,10 @@ def _shell(words: Iterator[tuple[str, str]], depth: int) -> list[str]:
                     if not placeholder(word[switch.end():]):
                         raw = word[:switch.end()] + SECRET
                     pending = ""
+                out.append(raw)
+                continue
+            if program == "set" and pending.lower() == "password" and raw == "field":
+                pending = ""
                 out.append(raw)
                 continue
             if program == "set" and pending.lower() == "token" and word in ("limit", "count", "limits", "counts"):
@@ -331,16 +345,16 @@ def _shell(words: Iterator[tuple[str, str]], depth: int) -> list[str]:
             continue
         if prompt and word.lstrip("{") not in ("send", "send_user", ""):
             prompt = False
-        if word.endswith((":", "：")) and sensitive(word[:-1]):
+        if word.rstrip("}").endswith((":", "：")) and sensitive(word.rstrip("}")[:-1]):
             prompt = True
         if expect and not word.startswith("-"):
-            prompt = sensitive(word) or "assword" in word
+            prompt = sensitive(word) or "assword" in word.lower()
             expect = False
         assignment = _ASSIGN.match(raw)
         if assignment and assignment.end() < len(raw) and raw[assignment.end()] not in "{[<":
             name = assignment[1]
             env = name == "KEY" or (name == "key" and out[-1:] != ["("] and not raw.startswith("key=lambda"))
-            private = sensitive(name, word.partition("=")[2], option=env)
+            private = name not in SHELL_DIRS and sensitive(name, word.partition("=")[2], option=env)
             # The shell lexer splits calls at "(". Defer possible references
             # to the assignment parser, which can see the entire expression.
             start = assignment.end()
@@ -507,6 +521,8 @@ def _pairs(text: str) -> str:
         name, separator = match[2], match[3]
         start = match.end()
         limit = following.start() if following else len(text)
+        if name in SHELL_DIRS and text[max(0, match.start()-2):match.start()].endswith(("$", "${")):
+            continue  # A colon after a shell expansion can separate PATH entries.
         nearby = bool(_VERIFY.search(text, max(0, start - 80), start + 80))
         if name.lower() != "key" and not sensitive(name, verification=nearby):
             continue
@@ -611,6 +627,14 @@ def _pairs(text: str) -> str:
             continue
         if name == "key" and quoted and sensitive(value):
             continue
+        # A shell assignment can name a relative directory. In a connection
+        # string the same uppercase spelling is a password field.
+        if name in SHELL_DIRS and match[0] == name + "=" and not value.startswith("{"):
+            before = text[max(0, match.start()-256):match.start()].rstrip(" \t")
+            previous = before[:-1].rsplit(";", 1)[-1].lstrip()
+            after_field = before.endswith(";") and "=" in previous and not previous.startswith(("export ", "env "))
+            if not after_field and not re.match(r";[ \t]*+[\w ]++=", text[end:end+64]):
+                continue
         if not sensitive(name, value, option=option, verification=nearby):
             continue
         quote = text[start] if quoted and not header else ""

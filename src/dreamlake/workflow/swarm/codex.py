@@ -88,7 +88,7 @@ def _root(session: Path) -> Path:
 
 
 class CodexReader(Reader):
-    kind, program, version = "codex", "Codex", 11
+    kind, program, version = "codex", "Codex", 12
 
     def __init__(self, session: Path, redact: Any, **more: Any) -> None:
         super().__init__(session, redact, **more)
@@ -100,7 +100,10 @@ class CodexReader(Reader):
         self.state.setdefault("aimed", {})
         if self.calls:
             self.state.setdefault("collab", {})
+            self.state.setdefault("cell_waits", {})
             self.state.setdefault("declined", {})
+            self.state.setdefault("wrappers", {})
+            self.state.setdefault("bindings", {})
 
     @staticmethod
     def find(session: str) -> Path:
@@ -185,7 +188,14 @@ class CodexReader(Reader):
         # batch before Reader sorts it, without revising earlier live reads.
         facts = list(self._batch())
         starts = {f["id"]: f["start"] for f in facts if f["t"] in ("call", "call_result") and "start" in f}
+        # A replay should never show a guess that this same read resolved.
+        active = {key for group in self.state.get("wrappers", {}).values()
+                  for wrapper in group.values() for key in wrapper["commands"]}
         for f in facts:
+            if f["t"] in ("call", "call_result") and f["id"] in self.state["cell_waits"]:
+                continue
+            if f["t"] == "preview" and f["id"] not in active:
+                continue
             if f["t"] == "agent" and digest(self.state["agents"][f["id"]]["path"]) in self.state.get("encrypted_paths", {}):
                 f["encrypted_task"] = _TASK
             if f["t"] == "call":
@@ -208,7 +218,9 @@ class CodexReader(Reader):
                     yield from self._facts(agent, millis(row.get("timestamp")), row["type"], payload)
 
     def _wanted(self, raw: bytes) -> bool:
-        return any(kind in raw[:260] for kind in _KINDS) or (self.calls is not None and (b'"item_started"' in raw[:260] or b'"function_call_output"' in raw[:260]))
+        head = raw[:260]
+        return any(kind in head for kind in _KINDS) or (self.calls is not None and any(
+            kind in head for kind in (b'"item_started"', b'"function_call_output"', b'"custom_tool_call_output"')))
 
     def _own(self, agent: str, file: Path, ordinal: int | None, row: dict[str, Any]) -> bool:
         """Use the fork boundary when present. Parent and child may start in the same second."""
@@ -222,10 +234,61 @@ class CodexReader(Reader):
             since[agent] = 0
         return not since[agent]
 
+    def _preview(self, agent: str, at: int, row: Fact) -> Iterator[Fact]:
+        """Only command literals are previewable. Never execute or expand JavaScript."""
+        group = self.state["wrappers"].setdefault(agent, {})
+        wrapper = digest(row.get("call_id") or row.get("id") or str(at))
+        if wrapper in group:
+            return
+        commands: list[str] = []
+        group[wrapper] = {"commands": commands}
+        raw = row.get("input") or ""
+        for index, match in enumerate(_CMD.finditer(raw)):
+            command = next(g for g in match.groups() if g is not None)
+            key = digest(f"{agent}/preview/{wrapper}/{index}")
+            commands.append(key)
+            yield {"t": "preview", "agent": agent, "id": key, "at": at, "start": at,
+                   "status": "working", "tool": "command", "args": {},
+                   "title": "Preview · " + does(command)}
+        commands.reverse()
+
+    def _discard(self, agent: str, at: int, wrapper: str | None = None) -> Iterator[Fact]:
+        group = self.state["wrappers"].get(agent, {})
+        for key in [wrapper] if wrapper else list(group):
+            closed = group.pop(key, None)
+            if closed:
+                for preview in closed["commands"]:
+                    yield {"t": "discard", "at": at, "id": preview}
+
+    def _bind(self, agent: str, row: Fact, key: str) -> str:
+        """Reuse only a preview's node ID. All fields, even fallback times, come from the item."""
+        group = self.state["wrappers"].get(agent, {})
+        item = row["item"]
+        parent = (item.get("parent_call_id") or row.get("parent_call_id") or item.get("wrapper_id")
+                  or row.get("wrapper_id") or row.get("call_id") or item.get("call_id"))
+        if parent:
+            wrapper = group.get(digest(parent))
+        elif item.get("id") and digest(item["id"]) in group:
+            wrapper = group[digest(item["id"])]
+        else:
+            wrapper = next(iter(group.values())) if len(group) == 1 else None
+        if wrapper and wrapper["commands"]:
+            preview = wrapper["commands"].pop()
+            self.state["bindings"][key] = preview
+            return preview
+        return key
+
     def _facts(self, agent: str, at: int, kind: str, row: dict[str, Any]) -> Iterator[Fact]:
         if not self.state["begun"]:
             self.state["begun"] = at
         what = row.get("type")
+        if self.calls:
+            if what in ("custom_tool_call_output", "function_call_output"):
+                wrapper = row.get("call_id") or row.get("id")
+                if wrapper or what == "custom_tool_call_output" and len(self.state["wrappers"].get(agent, {})) == 1:
+                    yield from self._discard(agent, at, digest(wrapper) if wrapper else None)
+            elif what in ("task_started", "task_complete", "turn_aborted"):
+                yield from self._discard(agent, at)
         if what == "function_call":
             args = row["arguments"] = _arguments(row)
             # Thread metadata can be the only link to the helper, especially
@@ -248,6 +311,7 @@ class CodexReader(Reader):
                 yield {"t": "aim", "at": at, "agent": agent, "model": clean(self.redact, row["model"])}
         elif what == "task_started":
             if agent == MAIN:
+                self.state.pop("answer", None)
                 self.state.pop("request_forms", None)
                 attribution = row.get("turn_attribution") or {}
                 self.state["trigger"] = attribution.get("turn_trigger")
@@ -259,31 +323,31 @@ class CodexReader(Reader):
             yield self._interruption(agent, at, row["reason"])
         elif what in ("task_complete", "turn_aborted"):
             if agent == MAIN:
+                if what == "task_complete":
+                    yield from self._answer(at, row.get("last_agent_message") or "")
                 yield {"t": "turn", "at": at, "state": "end"}
                 return
             report = row.get("last_agent_message") or ""
             yield {"t": "stop", "at": at, "agent": agent, "to": self.state["agents"][agent]["parent"], "status": "completed" if what == "task_complete" else "aborted",
                    "text": self.redact.report(report), "media": media(report), "uses": uses(report)}
         elif what in ("item_started", "item_completed"):
+            if self.capture and what == "item_completed":
+                yield from self.capture({"payload": row}, at)
             if self.calls:
                 yield from self._tool(agent, at, row)
             if what == "item_started":
                 return
             yield from self._item(agent, at, row.get("item") or {})
+        elif agent == MAIN and self.calls and what == "message" and row.get("role") == "assistant":
+            self._draft(row)
         elif agent == MAIN and (what == "user_message" or what == "message" and row.get("role") == "user"):
             yield from self._request(at, row)
         elif what == "custom_tool_call":
             raw = row.get("input") or ""
-            found = _CMD.search(raw)
             if self.calls and row.get("name") == "exec":
-                # Also recognize a literal command passed through a stored exec wrapper.
-                wrapper = re.search(r"""eval\(load\([^)]+\)\)\(([`'"])(.*?)\1""", raw, re.DOTALL)
-                command = wrapper[2] if wrapper else next((g for g in found.groups() if g is not None), "") if found else ""
-                if command and (found or any(p.search(command) for p, _ in self.calls.udfs)):
-                    command = re.sub(r"\\(.)", lambda m: {"n": "\n"}.get(m[1], m[1]), command)
-                    yield self.calls.begin(agent, row.get("call_id") or str(at), at, "command", does(command), {}, command)
-
-            if found:
+                yield from self._preview(agent, at, row)
+                return
+            if found := _CMD.search(raw):
                 self.state["aimed"].setdefault(agent, True)  # what it says after its work began is not its task
                 command = next(g for g in found.groups() if g is not None)
                 yield {"t": "step", "at": at, "agent": agent, "text": does(re.sub(r"\\(.)", lambda m: {"n": "\n"}.get(m[1], m[1]), command))}
@@ -294,6 +358,17 @@ class CodexReader(Reader):
                 yield self.calls.begin(agent, row.get("call_id") or str(at), at, "command", does(body), args, body)
         elif what == "function_call" and row.get("name") in ("send_message", "followup_task"):
             yield from self._send(agent, at, row)
+
+    def _cell_wait(self, key: str, name: str, args: Fact, item: Fact, at: int) -> Iterator[Fact]:
+        """The request or the receipt alone may identify the cell being awaited."""
+        if name.rsplit(".", 1)[-1] != "wait" or ("cell_id" not in args and "cell_id" not in item):
+            return
+        assert self.calls
+        self.state["cell_waits"][key] = True
+        pending = self.calls.pending.pop(key, None)
+        collaboration = self.state["collab"].pop(key, None)
+        if pending or collaboration:
+            yield {"t": "discard", "id": key, "at": at, "cell_wait": True}
 
     def _collaboration(self, agent: str, at: int, row: Fact) -> Iterator[Fact]:
         calls = self.calls
@@ -329,7 +404,10 @@ class CodexReader(Reader):
                 yield {"t": "call_result", "at": at, "id": key, "output": excerpt(clean(self.redact, row.get("output", "")))}
             return
 
-        name = item.get("name") or item.get("tool")
+        name = item.get("name") or item.get("tool") or ""
+        yield from self._cell_wait(key, name, item.get("arguments") or {}, item, at)
+        if key in self.state["cell_waits"]:
+            return
         if item.get("type") == "SubAgentActivity":
             # A later notification of a child's completion isn't a call.
             name = {"started": "spawn_agent", "interacted": "send_message", "closed": "close_agent"}.get(item.get("kind"))
@@ -417,10 +495,20 @@ class CodexReader(Reader):
             who = "Started by a script"
         yield {"t": "person", "at": at, "id": self._request_id(f"{at}{raw}"), "who": who, "place": "typed", "text": text}
 
+    def _draft(self, item: Fact) -> None:
+        if item.get("phase") in ("final_answer", "final"):
+            content = item.get("content") or []
+            text = content if isinstance(content, str) else "\n".join(
+                part.get("text", "") for part in content if isinstance(part, dict))
+            if text:
+                self.state["answer"] = self.redact(text, recorded=True, verbatim=True)
+
     def _item(self, agent: str, at: int, item: dict[str, Any]) -> Iterator[Fact]:
         what = item.get("type")
         if what == "UserMessage" and agent == MAIN:
             yield from self._request(at, item)
+        elif what == "AgentMessage" and agent == MAIN and self.calls:
+            self._draft(item)
         elif what == "AgentMessage" and agent != MAIN and agent not in self.state["aimed"]:
             text = self.redact.report("\n".join(c.get("text", "") for c in item.get("content") or []))
             self.state["aimed"][agent] = True
@@ -456,7 +544,8 @@ class CodexReader(Reader):
         what = item.get("type")
         id = item.get("id") or item.get("call_id") or str(at)
         key = digest(f"{agent}/{id}")
-        fact = calls.pending.get(key)
+        binding = self.state["bindings"].get(key, key)
+        fact = calls.pending.get(binding)
         args: Fact = {}
         body = name = ""
         output = item.get("aggregated_output") or item.get("error") or ""
@@ -476,10 +565,6 @@ class CodexReader(Reader):
                 body = _TASK
             tool, title = "command", does(body)
             args = {k: item[k] for k in ("cwd", "timeout_ms", "process_id") if item.get(k) is not None}
-            if not fact and body and not started:
-                text = excerpt(clean(self.redact, body))
-                fact = next((f for f in calls.pending.values() if f["agent"] == agent and f["tool"] == tool
-                             and f.get("input") and text.endswith(f["input"])), None)
         elif what == "Extension":
             extension = item.get("extension")
             info = {**item, **extension} if isinstance(extension, dict) else item
@@ -495,6 +580,9 @@ class CodexReader(Reader):
                 except ValueError:
                     pass
             args = dict(given) if isinstance(given, dict) else {"input": given}
+            yield from self._cell_wait(key, name, args, info, at)
+            if key in self.state["cell_waits"]:
+                return
             output = info.get("output") or info.get("result") or output
             if name == "web.search":
                 body = str(info.get("query") or args.pop("query", "") or args.pop("q", "") or args.pop("input", ""))
@@ -530,16 +618,22 @@ class CodexReader(Reader):
         else:
             return
         complete = not started and item.get("status") not in ("in_progress", "working")
-        if complete and not self._new("completed", agent, id):
+        if self._seen("completed", agent, id):
             return
+        if complete:
+            self._new("completed", agent, id)
+        if tool == "command" and not fact:
+            binding = self._bind(agent, row, key)
         start, at = _times(row, at, fact)
+        if complete:
+            self.state["bindings"].pop(key, None)
         if fact and start != fact["start"]:
             fact = dict(fact, start=start)
             if not complete:
                 calls.pending[fact["id"]] = fact
                 yield dict(fact, at=at)
         if not fact:
-            fact = calls.begin(agent, id, start, tool, title, args, body, name)
+            fact = calls.begin(agent, id, start, tool, title, args, body, name, key=binding)
             yield fact
         if complete:
             if args:

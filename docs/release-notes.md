@@ -1,5 +1,16 @@
 # Release notes
 
+## 0.76.1 — The last answer of a session
+
+[Record Claude Code or Codex](workflow.md#record-claude-code-or-codex)
+with `--calls` to show the main agent’s last answer. A Codex wrapper
+preview can no longer leave a failed call when the command differs or
+never runs. UDF results show two levels of names.
+
+Use `follow --idle-exit 3600 --complete` to end a session after an hour
+without new lines. The recorder also hides more password replies in
+`expect` scripts and keeps more ordinary code and command options readable.
+
 ## 0.76.0 — Tool calls, programs and a conclusion
 
 Report tool calls and UDFs with `agent.call` and `agent.udf`. Give a request

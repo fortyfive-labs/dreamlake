@@ -26,6 +26,21 @@ PREFIXES = ("main", "a-", "r-", "o-", "e-", "p-", "c-", "u-")
 LIVE = ("working", "waiting")
 
 
+def _summary(text: str) -> list[str]:
+    """Use the first three sentences or list items, without Markdown decoration."""
+    lines: list[str] = []
+    for row in text.splitlines():
+        row = re.sub(r"^\s*(?:[>#*+-]+|\d+[.)])\s+", "", row)
+        row = re.sub(r"!?\[([^\[\]\n]++)\]\([^)\n]*+\)", r"\1", row)
+        row = re.sub(r"[*\x60]|~~|(?<!\w)_++|(?<!_)_++(?!\w)", "", row)
+        for part in re.split(r"(?<=[.!?])\s+|(?<=[。！？])", row):
+            if part.strip():
+                lines.append(part.strip())
+                if len(lines) == 3:
+                    return lines
+    return lines
+
+
 def _span(ms: int) -> str:
     minutes = max(0, round(ms / 60_000))
     return f"{minutes // 60} h {minutes % 60:02d} min" if minutes >= 60 else f"{minutes} min"
@@ -91,6 +106,8 @@ class Swarm:
         self.files: dict[str, str] = {}
         self.spawned: dict[str, str] = {}
         self.output_at: dict[str, int] = {}
+        self.turn_image: Event | None = None
+        self.program_final = False
         self.outputs: dict[str, tuple[str, Event]] = {}
         self.frames: dict[tuple[str, int], Event] = {}
         self.silent: dict[str, int] = {}  # minutes since the last sign of an agent, when that is long; from outside
@@ -213,6 +230,13 @@ class Swarm:
                 return
             agent["prompt"] = {"summary": f["text"], "detail": "- This is the task in the agent's own words. The program stores the prompt encrypted."}
 
+    def _on_preview(self, f: Event) -> None:
+        self.calls[f["id"]] = f
+
+    def _on_discard(self, f: Event) -> None:
+        if f.get("cell_wait") or self.calls.get(f["id"], {}).get("t") == "preview":
+            self.calls.pop(f["id"], None)
+
     def _on_call(self, f: Event) -> None:
         if f["agent"] == MAIN and f["status"] == "working" and self.interrupted is not None:
             self._resume()
@@ -266,7 +290,10 @@ class Swarm:
                 self.left_behind.add(key)
 
     def _close_calls(self, agent: str, at: int, stopped: bool, reason: str = "") -> None:
-        for key, call in self.calls.items():
+        for key, call in list(self.calls.items()):
+            if call["agent"] == agent and call["t"] == "preview":
+                del self.calls[key]
+                continue
             if call["agent"] != agent or call["status"] != "working":
                 continue
             if stopped and key not in self.left_behind:
@@ -278,6 +305,7 @@ class Swarm:
     def _on_turn(self, f: dict[str, Any]) -> None:
         main = self.agents[MAIN]
         self._boundary(MAIN)
+        self.turn_image = None
         if f["state"] == "begin" and self.interrupted is not None:
             self._resume()
         if f["state"] == "end" and main["status"] == "working":
@@ -376,11 +404,29 @@ class Swarm:
             if made:
                 self.owner.setdefault(made, f["agent"])
 
+    def _on_approved(self, f: Event) -> None:
+        self.turn_image = f["image"]
+
+    def _on_answer(self, f: Event) -> None:
+        if self.program_final:
+            return
+        text = f["text"]
+        node: Event = {"kind": "output", "title": "Answer", "final": True, "view": "data",
+                       "text": text, "summary": _summary(text)}
+        if self.turn_image:
+            node.update(view="image", images=[self.turn_image])
+        self.outputs["o-answer"] = MAIN, node
+        self.output_at["o-answer"] = f["at"]
+        self.turn_image = None
+
     def _on_picture(self, f: Event) -> None:
         agent, key = f["agent"], f["id"]
         self._agent(agent)["shown"] = True
         node = {"kind": "output", "title": f["title"]}
+        self._on_approved(f)
         if f.get("final"):
+            self.program_final = True
+            self.outputs.pop("o-answer", None)
             node.update(final=True, summary=f.get("summary"), text=f.get("text"))
         if f["live"]:
             node.update(view="live", show="film")
@@ -560,8 +606,13 @@ class Swarm:
         """What a canvas needs that already shows some state: after a restart, or after a lost connection."""
         server = {"createdSeq", "created", "at", "seenAt"}
         self._sent_title = snapshot.get("title", "")
-        self._sent_nodes = {id: {k: v for k, v in n.items() if k not in server} for id, n in snapshot["nodes"].items() if id.startswith(PREFIXES)}
-        self._sent_edges = {id: {k: v for k, v in e.items() if k != "at"} for id, e in snapshot["edges"].items() if id.startswith("e-")}
+        external = {key for key, node in snapshot["nodes"].items()
+                    if node.get("final") and key != "o-answer" and key not in self.outputs}
+        if external:
+            self.program_final = True
+            self.outputs.pop("o-answer", None)
+        self._sent_nodes = {id: {k: v for k, v in n.items() if k not in server} for id, n in snapshot["nodes"].items() if id.startswith(PREFIXES) and id not in external}
+        self._sent_edges = {id: {k: v for k, v in e.items() if k != "at"} for id, e in snapshot["edges"].items() if id.startswith("e-") and e["to"] not in external and e["from"] not in external}
         for key, frames in snapshot.get("frames", {}).items():
             for frame in frames:
                 pair = key, frame["step"]
@@ -617,9 +668,11 @@ class Swarm:
             i = phase(f["start"])
             owner = stage(i) if f["agent"] == MAIN else self.key(f["agent"])
             total = counts.setdefault(owner, [0, 0])
-            total[0] += 1
+            if f["t"] != "preview":
+                total[0] += 1
             if f["id"] not in keep:
-                total[1] += 1
+                if f["t"] != "preview":
+                    total[1] += 1
                 continue
             call = {k: v for k, v in f.items() if k not in ("t", "agent", "at", "id", "udf")}
             if phases:

@@ -132,6 +132,27 @@ def parameters(redact: Redactor, args: Mapping[str, Any]) -> Fact:
     return table
 
 
+def result_data(redact: Redactor, data: Mapping[str, Any]) -> Fact:
+    """Expand one level of results. Mask fields before joining their names."""
+    table = parameters(redact, data)
+    masked = field_mask(data)
+    if len(table) != len(data):
+        return table
+    for key, value in data.items():
+        if not isinstance(value, Mapping) or not value or key in masked:
+            continue
+        label = excerpt(redact(key, recorded=True, key=True))
+        children = parameters(redact, value)
+        if len(children) != len(value) or sum(len(label) + 1 + len(k) for k in children) > 4000:
+            continue
+        rows = {f"{label} {name}": v for name, v in children.items()}
+        if rows.keys() & table.keys():
+            continue
+        del table[label]
+        table.update(rows)
+    return table
+
+
 class Calls:
     def __init__(self, redact: Redactor, state: Fact, udfs: list[Fact]) -> None:
         self.redact = redact
@@ -139,11 +160,11 @@ class Calls:
         self.udfs = [(re.compile(u["pattern"]), u) for u in udfs]
 
     def begin(self, agent: str, id: str, at: int, tool: str, title: str, args: Fact,
-              body: str = "", name: str = "") -> Fact:
+              body: str = "", name: str = "", *, key: str = "") -> Fact:
         def safe(value: Any) -> str:
             return excerpt(clean(self.redact, value))
 
-        key = digest(f"{agent}/{id}")
+        key = key or digest(f"{agent}/{id}")
         if tool == "command" and title == does(body):
             title = " ".join(safe(command_title(clean(self.redact, body))).split())[:80]
         else:
@@ -198,7 +219,7 @@ class Calls:
             udf = fact["udf"]
             results = self.udfs[udf["index"]][1].get("results")
             if results:
-                done["udf"] = dict(udf, data=parameters(self.redact, results(dict(udf["args"]))))
+                done["udf"] = dict(udf, data=result_data(self.redact, results(dict(udf["args"]))))
         return done
 
 

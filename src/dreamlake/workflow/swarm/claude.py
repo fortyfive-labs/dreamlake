@@ -52,7 +52,7 @@ def _text(content: Any) -> str:
 
 
 class ClaudeReader(Reader):
-    kind, program, version = "claude", "Claude Code", 21
+    kind, program, version = "claude", "Claude Code", 22
 
     @staticmethod
     def find(session: str) -> Path:
@@ -119,6 +119,7 @@ class ClaudeReader(Reader):
             if row.get("subtype") == "turn_duration" and agent == MAIN:
                 self.state.pop("sdk_turn", None)
                 self.state.pop("last_prompt", None)
+                yield from self._answer(at)
                 yield {"t": "turn", "at": at, "state": "end"}
         elif kind == "attachment":
             note = row.get("attachment") or {}
@@ -137,7 +138,17 @@ class ClaudeReader(Reader):
                         yield from self._result(agent, at, block, row)
             yield from self._incoming(agent, at, _text(content), row)
         elif kind == "assistant":
-            for block in content or []:
+            if self.capture:
+                yield from self.capture(row, at)
+            if self.calls and agent == MAIN and not row.get("isSidechain"):
+                self.state.pop("answer", None)
+                if text := _text(content):
+                    self.state["answer"] = self.redact(text, recorded=True, verbatim=True)
+                if row["message"].get("stop_reason") == "end_turn":
+                    yield from self._answer(at)
+                elif row["message"].get("stop_reason") == "tool_use":
+                    self.state.pop("answer", None)
+            for block in content if isinstance(content, list) else []:
                 if block.get("type") == "tool_use":
                     yield from self._call(agent, at, block)
                 elif block.get("type") == "text" and row["message"].get("stop_reason") == "end_turn" and agent != MAIN:
@@ -181,6 +192,7 @@ class ClaudeReader(Reader):
                 if self.state.get("last_prompt") == stamp:
                     return
                 self.state["last_prompt"] = stamp
+            self.state.pop("answer", None)
             yield {"t": "turn", "at": at, "state": "begin"}
             who = "Started by a script" if sdk else self._author(origin, message, row) or "User"
             identity = f"sdk/{prompt}" if sdk else f"{at}{text}"

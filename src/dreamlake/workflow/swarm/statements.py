@@ -9,7 +9,15 @@ from __future__ import annotations
 import re
 from collections.abc import Iterator
 
-from .fields import LOOKUP, SECRET, SMART_QUOTES, declared, placeholder, sensitive
+from .fields import (
+    LOOKUP,
+    SECRET,
+    SHELL_DIRS,
+    SMART_QUOTES,
+    declared,
+    placeholder,
+    sensitive,
+)
 
 _PATH = r"[A-Za-z_]\w*+(?:\.[A-Za-z_]\w*+)*+"
 _HEAD = re.compile(rf"""(?mx)
@@ -27,7 +35,7 @@ _DECL_TYPE = re.compile(
 _ASSIGN = re.compile(r"(?:=(?![=>])|:=|\?\?=|\|\|=|\?=)[ \t]*+")
 _FALLBACK = re.compile(r"(?:\?\??|\|\||&&|[!=]==?|or\b)")
 _NEXT_ASSIGN = re.compile(r"[a-zA-Z_]\w*+[ \t]*+=(?![=>])")
-_REFERENCE = re.compile(rf"(?:await[ \t]++)?({_PATH})[ \t]*+")
+_REFERENCE = re.compile(rf"(?:await[ \t]++)?(?:new[ \t]++)?({_PATH})[ \t]*+")
 STRING_PREFIX = re.compile(r"""(?i)(?:[rubf]|br|rb|fr|rf)(?=["'])""")
 _NAME = re.compile(r"[a-zA-Z]++(?:[-_][a-zA-Z]++)++")
 _INDEX_NAME = re.compile(r"[a-zA-Z_]++(?:[-.][a-zA-Z_]++)*+")
@@ -62,6 +70,8 @@ def _mixed(word: str) -> bool:
 def _start(text: str, head: re.Match[str]) -> int | None:
     """Distinguish an expression from an option, header or plain config scalar."""
     name, pos = head["name"], head.end()
+    if name in SHELL_DIRS and not head["index"]:
+        return None  # Let the assignment parser distinguish a directory from a DSN.
     member = name.rsplit(".", 1)[-1].lower()
     if not (sensitive(name) or member in ("key", "keyname", "getpass")):
         first = _FIRST.match(text, pos) if LOOKUP.search(name) else None
@@ -110,7 +120,7 @@ def _start(text: str, head: re.Match[str]) -> int | None:
     if ref:
         if text.startswith(("(", "[", "+", "and ", "if ", "else "), ref.end()) or _FALLBACK.match(text, ref.end()):
             return pos
-        if assign and not name.isupper() and (ref[1] == name or "." in ref[1]) and (
+        if assign and not name.isupper() and (ref[1] == name.rsplit(".", 1)[-1] or "." in ref[1]) and (
                 ref.end() == len(text) or text[ref.end()] in ",;)}#\r\n"):
             return pos
     if text.startswith("await ", pos):
@@ -186,7 +196,8 @@ def _scan(text: str, start: int, name: str) -> tuple[str, int]:
                         raw = quote + SECRET
                     elif not label and not placeholder(value):
                         raw = raw[0] + SECRET + quote
-                elif token["word"] and _mixed(raw):
+                elif (token["word"] and _mixed(raw)
+                      and not (previous == "new" and text.startswith("(", token.end()))):
                     raw = SECRET
                 first = False
             previous = token[0] if token["word"] else ""
