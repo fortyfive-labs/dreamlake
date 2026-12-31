@@ -10,6 +10,7 @@ import os
 import signal
 import threading
 import time
+from collections import OrderedDict
 from collections.abc import Iterable, Iterator
 from pathlib import Path
 from typing import Any
@@ -31,6 +32,7 @@ from .reader import CALL_VERSION, Reader, digest
 from .redact import Redactor
 
 log = logging.getLogger("dreamlake.workflow.swarm")
+MAX_PICTURE_PATHS = 1024
 BEAT = 5.0
 KINDS = (".png", ".jpg", ".jpeg", ".webp", ".mp4")
 SILENT = 5 * 60.0  # an agent without a new line for this time shows that it waits for a tool
@@ -97,14 +99,18 @@ class Pictures:
         self.redact = redact or Redactor()
         self.made: dict[str, tuple[float, dict[str, Any] | None]] = {}
         self.blobs: dict[str, Blob] = {}
-        self._stamp = 0.0
+        self.stamp: list[int] = []
         self._list: set[str] = set()
 
     def _listed(self) -> set[str]:
         try:
-            stamp = self.allowed.stat().st_mtime if self.allowed else 0.0
-            if self.allowed and stamp != self._stamp:
-                self._stamp, self._list = stamp, {row.split()[0] for row in self.allowed.read_text().splitlines() if row.strip()}
+            if not self.allowed:
+                return set()
+            info = self.allowed.stat()
+            stamp = [info.st_ino, info.st_mtime_ns, info.st_ctime_ns, info.st_size]
+            if stamp != self.stamp:
+                self._list = {row.split()[0] for row in self.allowed.read_text().splitlines() if row.strip()}
+                self.stamp = stamp
                 self.made.clear()
         except OSError:
             return set()
@@ -139,6 +145,8 @@ class Pictures:
                 blob = _still(data)
                 self.blobs[blob.ref] = blob
                 image = blob.image(self.redact(Path(path).name))
+            if len(self.made) >= MAX_PICTURE_PATHS:
+                self.made.pop(next(iter(self.made)))
             self.made[path] = (stamp, image)
             return image
         except Exception as error:  # noqa: BLE001 - a bad picture cannot stop recording
@@ -226,7 +234,10 @@ class Follower:
         self.question = excerpt(clean(self.reader.redact, question)) if question else None
         self.pictures = Pictures(pictures, self.reader.redact)
         self._sent_blobs: set[str] = set()
-        self._views: dict[tuple[str, str], str] = {}
+        self._views: OrderedDict[tuple[str, str], str] = OrderedDict()
+        self._paths: OrderedDict[tuple[str, str], tuple[int, bool]] = OrderedDict()
+        self._restore_paths = state is not None
+        self._refreshed = False
         self.codex_pictures = calls and program.kind == "codex" and pictures is not None
         if self.codex_pictures:
             self.reader.capture = self._capture
@@ -290,10 +301,10 @@ class Follower:
         if snapshot["nodes"]:
             for fact in self.facts:
                 self.swarm.apply(fact)
+            for node in snapshot["nodes"].values():
+                for image in node.get("images") or []:
+                    self._sent_blobs.add(image["src"])
             if not restart:
-                for node in snapshot["nodes"].values():
-                    for image in node.get("images") or []:
-                        self.pictures.blobs.pop(image["src"], None)
                 for frames in snapshot.get("frames", {}).values():
                     for frame in frames:
                         if "image" in frame:
@@ -319,10 +330,9 @@ class Follower:
 
     def read(self) -> list[dict[str, Any]]:
         """Use the same local routing and public ids for live and recovered sessions."""
-        facts = self.reader.read()
-        if self.codex_pictures:
-            for fact in facts:
-                fact.pop("media", None)  # tool records already supply the approved pictures
+        late = self._recheck() if self.codex_pictures else []
+        self._refreshed = bool(late)
+        facts = late + self.reader.read()
         if self.reader.raw:
             return facts
         # A working call is also in the reader's pending table. Keep its local owner there.
@@ -342,27 +352,66 @@ class Follower:
             agent = next((key for key in self.reader.state["agents"] if actor(key) == agent), agent)
         return self.reader.file(agent)
 
-    def _capture(self, row: dict[str, Any], at: int) -> Iterator[dict[str, Any]]:
-        """Live equivalent of the approved file check in recovery. Never save raw paths."""
-        from .recover.pictures import embedded, paths
+    def _recheck(self) -> list[dict[str, Any]]:
+        """Revisit local sources only when the approval list changes."""
+        from .codex import CodexReader
 
+        listed = self.pictures._listed()
+        if not listed or self.reader.state.get("picture_stamp") == self.pictures.stamp:
+            return []
+        self.reader.state["picture_stamp"] = self.pictures.stamp
+        if self._restore_paths and isinstance(self.reader, CodexReader):
+            self.reader.restore_pictures(lambda row, at: self._capture(row, at, remember_only=True))
+            self._restore_paths = False
+        candidates = (f for (agent, path), (at, report) in self._paths.items()
+                      for f in self._images(agent, path, at, report))
+        known = {(f["image"]["src"], bool(f.get("report"))) for f in self.facts if f["t"] == "approved"}
+        return [f for f in candidates if (f["image"]["src"], bool(f.get("report"))) not in known]
+
+    def _images(self, agent: str, path: str, at: int, report: bool) -> Iterator[dict[str, Any]]:
         if not self.pictures._listed():
             return
-        agent = row.get("agent", MAIN)
         try:
-            for path, call in paths(row, row.get("cwd") or ""):
+            if not report and not Path(path).is_file():
+                return
+            for image in self.pictures(path):
+                fact = {"t": "approved", "at": at, "image": image}
+                if self.codex_pictures:
+                    fact["agent"] = agent
+                if report:
+                    fact["report"] = True
+                yield fact
+        except (OSError, ValueError):
+            return
+
+    def _capture(self, row: dict[str, Any], at: int, *, remember_only: bool = False) -> Iterator[dict[str, Any]]:
+        """Keep local paths only in memory. Only approved images become facts."""
+        from .recover.pictures import embedded, paths
+
+        agent = row.get("agent", MAIN)
+        report = "media" in row
+        try:
+            files = [(path, None) for path in row["media"]] if report else paths(row, row.get("cwd") or "")
+            for path, call in files:
                 if call and self.codex_pictures:
                     self._views[agent, call] = Path(path).name
-                if os.path.isabs(path) and Path(path).is_file():
-                    for image in self.pictures(path):
-                        fact = {"t": "approved", "at": at, "image": image}
-                        if self.codex_pictures:
-                            fact["agent"] = agent
-                        yield fact
-            if self._views and isinstance(row["payload"].get("output"), list):
+                    if len(self._views) > MAX_PICTURE_PATHS:
+                        self._views.popitem(last=False)
+                if not os.path.isabs(path) or path.startswith("//") or len(path) > 4096:
+                    continue
+                if self.codex_pictures:
+                    key = agent, path
+                    if not report or key not in self._paths:
+                        self._paths[key] = at, report
+                    self._paths.move_to_end(key)
+                    if len(self._paths) > MAX_PICTURE_PATHS:
+                        self._paths.popitem(last=False)
+                if not remember_only:
+                    yield from self._images(agent, path, at, report)
+            if self._views and isinstance(row.get("payload", {}).get("output"), list):
                 for call, data in embedded(row):
                     name = self._views.pop((agent, call), None)
-                    if name:
+                    if name and not remember_only and self.pictures._listed():
                         snapshot = self.pictures.approved(base64.b64decode(data, validate=True), name)
                         if snapshot:
                             yield {"t": "approved", "at": at, "agent": agent, "image": snapshot}
@@ -373,18 +422,28 @@ class Follower:
         """One look at the files. Returns the number of new facts."""
         if not self.codex_pictures and self.reader.calls and self.pictures.allowed:
             self.reader.capture = self._capture
+        previous = self.reader.state.get("picture_stamp")
+        offsets = self.reader.state["offsets"].copy() if self.store and self.codex_pictures else None
         facts = self.read()
         facts += self._quiet([*self.facts, *facts] if not self.connected else [])
-        if facts:
-            if self.store:
-                self.store.save(facts, self.reader.saved(), self.options)
-            self.facts += facts
+        # A wrapper or an approval change can advance the cursor without
+        # producing a public fact. A restart must still respect that boundary.
+        advanced = offsets is not None and (offsets != self.reader.state["offsets"] or previous != self.reader.state.get("picture_stamp"))
+        if self.store and (facts or advanced):
+            self.store.save(facts, self.reader.saved(), self.options)
+        self.facts += facts
         known = self.connected
+        if self._refreshed or (not known and self.codex_pictures and self.store):
+            # Place late approvals back in their original turn, before its answer.
+            self.facts.sort(key=lambda f: (f["seen"] if "seen" in f else f["at"],
+                                           f["t"] == "answer" or f["t"] == "turn" and f["state"] == "end"))
         if not known:
             self.connect()
         silent = self._silent()
         if facts or silent != self.swarm.silent:
-            if known and self.codex_pictures:
+            if known and self._refreshed:
+                self.swarm = self.swarm.chronological(self.facts)
+            elif known and self.codex_pictures:
                 # A picture receipt can be later than the command's recorded
                 # end. Emit each change at its own time, as in the first read.
                 self.play(facts)

@@ -14,7 +14,7 @@ import json
 import os
 import re
 import shlex
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
 
@@ -37,6 +37,12 @@ _MAKES = re.compile(r"\bgh pr create\b|(?<![\w/.-])dl (?:artifact|memo|scene|bun
 _TASK = "Encrypted task, text unavailable"
 _MESSAGE = "Encrypted message, text unavailable"
 _CIPHERTEXT = re.compile(r"(?:gAAAA[A-Za-z0-9_-]{16,}|(?=[A-Za-z0-9_+/-]*[0-9])(?=[A-Za-z0-9_+/-]*[A-Z])[A-Za-z0-9_+/-]{128,})={0,2}")
+
+
+def _message_text(item: Fact) -> str:
+    content = item.get("content") or []
+    return content if isinstance(content, str) else "\n".join(
+        part.get("text", "") for part in content if isinstance(part, dict))
 
 
 def _arguments(item: Fact) -> Fact:
@@ -216,13 +222,45 @@ class CodexReader(Reader):
         for id, agent in self.state["agents"].items():
             if self._new("agent", id):
                 yield {"t": "agent", "at": agent["at"], "id": id, "parent": agent["parent"], "name": agent["name"], "uses": []}
+        for agent, at, kind, row in self._records():
+            yield from self._facts(agent, at, kind, row)
+
+    def _records(self, until: dict[str, int] | None = None) -> Iterator[tuple[str, int, str, Fact]]:
         for agent, file in [(MAIN, self.session), *self.paths.items()]:
             if self.capture and agent not in self._cwd:
                 self._cwd[agent] = (self._head(file) or {}).get("cwd") or ""
-            for row in self._rows(file):
+            rows = self._rows(file) if until is None else self._rows(file, until=until.get(file.name, 0))
+            for row in rows:
                 payload = row.get("payload")
                 if isinstance(payload, dict) and self._own(agent, file, row.get("ordinal"), payload):
-                    yield from self._facts(agent, millis(row.get("timestamp")), row["type"], payload)
+                    yield agent, millis(row.get("timestamp")), row["type"], payload
+
+    def restore_pictures(self, remember: Callable[[Fact, int], Iterator[Fact]]) -> None:
+        """Recover local names only up to the saved cursor. Never replay calls."""
+        history = CodexReader(self.session, self.redact, calls=True)
+        history.capture = remember
+        history._look()
+        for agent, at, kind, row in history._records(self.state["offsets"]):
+            if row.get("type") == "function_call":
+                row["arguments"] = _arguments(row)
+            for _ in history._pictures(agent, at, kind, row):
+                pass
+        self._cwd.update(history._cwd)
+
+    def _pictures(self, agent: str, at: int, kind: str, row: Fact) -> Iterator[Fact]:
+        if not self.capture:
+            return
+        if kind == "turn_context" and row.get("cwd"):
+            self._cwd[agent] = row["cwd"]
+        what = row.get("type")
+        item = (row.get("item") or {}) if what == "item_completed" else row
+        if what in ("task_complete", "turn_aborted") or (
+                item.get("type") in ("message", "AgentMessage") and item.get("phase") in ("final_answer", "final")):
+            files = media(row.get("last_agent_message") or _message_text(item))
+            if files:
+                yield from self.capture({"agent": agent, "media": files}, at)
+        elif what in ("custom_tool_call", "function_call", "item_completed", "custom_tool_call_output", "function_call_output"):
+            yield from self.capture({"payload": row, "cwd": self._cwd.get(agent), "agent": agent}, at)
 
     def _wanted(self, raw: bytes) -> bool:
         head = raw[:260]
@@ -310,11 +348,7 @@ class CodexReader(Reader):
             if "arguments" in item and (isinstance(item["arguments"], dict) or item.get("encrypted_function_args")
                                         or item.get("type") == "CollabAgentToolCall"):
                 item["arguments"] = _arguments(item)
-        if self.capture:
-            if kind == "turn_context" and row.get("cwd"):
-                self._cwd[agent] = row["cwd"]
-            if what in ("custom_tool_call", "function_call", "item_completed", "custom_tool_call_output", "function_call_output"):
-                yield from self.capture({"payload": row, "cwd": self._cwd.get(agent), "agent": agent}, at)
+        yield from self._pictures(agent, at, kind, row)
         if self.calls and (what in ("function_call", "function_call_output") or
                            what in ("item_started", "item_completed") and (row.get("item") or {}).get("type") in ("CollabAgentToolCall", "SubAgentActivity")):
             yield from self._collaboration(agent, at, row)
@@ -341,7 +375,7 @@ class CodexReader(Reader):
                 return
             report = row.get("last_agent_message") or ""
             yield {"t": "stop", "at": at, "agent": agent, "to": self.state["agents"][agent]["parent"], "status": "completed" if what == "task_complete" else "aborted",
-                   "text": self.redact.report(report), "media": media(report), "uses": uses(report)}
+                   "text": self.redact.report(report), "media": [] if self.capture else media(report), "uses": uses(report)}
         elif what in ("item_started", "item_completed"):
             if self.calls:
                 yield from self._tool(agent, at, row)
@@ -509,9 +543,7 @@ class CodexReader(Reader):
 
     def _draft(self, item: Fact) -> None:
         if item.get("phase") in ("final_answer", "final"):
-            content = item.get("content") or []
-            text = content if isinstance(content, str) else "\n".join(
-                part.get("text", "") for part in content if isinstance(part, dict))
+            text = _message_text(item)
             if text:
                 self.state["answer"] = self.redact(text, recorded=True, verbatim=True)
 

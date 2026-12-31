@@ -207,6 +207,12 @@ picture once. Local paths and `file:///` or `file://localhost/` URLs
 are accepted. When the recorder can identify the command that wrote
 the picture, it links the picture to that command.
 
+A report can name a picture even when the command only names a script.
+You can approve a picture while following the session. Append its hash
+with `sha256sum chart.png >> pictures.txt`. When the list changes, the
+recorder checks the current bytes at up to 1,024 recent paths. After a
+restart it reads the paths again from the local record.
+
 ## Check delivery
 
 The SDK sends events in the background. A network failure can leave

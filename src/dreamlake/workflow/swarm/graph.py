@@ -419,7 +419,16 @@ class Swarm:
 
     def _on_approved(self, f: Event) -> None:
         if f.get("agent"):
-            f = self.approved.setdefault(f["image"]["src"], f)
+            ref = f["image"]["src"]
+            self._agent(f["agent"])["shown"] = True
+            if f.get("report"):
+                # A report supplies a fallback, never a second copy or a
+                # replacement for the last tool image on the answer.
+                self.approved.setdefault(ref, f)
+                return
+            if ref not in self.approved or self.approved[ref].get("report"):
+                self.approved[ref] = f
+            f = self.approved[ref]
         self.turn_image = f["image"]
 
     def _on_answer(self, f: Event) -> None:
