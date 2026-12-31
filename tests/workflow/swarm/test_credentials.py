@@ -72,6 +72,11 @@ def test_sensitive_values(form):
     r = Redactor(local=False)
     for result in (r(text), clean(r, text), clean(r, {"output": text})):
         assert VALUE not in result
+    # An unfinished private key intentionally hides everything to EOF.
+    if "-----BEGIN" not in text or "-----END" in text:
+        bounded = clean(Redactor(local=False), "Earlier record\n" + text + "\nLater record\nDone")
+        assert bounded.startswith("Earlier record\n") and bounded.endswith("\nLater record\nDone")
+        assert VALUE not in bounded
 
 
 ORDINARY = [

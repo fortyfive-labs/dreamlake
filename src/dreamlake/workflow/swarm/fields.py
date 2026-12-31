@@ -22,7 +22,7 @@ _PATH = re.compile(r"^(?:[/~]|\.{1,2}(?:/|$)|[a-zA-Z]:[\\/]|\$PWD\b)")
 
 _EMPTY = re.compile(
     r"(?i)(?:null|none|true|false|\*{3,}|\$[a-z_]\w*|\$\{[a-z_]\w*\}|%[a-z_]\w*%|<your[ _-]\w+>|\[secret\])")
-_TRANSLATED = re.compile(r"密码|口令|密钥|令牌|mot[ _-]+de[ _-]+passe", re.IGNORECASE)
+_TRANSLATED = re.compile(r"(?:密码|密碼|口令|密钥|密鑰|令牌)(?![\u3400-\u9fff])|mot[ _-]+de[ _-]+passe", re.IGNORECASE)
 _UNKNOWN = object()
 
 
@@ -114,6 +114,20 @@ def _attributes(text: str, previous: str = "") -> tuple[str, str]:
     return "".join(output) + text[cursor:], name
 
 
+_OPTION_PREFIX = re.compile(r"(?<!\S)--?[\w.-]++[ \t=]*+$")
+
+
+def _element_value(body: str) -> str:
+    # A transcript may end a tag without closing it. Keep unrelated lines.
+    lines = body.splitlines(keepends=True)
+    for i, line in enumerate(lines[:2]):
+        if line.strip():
+            if not placeholder(line) and (not i or possible_reply(line.strip())):
+                lines[i] = _replace(line)
+            break
+    return "".join(lines)
+
+
 def markup(text: str) -> str:
     """Element text, plist and definition-list pairs, attributes and YAML records."""
     out = []
@@ -121,11 +135,14 @@ def markup(text: str) -> str:
     hide = 0
     label = False
     pending = ""
+    closed = {tag[2].lower() for tag in _TAG.finditer(text) if tag[1]}
     for tag in _TAG.finditer(text):
         body = text[cursor:tag.start()]
         if label:
             pending = html.unescape(body.strip())
-        out.append(SECRET if hide and not placeholder(body) else body)
+        if hide and not placeholder(body):
+            body = _element_value(body)
+        out.append(body)
         element = tag[2].rsplit(":", 1)[-1]
         kind = element.lower()
         raw, name = _attributes(tag[0], element if sensitive(element) else "")
@@ -133,15 +150,21 @@ def markup(text: str) -> str:
         if tag[1]:
             hide = max(0, hide - 1)
         elif not raw.endswith("/>") and kind not in _VOID:
-            label = kind in ("key", "name", "dt")
-            private = name or pending and sensitive(pending)
-            if hide or private:
-                hide += 1
+            # Help uses angle brackets for option arguments. A real element
+            # with a closing tag can have spaces on either side of its text.
+            metavar = tag[2].lower() not in closed and (
+                _OPTION_PREFIX.search(text[max(0, tag.start() - 128):tag.start()])
+                or (tag.start() and text[tag.start() - 1] in " \t" and text[tag.end():tag.end() + 1] in (" ", "\t")
+                    and not pending and " " not in raw))
+            if not metavar:
+                label = kind in ("key", "name", "dt")
+                if hide or name or pending and sensitive(pending):
+                    hide += 1
             pending = ""
         out.append(raw)
         cursor = tag.end()
     tail = text[cursor:]
-    out.append(SECRET if hide and not placeholder(tail) else tail)
+    out.append(_element_value(tail) if hide else tail)
     text = "".join(out)
     if "value" not in text.lower() and "content" not in text.lower():
         return text
@@ -189,8 +212,13 @@ def tables(text: str) -> str:
     out = []
     columns: set[int] = set()
     delimiter = ""
-    rows = iter(text.splitlines(keepends=True))
-    for line in rows:
+    lines = text.splitlines(keepends=True)
+    rows = iter(enumerate(lines))
+    for index, line in rows:
+        if line.lstrip().startswith("-") and not _RULE.fullmatch(line):
+            columns.clear()
+            out.append(line)
+            continue
         if columns and line.strip() and _RULE.fullmatch(line):
             out.append(line)
             continue
@@ -200,7 +228,7 @@ def tables(text: str) -> str:
             sep = "  "
         if sep in (",", ";", "\t") and line.count('"') % 2:
             parts = [line]
-            for continuation in rows:
+            for _, continuation in rows:
                 parts.append(continuation)
                 if continuation.count('"') % 2:
                     break
@@ -218,10 +246,13 @@ def tables(text: str) -> str:
             cells[1] = _replace(cells[1])
             columns.clear()
         elif columns:
+            if not sep and (len(line.split()) != 1 or not looks_like_value(line.strip())):
+                columns.clear()
             for i, cell in enumerate(cells):
                 if i in columns and not placeholder(labels[i]):
                     cells[i] = _replace(cell)
-        elif sep or re.fullmatch(r"[\w.-]+", labels[0]):
+        elif sep or re.fullmatch(r"[\w.-]+", labels[0]) and (
+                index + 1 < len(lines) and _RULE.fullmatch(lines[index + 1]) and "-" in lines[index + 1]):
             if all(not k or _HEADER.fullmatch(k) for k in labels):
                 columns = {i for i, k in enumerate(labels) if sensitive(k)}
         delimiter = sep
@@ -234,20 +265,126 @@ def tables(text: str) -> str:
 
 
 # Adjacent arguments can appear inside arbitrary calls, not just known setter names.
-_ARGUMENT = re.compile(r"""(?:^[ \t]*+|[(\[,=][ \t\n]*+)(["'])([\w.-]++(?: [\w.-]++){0,2})\1[ \t\n]*+,[ \t\n]*+""", re.MULTILINE)
+_ARGUMENT = re.compile(r"""(?:^[ \t]*+|[(\[,=][ \t\n]*+)(["'])([\w.-]++(?: [\w.-]++){0,2})\1(?:[ \t]*+,[ \t]*+(?:\r?\n[ \t]*+(?=["']))?|[ \t]++(?=["']))""", re.MULTILINE)
 _DEFAULT = re.compile(r"\w+[ \t]*+=[ \t]*+")
 _LITERAL = re.compile(r"""(?:"(?:[^"\\]++|\\.)*+"?|'(?:[^'\\]++|\\.)*+'?|[\w$*]+(?=[ \t]*+[,)\]]))""")
-_SENTENCE = re.compile(r"""(?ix)
-    (?:密码|口令|密钥|令牌)[ \t]*+(?:是|为|[：:=])[ \t]*+
-    | (?:密码|口令|密钥|令牌)[ \t]++
-    | \b(?:passwort|mot[ \t]+de[ \t]+passe|contraseña)\b[ \t]++(?:(?:ist|est|es)[ \t]++)?
-    | (?<![\w.-])((?:api|access|session)[ ]key|[\w.-]++)(?:[ \t]++(?:is|was|equals)[ \t:]+|['’]s[ \t]+)
+# Read a label, an optional connecting word, then one value. Keep spans local
+# to a line so a prompt cannot consume the command or report after it.
+_LABEL = re.compile(r"""(?ix)
+    (?P<zh>密码|密碼|口令|密钥|密鑰|令牌)
+    | (?<![\w.-])(?P<name>(?:api|access|session|private)[ ]key|mot[ ]de[ ]passe|[a-z_][\w.-]*+)
+      (?=[ \t]|['’]s\b)
 """)
-_STATUS = re.compile(r"(?i)(?:wrong|required|incorrect|invalid|missing|expired|changed|reset|unset|empty|not set|too short|too long)[.!?]?")
+_JOIN = re.compile(r"""(?ix)
+    (?:[ \t]*+(?:已?(?:改成|改为|改為|设(?:置)?[为成]|設(?:置)?[為成]|是|为|為|成)|=>|->|[：:=])[ \t]*+
+    | [ \t]++(?:is|was|equals|to|as|with|ist|est|es|lautet)\b[ \t:=]*+
+    | ['’]s[ \t]++)
+""")
+_WORD = re.compile(r"""[^\s,;，；。！？<>()\[\]{}"'“”‘’]++""")
+_QUOTE = re.compile(r'''"(?:[^"\\\r\n]++|\\.)*+"?|'(?:[^'\\\r\n]++|\\.)*+'?|“[^”\r\n]*+”?|‘[^’\r\n]*+’?|「[^」\r\n]*+」?|\x60[^\x60\r\n]*+\x60?''')
+_PASSWORD = re.compile(r"(?i)password|passwd|passphrase|passwort|contraseña|mot de passe|^pw$")
+_END = re.compile(r"[.!?。！？,，;；]|[ \t]*+\r?$")
+_ORDINARY = frozenset({
+    "absent", "accepted", "active", "authenticate", "available", "bad", "blank", "blue",
+    "changed", "configured", "correct", "default", "disabled", "empty", "enabled", "encrypted",
+    "enter", "expired", "false", "field", "good", "here", "hidden", "inactive",
+    "incorrect", "invalid", "key", "length", "login", "long", "lost", "mandatory",
+    "masked", "missing", "module", "needed", "off", "ok", "on", "optional",
+    "password", "private", "prompt", "protected", "provided", "ready", "redacted", "rejected",
+    "required", "reset", "safe", "saved", "secret", "secure", "set", "short",
+    "stored", "strong", "supply", "supported", "token", "true", "unavailable", "unchanged",
+    "unknown", "unset", "updated", "upload", "use", "used", "valid", "visible",
+    "weak", "wrong",
+})
+_SQL = re.compile(r"""(?ix)
+    (?<!["'\w.-])(?:password(?:[ \t]++for[ \t]++[^=;\s]++)?|identified[ \t]++by)
+    (?=[ \t(=])[ \t]*+(?:[=(][ \t]*+)?(?:[en](?=['"]))?
+    (?P<literal>'(?:[^'\\\r\n]++|''|\\.)*+'|"(?:[^"\\\r\n]++|""|\\.)*+")
+""")
+_LOGIN = re.compile(r"""(?i)\blogin[ \t]+with[ \t]+(?:["'])?[^:\s'"]++:""")
 
 
-_LEADING = re.compile(r"""^[ \t]*+["']?([\w.-]++)["']?[ \t]++""")
-_PROSE = re.compile(r"(?i)(?:reset|policy|manager|field|prompt|authentication|expiry|expires|length|flow|cutter|road|the|and|is|was)\b")
+def looks_like_value(value: str) -> bool:
+    """Evidence for an unlabelled reply or a word in ordinary prose."""
+    if placeholder(value):
+        return False
+    return any(c.isalpha() for c in value) and (
+        any(c.isdigit() for c in value) or any(not c.isalnum() for c in value[1:-1]))
+
+
+_LOG = re.compile(
+    r"(?ix)(?:[\[({]|(?:trace|debug|info|warn(?:ing)?|error|fatal|step|build|http)[-:/#_]|"
+    r"\d{4}-\d\d-\d\d|\d\d:\d\d|[A-Z_]+:$)")
+
+
+def possible_reply(value: str) -> bool:
+    """Only a single plausible scalar can continue a label on the next line."""
+    return not _LOG.match(value) and not any(c.isspace() for c in value) and looks_like_value(value)
+
+
+# Recognize option synopses before reading the description as prose.
+# A type such as "string" is only a metavar in a help column.
+HELP = re.compile(r"""
+    ^[ \t]*+(?:-[\w?],[ \t]*+)?--?[\w.-]++
+    (?:(?:[ \t]++|=)?(?:<[^<>\r\n]++>|\[[^\]\r\n]++\]|[A-Z][A-Z_-]++)
+       |(?:[ \t]++|=)(?:string|strings|integer|int|bool|value|path|file|arg|name|number)(?=[ \t]{2,})
+       |(?=[ \t]{2,}(?:Use|Read|Print|Show|Enable|Disable|Prompt|Pass|Set|Specify)\b))
+    (?=[ \t]|\r?$)
+""", re.MULTILINE | re.VERBOSE)
+
+
+def _sentence(line: str) -> str:
+    if HELP.match(line):
+        return line
+    pieces: list[str] = []
+    cursor = scanned = 0
+    for label in _LABEL.finditer(line):
+        if label.start() < scanned:
+            continue
+        name = label[0]
+        if name.lower() != "key" and not sensitive(name):
+            continue
+        join = _JOIN.match(line, label.end())
+        start = join.end() if join else label.end()
+        while start < len(line) and line[start] in " \t":
+            start += 1
+        if start == label.end() or start >= len(line):
+            continue
+        # Keep assignment and header syntax for the config parser unless
+        # the surrounding words introduce a password in a sentence.
+        if not label["zh"] and join and join[0].strip() in ("=", ":") and (
+                name.lower() == "key" or not line[max(0, label.start() - 64):label.start()].strip()):
+            continue
+        quoted = _QUOTE.match(line, start)
+        word = quoted or _WORD.match(line, start)
+        if not word:
+            continue
+        scanned = word.end()
+        raw = word[0] if quoted else word[0].rstrip(".!?，。！")
+        if not raw or placeholder(raw.strip("\"'")):
+            continue
+        end = start + len(raw)
+        if not quoted and not looks_like_value(raw):
+            # A plain word can be a password at the end of a sentence.
+            # Chinese status messages do not require spaces between words.
+            if not join or not raw.isascii() or raw.lower() in _ORDINARY:
+                continue
+            if not label["zh"] and not _PASSWORD.search(name):
+                continue
+            if not _END.match(line, end):
+                continue
+        replacement = raw[0] + SECRET + raw[-1] if quoted and len(raw) > 1 and raw[-1] in "\"'”’」\x60" else SECRET
+        pieces.extend((line[cursor:start], replacement))
+        cursor = end
+    pieces.append(line[cursor:])
+    return "".join(pieces)
+
+
+def _sql(match: re.Match[str]) -> str:
+    literal = match["literal"]
+    if placeholder(literal[1:-1]):
+        return match[0]
+    return match[0].removesuffix(literal) + _replace(literal)
 
 
 def neighbours(text: str) -> str:
@@ -274,21 +411,14 @@ def neighbours(text: str) -> str:
         out.extend((text[cursor:start], _replace(raw)))
         cursor = end
     text = "".join(out) + text[cursor:]
+    text = _SQL.sub(_sql, text)
     out = []
     for line in text.splitlines(keepends=True):
-        notice = next((m for m in _SENTENCE.finditer(line) if not m[1] or sensitive(m[1])), None)
-        if notice:
-            start = notice.end()
-        elif (label := _LEADING.match(line)) and not label[1].startswith("-") and sensitive(label[1], line[label.end():].strip()):
-            start = label.end()
-            if line.startswith(("=", ":", "|", "--", ","), start) or _PROSE.match(line, start):
-                out.append(line)
-                continue
-        else:
-            out.append(line)
-            continue
-        value = line[start:].strip()
-        if not _STATUS.fullmatch(value) and not placeholder(value.strip("\"'")):
-            line = line[:start] + _replace(line[start:])
+        line = _sentence(line)
+        login = _LOGIN.search(line)
+        if login:
+            value = _WORD.match(line, login.end())
+            if value and not placeholder(value[0]):
+                line = line[:value.start()] + SECRET + line[value.end():]
         out.append(line)
     return "".join(out)

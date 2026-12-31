@@ -23,12 +23,14 @@ from itertools import chain, pairwise
 from typing import Any
 
 from .fields import (
+    HELP,
     SECRET,
     field_mask,
     is_pair,
     markup,
     neighbours,
     placeholder,
+    possible_reply,
     sensitive,
     tables,
 )
@@ -79,8 +81,9 @@ _LONG = {"openssl": {"passin", "passout", "k"}, "curl": {"user", "proxy-user", "
 _SETTERS = {"aws", "set", "setenv", "export", "env", "git", "npm", "yarn", "pnpm", "heroku", "config",
             "ansible", "ansible-playbook", "vault", "redis-cli", "oc", "kubectl"}
 _PROGRAMS = set(_FLAGS) | set(_LONG) | _SETTERS | {
-    "wandb", "docker", "podman", "gh", "htpasswd", "ansible-vault", "xfreerdp", "xfreerdp3", "wfreerdp",
+    "gcloud", "wandb", "docker", "podman", "gh", "htpasswd", "ansible-vault", "xfreerdp", "xfreerdp3", "wfreerdp",
 }
+_METAVAR = re.compile(r"(?:<[^<>\r\n]++>|\[[^][\r\n]++\]|[A-Z][A-Z_-]++)")
 _PORT = re.compile(r"\d{1,5}")
 
 
@@ -92,14 +95,14 @@ def _option_value(program: str, option: str, value: str) -> bool:
 
 # A lossless shell lexer. Keep the original spelling and offsets. Runs of
 # ordinary characters, escapes, and quotes are disjoint. Never evaluate input.
-_LEX = re.compile(r"""(?x)
+_LEX = re.compile("(?P<help>" + HELP.pattern + r""") |
     (?P<break>[;|&()\n]) | (?P<space>[ \t\r]++)
   | (?i:<your[ _-]\w+>)
   | (?P<comment>(?<!\S)\#[^\n]*+)
   | (?P<single>'(?:[^'\\]++|\\[\s\S])*+'?)
   | (?P<double>"(?:[^"\\]++|\\[\s\S])*+"?)
   | (?P<escape>\\[^\n]?) | (?P<plain>[^\s;|&()'"\\]++) | .
-""")
+""", re.VERBOSE | re.MULTILINE)
 _ASSIGN = re.compile(r"([a-zA-Z_]\w*)=(?!=)")
 _OPTION = re.compile(r"^--?([\w.-]+)(=)?")
 _PAIR = re.compile(r"""(?ix)
@@ -111,8 +114,9 @@ _BARE = re.compile(r"""(?:\\[^\n]|[^\s,;'"&|)\]}\\])++""")
 _QUOTED = re.compile(r"""(?:"(?:[^"\\]++|\\.)*+"?|'(?:[^'\\]++|\\.)*+'?)""", re.DOTALL)
 _PEM = re.compile(r"-----(BEGIN|END) [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----")
 _PEM_ROW = re.compile(r"[a-zA-Z0-9+/=_-]+")
+_BLOCK_TEXT = re.compile(r"(?:![\w.-]+[ \t]++)?[|>][+\d-]*+[ \t]*+(?:#[^\r\n]*)?(?:[\r\n]|$)")
 _VERIFY = re.compile(r"\bverification\b", re.IGNORECASE)
-_CODE = re.compile(r"(?i)\b(otp|code)\s+(?:is[: ]*+)?(\d{3}[ -]\d{3}|[\d-]{4,12})\b")
+_CODE = re.compile(r"(?i)\b(otp|code)[ \t]+(?:is[: ]*+)?(\d{3}[ -]\d{3}|[\d-]{4,12})\b")
 
 
 def _blocks(text: str) -> str:
@@ -151,7 +155,7 @@ def _words(text: str) -> Iterator[tuple[str, str]]:
     parts: list[str] = []
     for token in _LEX.finditer(text):
         raw = token[0]
-        if token.lastgroup in ("space", "break"):
+        if token.lastgroup in ("space", "break", "help"):
             if parts:
                 yield "".join(parts), text[start:token.start()]
                 parts.clear()
@@ -194,6 +198,8 @@ def _option(program: str, word: str, raw: str) -> tuple[str, str]:
     if not option:
         return raw, ""
     name = option[1]
+    if program == "gcloud secrets" and name == "data":
+        name = "password"
     if program == "kubectl secret" and name == "from-literal":
         if option[2]:
             return word[:option.end()] + _literal(word[option.end():]), ""
@@ -202,6 +208,8 @@ def _option(program: str, word: str, raw: str) -> tuple[str, str]:
         name = "password"
     if option.end() == len(word) and name != "password-stdin" and sensitive(name, option=True):
         return raw, name
+    if option[2] and _METAVAR.fullmatch(word[option.end():]):
+        return raw, ""
     if option[2] and sensitive(name, word[option.end():], option=True):
         raw = word[:option.end()] + SECRET
     return raw, ""
@@ -227,9 +235,11 @@ def _shell(words: Iterator[tuple[str, str]], depth: int) -> list[str]:
                 skip = 1
                 continue
         if skip:
-            skip += (raw == "(") - (raw == ")")
-            continue
-        if not word and raw and raw[0] in " \t\r\n;|&()":
+            if raw != "\n":
+                skip += (raw == "(") - (raw == ")")
+                continue
+            skip = 0
+        if not word and raw and raw[0] in " \t\r\n;|&()-":
             if raw[0] in "\n;|&()":
                 program = ""
                 pending = ""
@@ -257,6 +267,15 @@ def _shell(words: Iterator[tuple[str, str]], depth: int) -> list[str]:
             out.append(raw)
             continue
         if pending:
+            if _METAVAR.fullmatch(word) and word == raw and pending not in ("send", "literal"):
+                out.append(raw)
+                pending = ""
+                continue
+            if word.lower().rstrip(":=") in ("to", "as", "with", "is", "was", "for") and (program == "set" or netrc):
+                # Natural language and SQL were already parsed before shell options.
+                out.append(raw)
+                pending = ""
+                continue
             if word in ("=", ":", "=>", "->", ":="):
                 out.append(raw)
                 continue
@@ -272,6 +291,10 @@ def _shell(words: Iterator[tuple[str, str]], depth: int) -> list[str]:
             out.append(raw)
             pending = ""
             continue
+        if prompt and word.lstrip("{") not in ("send", "send_user", ""):
+            prompt = False
+        if word.endswith((":", "：")) and sensitive(word[:-1]):
+            prompt = True
         if expect and not word.startswith("-"):
             prompt = sensitive(word) or "assword" in word
             expect = False
@@ -290,6 +313,8 @@ def _shell(words: Iterator[tuple[str, str]], depth: int) -> list[str]:
             prompt = False
         elif word in ("expect", "expect_exact"):
             expect = True
+        elif word == "secrets" and program == "gcloud":
+            program = "gcloud secrets"
         elif word == "secret" and program in ("gh", "kubectl", "oc"):
             program = "gh secret" if program == "gh" else "kubectl secret"
         elif program in ("gh secret", "kubectl secret") and not word.startswith("-"):
@@ -300,7 +325,7 @@ def _shell(words: Iterator[tuple[str, str]], depth: int) -> list[str]:
             key, _, value = word.partition(":")
             if not placeholder(value):
                 raw = key + ":" + SECRET
-        elif word.lower() == "user" and (program == "ftp" or ftp_user or word == "USER"):
+        elif word.lower() == "user" and (program == "ftp" or ftp_user):
             positional = 2
         elif word.upper() == "PASS" and (ftp_user or word == "PASS"):
             pending = "password"
@@ -322,9 +347,9 @@ def _shell(words: Iterator[tuple[str, str]], depth: int) -> list[str]:
         elif word == "login" and program in ("docker", "podman", "wandb"):
             pending = "password" if program == "wandb" else ""
             program += " login"
-        elif word in ("machine", "default", "login", "user"):
+        elif word in ("machine", "default", "login", "user") and program not in ("gh", "docker login"):
             netrc = True
-        elif netrc and sensitive(word) and re.fullmatch(r"[\w.-]+", word):
+        elif netrc and word.lower() in ("password", "passwd", "token"):
             pending = word
         elif word.startswith("-"):
             raw, pending = _option(program, word, raw)
@@ -354,7 +379,9 @@ def _reads_password(command: str) -> bool:
         return True
     if "htpasswd" in command and re.search(r"\s-[a-zA-Z]*i\b", command):
         return True
-    return bool(re.search(r"\b(?:gh secret set|vault login)\b", command))
+    if "--with-token" in command and re.search(r"\bgh\s+auth\s+login\b", command):
+        return True
+    return bool(re.search(r"\b(?:gh secret set|vault login|chpasswd)\b", command))
 
 
 _HEREDOC = re.compile(r"""(?<!<)<<-?[ \t]*+['"]?([a-zA-Z_]\w*)""")
@@ -432,7 +459,10 @@ def _pairs(text: str) -> str:
         if multiline and separator == "=":
             continue
         if multiline:
-            while start < len(text) and text[start].isspace():
+            # A prompt ends at the line break. YAML can place one scalar
+            # on the following line, or introduce an indented sequence.
+            start += 2 if text.startswith("\r\n", start) else 1
+            while start < len(text) and text[start] in " \t":
                 start += 1
         if start >= len(text):
             break
@@ -448,9 +478,21 @@ def _pairs(text: str) -> str:
         if text.startswith("<", start) and re.match(r"(?i)<your[ _-]\w+>", text[start:start+80]):
             continue
         quoted = _QUOTED.match(text, start)
-        block = (multiline or text[start] in "|>!") and separator == ":" and name.lower() != "key"
+        if separator == ":" and text[start] in ("'", '"') and not multiline and not match[1]:
+            prefix = text[max(0, match.start() - 128):match.start()].rpartition("\n")[2]
+            if prefix.count(text[start]) % 2:
+                continue  # expect "Password:" ends its pattern here.
+        if name.lower() == "password" and text[start:start + 9].lower() == "password(":
+            continue  # SQL SET PASSWORD = PASSWORD('...') has a nested literal.
+        block = separator == ":" and name.lower() != "key" and (
+            bool(_BLOCK_TEXT.match(text, start)) or multiline and text.startswith("- ", start))
+        if multiline and not block and not quoted:
+            line_end = text.find("\n", start)
+            candidate = text[start:line_end if line_end >= 0 else len(text)].strip()
+            if not possible_reply(candidate):
+                continue
         header = (name.lower() in _HEADERS or name.lower().startswith("x-")) and separator == ":" and not match[1]
-        if header:
+        if header and not multiline:
             # A quoted -H argument can be followed by more command words.
             boundary = match.start() - 1
             if boundary >= 0 and text[boundary] in ("'", '"') and text.startswith(SECRET + text[boundary], start):
@@ -554,6 +596,15 @@ def scrub(text: str, depth: int = 5) -> str:
         except (ValueError, RecursionError):
             pass
     text = _blocks(text)
+    if depth and "\n" in text and ("{" in text or "[" in text):
+        # A tool can interleave complete JSON records with ordinary log lines.
+        lines = []
+        for line in text.splitlines(keepends=True):
+            if line.lstrip().startswith(("{", "[")) and line.rstrip().endswith(("}", "]")):
+                body = line.rstrip("\r\n")
+                line = scrub(body, depth - 1) + line[len(body):]
+            lines.append(line)
+        text = "".join(lines)
     if "<" in text or "value" in text.lower() or "content" in text.lower():
         text = markup(text)
     if "\n" in text or "," in text or "\t" in text or "|" in text:

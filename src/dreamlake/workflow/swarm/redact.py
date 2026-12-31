@@ -16,7 +16,7 @@ SIGNED, MAIL, ADDRESS, ID = "[signed link]", "[e-mail]", "[address]", "[id]"
 # The patterns for secrets have the flag re.A: `\b` and `\w` then see the start of a key right after Chinese text.
 _BLOCKS = re.compile(
     r"<(system-reminder|pasted_content|task-notification|agent-message|cross-session-message|local-command-[a-z]+)\b[^<>]*+>.*?(?:</\1>|\Z)", re.DOTALL)
-_BEARER = re.compile(r"(?i)\b(bearer|basic)\s+[\w.~+/=-]{12,}", re.ASCII)
+_BEARER = re.compile(r"(?i)\b(bearer|basic)[ \t]+(?!authentication\b)[\w.~+/=-]{12,}", re.ASCII)
 # Match through the final @ in the authority, before e-mail and key detection.
 _USERINFO = re.compile(r"""(\b[a-z][a-z0-9+.-]{1,12}://)[^/?#\s<>"']*@""", re.IGNORECASE | re.ASCII)
 _URL = re.compile(r"""\b([a-z][a-z0-9+.-]{1,12})://((?:\[secret\]@)?(?:\[[a-fA-F0-9:]+\])?[^\s<>"'`)\]}]+)""", re.IGNORECASE | re.ASCII)

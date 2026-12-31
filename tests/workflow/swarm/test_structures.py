@@ -96,6 +96,11 @@ def test_relationships(form):
     redact = Redactor(local=False)
     for result in (redact(text), clean(redact, text), clean(redact, {"output": text})):
         assert VALUE not in result
+    # An unfinished private key intentionally hides everything to EOF.
+    if "-----BEGIN" not in text or "-----END" in text:
+        bounded = clean(Redactor(local=False), "Earlier record\n" + text + "\nLater record\nDone")
+        assert bounded.startswith("Earlier record\n") and bounded.endswith("\nLater record\nDone")
+        assert VALUE not in bounded
 
 
 ORDINARY = [
