@@ -1,5 +1,14 @@
 # Release notes
 
+## 0.76.0 — Tool calls, programs and a conclusion
+
+Report tool calls and UDFs with `agent.call` and `agent.udf`. Give a request
+a question. Add a short description to an agent, stage or UDF. Mark a final
+output and give it up to three summary lines.
+
+[Record Claude Code or Codex](workflow.md#record-claude-code-or-codex)
+with `--calls` to include redacted tool inputs and outputs. Calls are off by default.
+
 ## 0.75.0 — Stages of one session
 
 Use `run.agent(..., stage_of="Release manager")` for each objective of an agent that keeps context across streams.

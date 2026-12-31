@@ -5,17 +5,17 @@ import json
 import os
 import re
 from collections import defaultdict
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 
 from ..claude import _text
-from ..reader import digest, millis
+from ..reader import digest, millis, request_text
 from ..redact import Redactor, line
 from .pictures import paths
 
 _STAMP = re.compile(rb'"timestamp"\s*:\s*"([0-9T:+.Z-]+)"')
-_IMAGE = re.compile(rb"\.(?:png|jpe?g|webp)\b", re.I)
+_IMAGE = re.compile(rb"\.(?:png|jpe?g|webp)\b", re.IGNORECASE)
 _UUID = re.compile(r"[a-fA-F0-9]{8}(?:-[a-fA-F0-9]{4}){3}-[a-fA-F0-9]{12}")
 _TOPICS = re.compile(r"(?i)\b(?:3d|blender|mujoco|real[-_ ]?to[-_ ]?sim|real2sim|colmap|photogrammetry|meshes|mesh|renders?|rendering|scenes?|glb|gltf|usd[az]?|nerf|splatting)\b")
 
@@ -94,7 +94,7 @@ def scan(file, kind, collect=None, *, child=False):
                 name = row.get("customTitle") or row.get("aiTitle") or row.get("agentName")
                 if name and not child:
                     heading = line(clean(name), 100)
-                text = "" if child else title(row)
+                text = "" if child else request_text(title(row) or "")
                 if text:
                     topics.update(_TOPICS.findall(text[:4000].lower()))
                     if not prompt:
@@ -105,8 +105,8 @@ def scan(file, kind, collect=None, *, child=False):
                     collect(at, row, files)
             except (ValueError, AttributeError, TypeError, KeyError, OverflowError):
                 continue
-    return dict(id=public_id(identity), parent=public_id(parent) if parent else None, start=first, end=last,
-                title=" ".join((heading or prompt).split()), pictures=count, topics=sorted(topics))
+    return {'id': public_id(identity), 'parent': public_id(parent) if parent else None, 'start': first, 'end': last,
+                'title': " ".join((heading or prompt).split()), 'pictures': count, 'topics': sorted(topics)}
 
 
 def files():
@@ -122,7 +122,7 @@ def files():
 
 
 def inventory(state, only=None):
-    cache = state / "index-v1.json" if state else None
+    cache = state / "index-v2.json" if state else None
     old, new = {}, {}
     if cache and cache.exists():
         try:
@@ -172,10 +172,10 @@ def inventory(state, only=None):
                         visited.add(child)
                         group.append(child)
         start = info["start"]
-        date = datetime.fromtimestamp(start / 1000, timezone.utc).isoformat(timespec="seconds")
-        yield file, dict(kind=kind, id=info["id"], date=date, length=(max(entries[p]["end"] for p in group) - start) // 1000,
-                         bytes=sum(entries[p]["stamp"][0] for p in group), agents=len(group),
-                         pictures=sum(entries[p]["pictures"] for p in group), title=info["title"]), info["topics"]
+        date = datetime.fromtimestamp(start / 1000, UTC).isoformat(timespec="seconds")
+        yield file, {'kind': kind, 'id': info["id"], 'date': date, 'length': (max(entries[p]["end"] for p in group) - start) // 1000,
+                         'bytes': sum(entries[p]["stamp"][0] for p in group), 'agents': len(group),
+                         'pictures': sum(entries[p]["pictures"] for p in group), 'title': info["title"]}, info["topics"]
 
 
 def find(state, words=(), since=None, kind=None):

@@ -13,17 +13,73 @@ from __future__ import annotations
 import json
 import os
 import re
+from collections.abc import Iterator
 from pathlib import Path
-from typing import Any, Iterator
+from typing import Any
 
+from ..transport import WorkflowError
+from .calls import clean, excerpt, parameters
 from .reader import MAIN, Fact, Reader, digest, does, media, millis, uses
 from .redact import line
-from ..transport import WorkflowError
 
-_KINDS = (b'"item_completed"', b'"task_started"', b'"task_complete"', b'"turn_aborted"', b'"custom_tool_call"', b'"function_call"', b'"turn_context"')
-_CMD = re.compile(r"""\bcmd["']?\s*:\s*(?:"((?:[^"\\]|\\.)*)"|'((?:[^'\\]|\\.)*)'|`((?:[^`\\]|\\.)*)`)""", re.S)
+_AGENT_TOOLS = {
+    "spawn_agent": "Starts an agent", "wait_agent": "Waits for agents", "send_message": "Sends a message",
+    "followup_task": "Assigns a task", "list_agents": "Lists agents", "interrupt_agent": "Interrupts an agent",
+    "close_agent": "Closes an agent", "resume_agent": "Resumes an agent",
+}
+_KINDS = (b'"item_completed"', b'"message"', b'"user_message"', b'"task_started"', b'"task_complete"', b'"turn_aborted"', b'"custom_tool_call"', b'"function_call"', b'"turn_context"')
+_CMD = re.compile(r"""\bcmd["']?\s*:\s*(?:"((?:[^"\\]|\\.)*)"|'((?:[^'\\]|\\.)*)'|`((?:[^`\\]|\\.)*)`)""", re.DOTALL)
 # A link in the output of a command that makes something is a result. Any other link is only something it has read.
 _MAKES = re.compile(r"\bgh pr create\b|(?<![\w/.-])dl (?:artifact|memo|scene|bundle)s? (?:\w+ )?(?:push|publish|create|new)\b")
+
+
+_TASK = "Encrypted task, text unavailable"
+_MESSAGE = "Encrypted message, text unavailable"
+_CIPHERTEXT = re.compile(r"(?:gAAAA[A-Za-z0-9_-]{16,}|(?=[A-Za-z0-9_+/-]*[0-9])(?=[A-Za-z0-9_+/-]*[A-Z])[A-Za-z0-9_+/-]{128,})={0,2}")
+
+
+def _arguments(item: Fact) -> Fact:
+    """Remove opaque values before deriving titles, messages or resumable call facts."""
+    args = item.get("arguments") or {}
+    if isinstance(args, str):
+        try:
+            args = json.loads(args)
+        except ValueError:
+            return {}
+    if not isinstance(args, dict):
+        return {}
+    hidden = item.get("encrypted_function_args") or []
+    if isinstance(hidden, str):
+        hidden = [hidden]
+    replacement = _MESSAGE if item.get("name") in ("send_message", "followup_task") else _TASK
+    return {k: replacement if k in hidden or isinstance(v, str) and _CIPHERTEXT.fullmatch(v) else v
+            for k, v in args.items()}
+
+
+def _recorded_times(row: Fact) -> dict[str, int]:
+    item = row.get("item") or {}
+    times = {}
+    for field, key in (("start", "started_at_ms"), ("end", "completed_at_ms")):
+        value = row.get(key, item.get(key))
+        if isinstance(value, int):
+            times[field] = value
+    return times
+
+
+def _times(row: Fact, at: int, pending: Fact | None) -> tuple[int, int]:
+    """Item timestamps describe execution. The enclosing row may arrive much later."""
+    times = _recorded_times(row)
+    end = times.get("end", at)
+    if "start" in times:
+        return times["start"], end
+    if pending:
+        return pending["start"], end
+    if row["type"] == "item_started":
+        return at, end
+    item = row.get("item") or {}
+    duration = item.get("duration") or {}
+    ms = duration.get("secs", 0) * 1000 + duration.get("nanos", 0) // 1_000_000 if isinstance(duration, dict) else 0
+    return end - int(item.get("duration_ms") or row.get("duration_ms") or ms), end
 
 
 def _root(session: Path) -> Path:
@@ -41,6 +97,9 @@ class CodexReader(Reader):
         # Of each file: since when its lines are its own, and whether they have begun.
         self.state.setdefault("own_since", {})
         self.state.setdefault("aimed", {})
+        if self.calls:
+            self.state.setdefault("collab", {})
+            self.state.setdefault("declined", {})
 
     @staticmethod
     def find(session: str) -> Path:
@@ -103,20 +162,40 @@ class CodexReader(Reader):
                     fresh[head["id"]] = (file, head, spawn)
         self._others |= fresh
         if "id" not in self.state:
-            self.state["id"] = (self._head(self.session) or {}).get("id")
-        found = True
-        while found:
-            found = [(id, *rest) for id, rest in self._others.items() if rest[2].get("parent_thread_id") in {self.state["id"], *self.paths}]
-            for id, file, head, spawn in found:
+            head = self._head(self.session) or {}
+            self.state["id"] = head.get("id")
+            self.state["script"] = head.get("source") in ("exec", "sdk") or head.get("originator") in ("codex_exec", "codex_sdk")
+            self.state["author"] = self._author(head) or "User"
+        while True:
+            found = [(id, rest) for id, rest in self._others.items() if rest[2].get("parent_thread_id") in {self.state["id"], *self.paths}]
+            if not found:
+                break
+            for id, (file, head, spawn) in found:
                 del self._others[id]
                 self.paths[id] = file
                 path = spawn.get("agent_path") or spawn.get("agent_nickname") or "agent"
                 name = line(self.redact(path.rsplit("/", 1)[-1].replace("_", " ")), 80) or "Agent"
                 up = spawn["parent_thread_id"]
                 self.state["agents"].setdefault(id, {"name": name[:1].upper() + name[1:], "path": path, "parent": MAIN if up == self.state["id"] else up,
-                                                     "at": millis(head.get("timestamp"))})
+                                                     "at": millis(head.get("timestamp")), "first": head.get("subagent_history_start_ordinal")})
 
     def _news(self) -> Iterator[Fact]:
+        # A wrapper and its execution item can arrive together. Reconcile this
+        # batch before Reader sorts it, without revising earlier live reads.
+        facts = list(self._batch())
+        starts = {f["id"]: f["start"] for f in facts if f["t"] in ("call", "call_result") and "start" in f}
+        for f in facts:
+            if f["t"] == "agent" and digest(self.state["agents"][f["id"]]["path"]) in self.state.get("encrypted_paths", {}):
+                f["encrypted_task"] = _TASK
+            if f["t"] == "call":
+                start = starts[f["id"]]
+                if f["status"] == "working":
+                    # A late item_started receipt must not sort after completion.
+                    f["at"] = start
+                f["start"] = start
+            yield f
+
+    def _batch(self) -> Iterator[Fact]:
         self._look()
         for id, agent in self.state["agents"].items():
             if self._new("agent", id):
@@ -124,14 +203,17 @@ class CodexReader(Reader):
         for agent, file in [(MAIN, self.session), *self.paths.items()]:
             for row in self._rows(file):
                 payload = row.get("payload")
-                if isinstance(payload, dict) and self._own(agent, file, row["type"], payload):
+                if isinstance(payload, dict) and self._own(agent, file, row.get("ordinal"), payload):
                     yield from self._facts(agent, millis(row.get("timestamp")), row["type"], payload)
 
     def _wanted(self, raw: bytes) -> bool:
-        return any(kind in raw[:260] for kind in _KINDS)
+        return any(kind in raw[:260] for kind in _KINDS) or (self.calls is not None and (b'"item_started"' in raw[:260] or b'"function_call_output"' in raw[:260]))
 
-    def _own(self, agent: str, file: Path, kind: str, row: dict[str, Any]) -> bool:
-        """False for the copy of the parent's thread: the own part begins with a turn that started after the thread did."""
+    def _own(self, agent: str, file: Path, ordinal: int | None, row: dict[str, Any]) -> bool:
+        """Use the fork boundary when present. Parent and child may start in the same second."""
+        first = self.state["agents"].get(agent, {}).get("first")
+        if isinstance(first, int) and isinstance(ordinal, int):
+            return ordinal >= first
         since = self.state["own_since"]
         if agent not in since:
             since[agent] = millis((self._head(file) or {}).get("timestamp")) // 1000
@@ -143,61 +225,209 @@ class CodexReader(Reader):
         if not self.state["begun"]:
             self.state["begun"] = at
         what = row.get("type")
+        if what == "function_call":
+            args = row["arguments"] = _arguments(row)
+            # Thread metadata can be the only link to the helper, especially
+            # with detailed call recording turned off.
+            if row.get("name") == "spawn_agent" and _TASK in (args.get("message"), args.get("prompt")):
+                parent = self.state["agents"].get(agent, {}).get("path", "/root")
+                if args.get("task_name"):
+                    path = f"{parent}/{args['task_name']}"
+                    self.state.setdefault("encrypted_paths", {})[digest(path)] = True
+        elif what in ("item_started", "item_completed"):
+            item = row.get("item") or {}
+            if "arguments" in item and (isinstance(item["arguments"], dict) or item.get("encrypted_function_args")
+                                        or item.get("type") == "CollabAgentToolCall"):
+                item["arguments"] = _arguments(item)
+        if self.calls and (what in ("function_call", "function_call_output") or
+                           what in ("item_started", "item_completed") and (row.get("item") or {}).get("type") in ("CollabAgentToolCall", "SubAgentActivity")):
+            yield from self._collaboration(agent, at, row)
         if kind == "turn_context":
             if agent != MAIN and row.get("model") and self._new("model", agent, row["model"]):
-                yield {"t": "aim", "at": at, "agent": agent, "model": row["model"]}
+                yield {"t": "aim", "at": at, "agent": agent, "model": clean(self.redact, row["model"])}
         elif what == "task_started":
-            self.state["trigger"] = (row.get("turn_attribution") or {}).get("turn_trigger")
             if agent == MAIN:
+                self.state.pop("request_forms", None)
+                attribution = row.get("turn_attribution") or {}
+                self.state["trigger"] = attribution.get("turn_trigger")
+                self.state["turn_author"] = self._author(attribution, row)
                 yield {"t": "turn", "at": at, "state": "begin"}
             elif self._new("run", agent):
                 yield {"t": "run", "at": at, "agent": agent}
+        elif what == "turn_aborted" and row.get("reason") in ("interrupted", "user_interrupt", "user_cancelled"):
+            yield self._interruption(agent, at, row["reason"])
         elif what in ("task_complete", "turn_aborted"):
             if agent == MAIN:
                 yield {"t": "turn", "at": at, "state": "end"}
                 return
             report = row.get("last_agent_message") or ""
-            yield {"t": "stop", "at": at, "agent": agent, "to": self.state["agents"][agent]["parent"], "status": "completed" if what == "task_complete" else "stopped",
+            yield {"t": "stop", "at": at, "agent": agent, "to": self.state["agents"][agent]["parent"], "status": "completed" if what == "task_complete" else "aborted",
                    "text": self.redact.report(report), "media": media(report), "uses": uses(report)}
-        elif what == "item_completed":
+        elif what in ("item_started", "item_completed"):
+            if self.calls:
+                yield from self._tool(agent, at, row)
+            if what == "item_started":
+                return
             yield from self._item(agent, at, row.get("item") or {})
+        elif agent == MAIN and (what == "user_message" or what == "message" and row.get("role") == "user"):
+            yield from self._request(at, row)
         elif what == "custom_tool_call":
-            found = _CMD.search(row.get("input") or "")
+            raw = row.get("input") or ""
+            found = _CMD.search(raw)
+            if self.calls and row.get("name") == "exec":
+                # Also recognize a literal command passed through a stored exec wrapper.
+                wrapper = re.search(r"""eval\(load\([^)]+\)\)\(([`'"])(.*?)\1""", raw, re.DOTALL)
+                command = wrapper[2] if wrapper else next((g for g in found.groups() if g is not None), "") if found else ""
+                if command and (found or any(p.search(command) for p, _ in self.calls.udfs)):
+                    command = re.sub(r"\\(.)", lambda m: {"n": "\n"}.get(m[1], m[1]), command)
+                    yield self.calls.begin(agent, row.get("call_id") or str(at), at, "command", does(command), {}, command)
+
             if found:
                 self.state["aimed"].setdefault(agent, True)  # what it says after its work began is not its task
                 command = next(g for g in found.groups() if g is not None)
                 yield {"t": "step", "at": at, "agent": agent, "text": does(re.sub(r"\\(.)", lambda m: {"n": "\n"}.get(m[1], m[1]), command))}
+        elif self.calls and what == "function_call" and row.get("name") == "exec_command":
+            args = row["arguments"]
+            if isinstance(args.get("cmd"), str):
+                body = args.pop("cmd")
+                yield self.calls.begin(agent, row.get("call_id") or str(at), at, "command", does(body), args, body)
         elif what == "function_call" and row.get("name") in ("send_message", "followup_task"):
             yield from self._send(agent, at, row)
 
+    def _collaboration(self, agent: str, at: int, row: Fact) -> Iterator[Fact]:
+        calls = self.calls
+        assert calls
+        kind = row["type"]
+        item = row.get("item", row)
+        id = item.get("call_id") or item.get("id")
+        if not id:
+            return
+        key = digest(f"{agent}/{id}")
+        fact = calls.pending.get(key)
+        if kind == "function_call_output":
+            # Only a previously declined item makes this text a refusal reason.
+            declined = self.state["declined"].pop(key, None)
+            if declined:
+                yield {"t": "call_result", "at": at, "id": declined, "output": excerpt(clean(self.redact, row.get("output") or ""))}
+                return
+            if self.state["collab"].get(key) == "spawn_agent":
+                result = row.get("output")
+                if isinstance(result, str):
+                    try:
+                        result = json.loads(result)
+                    except ValueError:
+                        result = None
+                if isinstance(result, dict):
+                    target = result.get("agent_id") or next((id for id, info in self.state["agents"].items()
+                                                            if info["path"] == result.get("task_name")), None)
+                    if isinstance(target, str) and target in self.state["agents"]:
+                        yield self._spawn(at, key, target)
+            if fact and fact["tool"] == "agent":
+                yield calls.finish(fact, at, row.get("output", ""), None, bool(row.get("error")))
+            elif key in self.state["collab"]:
+                yield {"t": "call_result", "at": at, "id": key, "output": excerpt(clean(self.redact, row.get("output", "")))}
+            return
+
+        name = item.get("name") or item.get("tool")
+        if item.get("type") == "SubAgentActivity":
+            # A later notification of a child's completion isn't a call.
+            name = {"started": "spawn_agent", "interacted": "send_message", "closed": "close_agent"}.get(item.get("kind"))
+            if not name:
+                return
+        name = {"spawn": "spawn_agent", "wait": "wait_agent", "send_input": "send_message",
+                "close": "close_agent", "resume": "resume_agent"}.get(name, name)
+        if kind == "function_call" and name not in _AGENT_TOOLS:
+            return
+        # A function_call_output may already have closed the wrapper.
+        if not fact and key in self.state["collab"] and kind == "item_completed" and (times := _recorded_times(row)):
+            yield {"t": "call_result", "at": at, "id": key, **times}
+        start, at = _times(row, at, fact)
+        if fact and start != fact["start"]:
+            fact = dict(fact, start=start)
+            if kind == "item_started" or item.get("status") in ("working", "in_progress"):
+                calls.pending[key] = fact
+                yield dict(fact, at=at)
+        if key not in self.state["collab"] and not fact:
+            args = dict(item.get("arguments") or {})
+            for field in ("message", "prompt"):
+                if args.get(field) == _TASK:
+                    self.state.setdefault("encrypted_tasks", {})[key] = True
+                elif not self.raw or args.get(field) == _MESSAGE:
+                    args.pop(field, None)
+            if isinstance(args.get("target"), str) and args["target"].startswith("/root"):
+                args["target"] = args["target"].split("/")[-1]
+            title = _AGENT_TOOLS.get(name, "Calls an agent")
+            if name == "spawn_agent":
+                title = "Starts " + (args.get("task_name") or (item.get("agent_path") or "").split("/")[-1] or "an agent")
+            fact = calls.begin(agent, id, start, "agent", title, args, name=name or "agent")
+            self.state["collab"][key] = name
+            yield fact
+        if kind != "item_completed":
+            return
+        if fact and item.get("status") in ("stopped", "interrupted"):
+            yield calls.stop(fact, at, item.get("reason") or item["status"])
+            return
+        receivers = item.get("receiver_thread_ids") or []
+        target = item.get("agent_thread_id") or (receivers[0] if len(receivers) == 1 else None)
+        if isinstance(target, str) and self.state["collab"].get(key) == "spawn_agent":
+            yield self._spawn(at, key, target)
+        if fact and item.get("status") not in ("in_progress", "working"):
+            failed = item.get("status") in ("failed", "error", "cancelled") or bool(item.get("error"))
+            yield calls.finish(fact, at, item.get("error") or item.get("result") or item.get("agents_states") or "", None, failed)
+
+    def _spawn(self, at: int, key: str, target: str) -> Fact:
+        fact: Fact = {"t": "spawn", "at": at, "id": key, "target": target}
+        if key in self.state.get("encrypted_tasks", {}):
+            fact["task"] = _TASK
+        return fact
+
     def _send(self, agent: str, at: int, row: dict[str, Any]) -> Iterator[Fact]:
         """Who wrote to whom. What they wrote is encrypted."""
-        try:
-            target = json.loads(row.get("arguments") or "{}").get("target") or ""
-        except ValueError:
+        args = row["arguments"]
+        target = args.get("target")
+        if not isinstance(target, str):
             return
         if target == "/root":
-            to = MAIN
+            to: str | None = MAIN
         else:
             path = target if target.startswith("/") else f"{self.state['agents'].get(agent, {}).get('path', '/root')}/{target}"
             to = next((id for id, a in reversed(self.state["agents"].items()) if path == a["path"] or target == id), None)
         if to:
-            yield {"t": "send", "at": at, "id": digest(row.get("call_id") or str(at)), "from": agent, "to": to, "text": "", "uses": [], "task": row["name"] == "followup_task"}
+            mail = _MESSAGE if to != MAIN and args.get("message") == _MESSAGE else ""
+            yield {"t": "send", "at": at, "id": digest(row.get("call_id") or str(at)), "from": agent, "to": to,
+                   "text": "", "message": mail, "uses": [], "task": row["name"] == "followup_task"}
+
+    def _request(self, at: int, item: Fact) -> Iterator[Fact]:
+        content = item.get("message") or item.get("content") or []
+        raw = content if isinstance(content, str) else "\n".join(
+            c.get("text", "") for c in content if c.get("type") in ("text", "input_text"))
+        text = self._typed(raw)
+        if not text.strip():
+            return
+        # Different encodings of a single prompt can straddle two reads.
+        forms = self.state.setdefault("request_forms", {})
+        key, form = digest(raw), item["type"]
+        if key in forms and form not in forms[key]:
+            forms[key].append(form)
+            return
+        forms[key] = [form]
+        who = self._author(item) or self.state.get("turn_author") or self.state.get("author", "User")
+        if self.state.get("script") or self.state.get("trigger") in ("exec", "sdk"):
+            who = "Started by a script"
+        yield {"t": "person", "at": at, "id": self._request_id(f"{at}{raw}"), "who": who, "place": "typed", "text": text}
 
     def _item(self, agent: str, at: int, item: dict[str, Any]) -> Iterator[Fact]:
         what = item.get("type")
         if what == "UserMessage" and agent == MAIN:
-            text = "\n".join(c.get("text", "") for c in item.get("content") or [] if c.get("type") == "text")
-            program = self.state.get("trigger") not in ("user", None)
-            answer = text.lstrip().startswith("<send_user_message")
-            yield {"t": "person", "at": at, "id": digest(f"{at}{text}"), "who": "A program" if program else "User", "place": "typed",
-                   "text": "Answered a question" if answer else self._typed(text)}
+            yield from self._request(at, item)
         elif what == "AgentMessage" and agent != MAIN and agent not in self.state["aimed"]:
             text = self.redact.report("\n".join(c.get("text", "") for c in item.get("content") or []))
             self.state["aimed"][agent] = True
             if item.get("phase") == "commentary" and text:
                 yield {"t": "aim", "at": at, "agent": agent, "text": text}
         elif what == "CommandExecution":
+            if item.get("status") in ("declined", "stopped", "interrupted", "cancelled"):
+                return
             command, output = (item.get("command") or [""])[-1], item.get("aggregated_output") or ""
             title = self._commit_title(command)
             if title is not None:
@@ -214,5 +444,107 @@ class CodexReader(Reader):
             tool, given, result = str(item.get("tool")).rsplit(".", 1)[-1], item.get("arguments") or {}, item.get("result") or {}
             if tool.startswith("slack_") and isinstance(given, dict) and isinstance(result, dict):
                 known = result.get("structuredContent") or {}
-                text = known.get("messages") if isinstance(known.get("messages"), str) else json.dumps(known)
+                text = known["messages"] if isinstance(known.get("messages"), str) else json.dumps(known)
                 self._slack_result(tool, given.get("thread_ts") or given.get("message_ts"), text, at)
+
+    def _tool(self, agent: str, at: int, row: Fact) -> Iterator[Fact]:
+        item = row.get("item") or {}
+        started = row["type"] == "item_started"
+        calls = self.calls
+        assert calls
+        what = item.get("type")
+        id = item.get("id") or item.get("call_id") or str(at)
+        key = digest(f"{agent}/{id}")
+        fact = calls.pending.get(key)
+        args: Fact = {}
+        body = name = ""
+        output = item.get("aggregated_output") or item.get("error") or ""
+        code = item.get("exit_code")
+        status = str(item.get("status")).lower()
+        failed = status in ("failed", "error", "cancelled")
+        if what == "CommandExecution":
+            cmd = item.get("command") or [""]
+            body = cmd if isinstance(cmd, str) else cmd[-1]
+            if fact and fact.get("input") == _TASK:
+                body = _TASK
+            tool, title = "command", does(body)
+            args = {k: item[k] for k in ("cwd", "timeout_ms", "process_id") if item.get(k) is not None}
+            if not fact and body and not started:
+                text = excerpt(clean(self.redact, body))
+                fact = next((f for f in calls.pending.values() if f["agent"] == agent and f["tool"] == tool
+                             and f.get("input") and text.endswith(f["input"])), None)
+        elif what == "Extension":
+            extension = item.get("extension")
+            info = {**item, **extension} if isinstance(extension, dict) else item
+            name = info.get("name") or info.get("tool") or (extension if isinstance(extension, str) else info.get("kind")) or "Extension"
+            if info.get("namespace") and "." not in name:
+                name = f"{info['namespace']}.{name}"
+            if name == "clock.sleep":
+                return
+            given = info.get("arguments") or info.get("input") or info.get("data") or info.get("payload") or info.get("args") or {}
+            if isinstance(given, str):
+                try:
+                    given = json.loads(given)
+                except ValueError:
+                    pass
+            args = dict(given) if isinstance(given, dict) else {"input": given}
+            output = info.get("output") or info.get("result") or output
+            if name == "web.search":
+                body = str(info.get("query") or args.pop("query", "") or args.pop("q", "") or args.pop("input", ""))
+                tool, title = "other", f"Searches the web for {body}" if body else "Searches the web"
+                if fact and body and not fact.get("input"):
+                    fact = dict(fact, title=line(clean(self.redact, title), 80))
+            elif name in ("wait_agent", "agent.wait", "agent.wait_agent", "collaboration.wait_agent"):
+                tool, title = "agent", _AGENT_TOOLS["wait_agent"]
+                self.state["collab"][key] = name
+            else:
+                tool, title = "other", f"Uses {name}"
+        elif what == "FileChange":
+            stdout, stderr = item.get("stdout") or "", item.get("stderr") or ""
+            separator = "\n" if stdout and stderr and not stdout.endswith("\n") else ""
+            output = stdout + separator + stderr or output
+            changes = item.get("changes") or {}
+            tool, title = "edit", "Edits files"
+            if isinstance(changes, dict) and len(changes) == 1:
+                args = {"file": next(iter(changes))}
+                title = f"Edits {Path(args['file']).name}"
+            body = item.get("patch") or json.dumps(changes, ensure_ascii=False, indent=2)
+        elif what == "ImageView":
+            path = str(item.get("path", ""))
+            tool, title, args = "image", f"Views {Path(path).name}", {"path": path}
+        elif what == "McpToolCall":
+            tool, name = "mcp", item.get("tool") or item.get("server") or "MCP"
+            title = "Uses " + (item.get("appName") or name)
+            args = item.get("arguments") or {}
+            if not isinstance(args, dict):
+                args = {"arguments": args}
+            output = item.get("result") or output
+            failed |= isinstance(output, dict) and bool(output.get("isError"))
+        else:
+            return
+        complete = not started and item.get("status") not in ("in_progress", "working")
+        if complete and not self._new("completed", agent, id):
+            return
+        start, at = _times(row, at, fact)
+        if fact and start != fact["start"]:
+            fact = dict(fact, start=start)
+            if not complete:
+                calls.pending[fact["id"]] = fact
+                yield dict(fact, at=at)
+        if not fact:
+            fact = calls.begin(agent, id, start, tool, title, args, body, name)
+            yield fact
+        if complete:
+            if args:
+                fact = dict(fact, args={**parameters(self.redact, args), **fact["args"]})
+            if body and (tool in ("command", "edit") or not fact.get("input")):
+                fact = dict(fact, input=excerpt(clean(self.redact, body)))
+            if status in ("stopped", "interrupted") or item.get("reason") in ("interrupted", "user_cancelled"):
+                yield calls.stop(fact, at, item.get("reason") or status, output, code)
+            elif status == "declined":
+                reason = item.get("reason") or output
+                if not reason:
+                    self.state["declined"][key] = fact["id"]
+                yield calls.deny(fact, at, reason)
+            else:
+                yield calls.finish(fact, at, output, code, failed or bool(item.get("error")))

@@ -12,8 +12,8 @@ from ..follow import Pictures
 from ..reader import digest
 
 _EXT = r"\.(?:png|jpe?g|webp)"
-_FILE = re.compile(_EXT + "$", re.I)
-_ARGUMENT = re.compile(r"""(?:^|[\s"'=>(,])([\w./@+~-]+""" + _EXT + r""")(?=$|[\s"'),;])""", re.I)
+_FILE = re.compile(_EXT + "$", re.IGNORECASE)
+_ARGUMENT = re.compile(r"""(?:^|[\s"'=>(,])([\w./@+~-]+""" + _EXT + r""")(?=$|[\s"'),;])""", re.IGNORECASE)
 _VIEW = re.compile(r"""\bview_image\s*\(\s*\{\s*["']?path["']?\s*:\s*["']([^"'\n]+)["']""")
 
 
@@ -78,9 +78,9 @@ def embedded(row):
 class Captures:
     def __init__(self, pictures: Pictures):
         self.pictures = pictures
-        self.found = []
-        self.pending = {}
-        self.snapshots = {}
+        self.found: list[tuple[int, str, str]] = []
+        self.pending: dict[tuple[str, str], int] = {}
+        self.snapshots: dict[int, dict | None] = {}
 
     def record(self, agent, at, row, files):
         for name, call in files:
@@ -121,5 +121,5 @@ def stages(captures: Captures, redact):
         title = re.sub(r"\d+(?=\.[^.]+$)", "#", caption) if len(frames) > 1 else caption
         for step in steps:
             at, image = frames[step]
-            yield dict(t="picture", agent=agent, at=at, id=key, title=title[:100] or "Picture",
-                       image={**image, "caption": redact(image["caption"])[:100]}, step=step, live=len(frames) > 1)
+            yield {"t": "picture", "agent": agent, "at": at, "id": key, "title": title[:100] or "Picture",
+                       "image": {**image, "caption": redact(image["caption"])[:100]}, "step": step, "live": len(frames) > 1}

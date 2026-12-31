@@ -61,7 +61,7 @@ class Act:
 def edited(node: dict[str, Any], event: dict[str, Any]) -> dict[str, Any]:
     """The node after a `text` event. Its places count UTF-16 units, and an emoji has two."""
     key, _, part = event["field"].partition(".")
-    old = node.get(key) or ({} if part else "")
+    old: Any = node.get(key) or ({} if part else "")
     raw = (old.get(part, "") if part else old).encode("utf-16-le")
     new = (raw[:2 * event["from"]] + event["insert"].encode("utf-16-le") + raw[2 * event["to"]:]).decode("utf-16-le", "replace")
     return {**node, key: {**old, part: new} if part else new}

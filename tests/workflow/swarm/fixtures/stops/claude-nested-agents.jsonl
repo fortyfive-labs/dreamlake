@@ -1,0 +1,2 @@
+{"timestamp":"2026-11-09T14:30:09Z","type":"user","message":{"content":"[Request interrupted by user]"}}
+{"timestamp":"2026-11-09T14:30:10Z","type":"user","message":{"content":"<task-notification><task-id>a0000000000000009</task-id><status>stopped</status><result>Stopped by the user.</result></task-notification>"}}

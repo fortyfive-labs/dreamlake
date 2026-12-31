@@ -31,6 +31,7 @@ class Request:
     videos: list[bytes] = field(default_factory=list)
     sources: list[Source] = field(default_factory=list)
     by: str | None = None
+    question: str | None = None
 
 
 def _waiting(snapshot: dict[str, Any]) -> str | None:
@@ -95,9 +96,9 @@ def _answer(workflow: str, namespace: str, id: str, node: str, snapshot: dict[st
                 session._ack(ask, "seen")
             given = [e["from"] for e in snapshot["edges"].values() if e["to"] == node and e["rel"] == "input"]
             sources = [Source(session, i, n["source"], n.get("path", "")) for i in given if (n := snapshot["nodes"].get(i, {})).get("kind") == "source"]
-            images = [Image.open(io.BytesIO(blob(i))) for i in asked.get("images", [])]
+            images: list[Image.Image] = [Image.open(io.BytesIO(blob(i))) for i in asked.get("images", [])]
             handler(session, Request(asked["text"], Node(session, node), images, [blob(v) for v in asked.get("videos", [])],
-                                     sources, asks[0]["by"]["name"] if asks else None))
+                                     sources, asks[0]["by"]["name"] if asks else None, asked.get("question")))
     except Stopped as stop:
         log.info("The request %s was %s", id, stop)
     except Exception:  # one bad request must not stop the program

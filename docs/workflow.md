@@ -62,6 +62,115 @@ Omit `stage_of` for independent calls.
 | `agent.data(values, title=...)` | Connect a table of results to this agent. |
 | `run.checkpoint()` | Wait during a pause. Raise `wf.Stopped` on a stop request. |
 
+## Calls, programs and a conclusion
+
+From 0.76.0, a program can report a tool call and the program it ran.
+Use a UDF for one invocation of a user-defined function or script.
+The calls below report work. Your code still does the work.
+
+```python
+import dreamlake.workflow as wf
+
+sink = wf.MemorySink()
+with wf.session("widths", sink=sink) as run:
+    request = run.request("Check the image widths.", question="Any below 640 pixels?")
+    with run.agent("Check", input=request, stage_of="Review", about="Count small images.") as agent:
+        program = agent.udf("Widths", source="sizes.py", args={"limit": 640})
+        call = agent.call("Check widths", input="python sizes.py", runs=program)
+        small = sum(width < 640 for width in [800, 480, 640])
+        program.finish(data={"small": small})
+        call.finish(exit=0, output=str(small))
+        agent.data({"small": small}, title="Width check", made_by=call,
+                   final=True, summary=["One image is too small."])
+```
+
+Use `about` on an agent, a stage or a UDF. Use `text` on the UDF for
+a longer explanation. Both `agent.call` and `agent.udf` start work.
+Pass `start` and `end` in epoch milliseconds if you have the times.
+Otherwise the SDK uses the current time.
+
+The default tool is `command`. Other choices are `edit`, `read`, `image`,
+`agent`, `mcp` and `other`. Pass `name` for a named tool and `agent` for
+the child it started. A call can have `args` and `input`.
+
+- Use `call.finish("denied", reason=...)` for a refusal before execution.
+  It has no output, exit code or program run.
+- Use `call.finish("stopped", output=..., reason=...)` for an interruption.
+  Finishing a call also finishes its program if it is still working.
+  `agent.stop(reason)` stops the current plan step and open calls.
+- Use `call.finish("error")` for failure. A nonzero exit code also
+  marks a failure.
+
+Any output can take `final=True` and up to three `summary` lines.
+Use `text` for the full conclusion. The output belongs to the agent
+unless you pass `producer=program`. Use `made_by` for the successful
+call that wrote it. These fields need a server that supports them.
+
+## Record Claude Code or Codex
+
+Find a session on this machine. Pass its ID, a unique prefix or the
+main transcript path. Use `show --output` to inspect a recording locally.
+
+```bash
+python -m dreamlake.workflow.swarm.recover find
+python -m dreamlake.workflow.swarm.recover show SESSION --calls --output preview
+```
+
+Read `preview/events.jsonl` and check the pictures in `preview/blobs`.
+The recorder redacts text locally before sending it. A short secret of
+unknown form without a label is not recognised. Look at a session
+before you share it. Review any text or images your own program sends
+directly through the SDK too.
+
+To follow a running session, give the destination namespace and workflow.
+
+```bash
+python -m dreamlake.workflow.swarm.recover follow SESSION --namespace acme --workflow widths --calls
+```
+
+Calls are off by default. `--calls` includes tool arguments, input and
+output. It uses a separate session. Long inputs and outputs keep both
+ends. The canvas keeps up to 300 calls, with failures first. If a server
+refuses the new events, the recorder warns once and continues without
+calls or UDFs.
+
+Use `--idle-exit 3600` to stop following after an hour without new lines.
+Run `show` with the same destination and options when the session ends.
+This closes unfinished calls. Use `show --dry-run` for local counts.
+
+### Add details
+
+Both commands accept `--config recorder.json`. Every entry is optional.
+
+```json
+{
+  "question": "Any below 640 pixels?",
+  "tasks": {"Inspector": "Read each image header."},
+  "about": {"Report": "Count small images."},
+  "stages": [
+    {"at": 1767225600000, "title": "Check"},
+    {"at": 1767225660000, "title": "Report"}
+  ],
+  "udfs": [
+    {"name": "Widths", "pattern": "sizes[.]py (?P<batch>[0-9]+)",
+     "source": "sizes.py", "results": "counts-{batch}.json"}
+  ]
+}
+```
+
+Match tasks by agent name. Stage times are epoch milliseconds.
+With `--calls`, the first matching Python regular expression names the
+program. Named groups supply its arguments. For `python sizes.py 7`,
+the recorder reads `counts-7.json` beside the configuration after a
+successful call. Use a small JSON object such as `{"small": 1}` (up to
+64 KiB). Placeholders in the filename accept letters, digits, underscores
+and hyphens. Only list files you intend to share.
+
+To allow a picture, inspect it first. Run `sha256sum chart.png > pictures.txt`
+and pass `--pictures pictures.txt`. The recorder checks the bytes against
+the list before including a picture from the session. It does not
+redact the contents of pictures.
+
 ## Check delivery
 
 The SDK sends events in the background. A network failure can leave

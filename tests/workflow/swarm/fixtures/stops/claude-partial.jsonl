@@ -1,0 +1,3 @@
+{"timestamp":"2026-11-09T14:30:16Z","type":"assistant","message":{"content":[{"type":"tool_use","id":"t","name":"Bash","input":{"command":"python render.py oak"}}]}}
+{"timestamp":"2026-11-09T14:30:17Z","type":"user","toolUseResult":{"interrupted":true},"message":{"content":[{"type":"tool_result","tool_use_id":"t","is_error":true,"content":"Rendered frame 1"}]}}
+{"timestamp":"2026-11-09T14:30:18Z","type":"user","origin":{"kind":"human"},"message":{"content":"Skip the render. Check the working tree and finish."}}

@@ -361,3 +361,51 @@ def test_a_session_files_its_workflow_in_a_project():
             wf.session("demo", sink=sink(), project="robots")
     finally:
         server.shutdown()
+
+
+def test_program_call_and_conclusion():
+    sink = wf.MemorySink()
+    with wf.session("widths", sink=sink) as run:
+        request = run.request("Read image sizes." * 400, question="Any too small?")
+        with run.agent("Check", stage_of="Review", about="Look at widths.", input=request, phase="Read") as agent:
+            program = agent.udf("Widths", source="sizes.py", args={"limit": 640}, about="Count small images.")
+            call = agent.call("Check images", input="python sizes.py --token hidden", runs=program, start=1)
+            with pytest.raises(ValueError, match="successful"):
+                agent.data({}, made_by=call)
+            program.finish(data={"small": 1})
+            call.finish(exit=0, output="One. token=hidden", end=2)
+            result = agent.data({"small": 1}, made_by=call, final=True, summary=["One small image."])
+            other = agent.data({}, producer=program)
+            with pytest.raises(ValueError, match="three"):
+                agent.data({}, summary=["one"] * 4)
+    nodes, edges, _, _ = fold(sink.log)
+    assert nodes[request.id]["question"] == "Any too small?" and len(nodes[request.id]["text"]) > 4000
+    assert nodes[agent.id]["about"] == "Look at widths."
+    assert nodes[program.id]["about"] == "Count small images."
+    assert nodes[program.id]["data"] == {"small": 1}
+    tool = nodes[call.id]
+    assert tool["of"] == agent.id and tool["runs"] == program.id and tool["phase"] == "Read"
+    assert (tool["start"], tool["end"], tool["status"], tool["exit"]) == (1, 2, "done", 0)
+    assert "hidden" not in json.dumps(sink.log)
+    assert nodes[result.id]["madeBy"] == call.id and nodes[result.id]["final"]
+    assert nodes[result.id]["summary"] == ["One small image."]
+    links = {(e["from"], e["to"], e["rel"]) for e in edges.values()}
+    assert (agent.id, program.id, "input") in links and (program.id, agent.id, "input") in links
+    assert (agent.id, result.id, "output") in links and (program.id, other.id, "output") in links
+
+
+def test_denial_and_interruption():
+    sink = wf.MemorySink()
+    with pytest.raises(wf.Stopped), wf.session("sample", sink=sink) as run, run.agent("Read") as agent:
+        agent.plan(["Read", "Count"]).act("Read")
+        denied = agent.call("Read metadata", tool="read")
+        denied.finish("denied", reason="No access", exit=1, output="unused")
+        program = agent.udf("Count")
+        call = agent.call("Run count", runs=program)
+        raise wf.Stopped("Cancelled")
+    nodes, _, _, _ = fold(sink.log)
+    assert nodes[denied.id]["status"] == "denied"
+    assert not {"output", "exit", "runs"}.intersection(nodes[denied.id])
+    assert all(nodes[n.id]["status"] == "stopped" for n in (agent, call, program))
+    assert nodes[agent.id]["plan"][0]["status"] == "stopped"
+    assert sink.log[-1]["status"] == "killed"

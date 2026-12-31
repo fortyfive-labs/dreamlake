@@ -1,0 +1,1 @@
+{"timestamp":"2026-11-09T14:30:12Z","type":"assistant","message":{"content":[{"type":"tool_use","id":"t","name":"Bash","input":{"command":"python load.py oak --trace"}}]}}

@@ -7,8 +7,8 @@ from pathlib import Path
 
 from ..claude import ClaudeReader
 from ..codex import CodexReader
-from ..follow import Follower
-from ..graph import LIVE, MAIN, Swarm
+from ..follow import Follower, actor
+from ..graph import MAIN, Swarm
 from ..reader import digest
 from .index import find, scan
 from .pictures import Captures, stages
@@ -37,43 +37,26 @@ def resolve(given: str, state: Path):
     return (ClaudeReader if info["kind"] == "claude" else CodexReader), path
 
 
-def actor(value):
-    return MAIN if value == MAIN else digest(value)
-
-
-def recover(program, path, sink, listing, *, workflow=None):
+def recover(program, path, sink, listing, *, workflow=None, calls=False, **options):
     """Replay the history once. On subsequent calls reconcile against the server."""
     workflow = workflow or f"{program.kind}-{digest(path.stem)}"
-    follower = Follower(program, path, sink, store=None, workflow=workflow, raw=False, pictures=listing)
+    follower = Follower(program, path, sink, store=None, workflow=workflow, raw=False, pictures=listing, calls=calls, **options)
     reader = follower.reader
-    facts = reader.read()
+    facts = follower.read()
     clean = reader.redact
-    # Reader facts include routing fields and labels outside ordinary prose. Keep
-    # routing local and redact even short tool names, Slack names and model IDs.
-    names = {v["name"]: k for k, v in reader.state["agents"].items()}
     for fact in facts:
         fact.pop("media", None)
-        for key in ("name", "who", "model", "label", "ref", "text", "status", "summary", "detail", "title"):
-            if fact.get(key):
-                fact[key] = clean(fact[key])
-        if fact["t"] == "send" and fact["to"] in ("team-lead", "coordinator", "parent"):
-            fact["to"] = MAIN
-        elif fact["t"] == "send":
-            fact["to"] = names.get(fact["to"], fact["to"])
-        for key in ("agent", "from", "to", "parent", "id"):
-            if key in fact and (key != "id" or fact["t"] == "agent"):
-                fact[key] = actor(fact[key])
     captures = Captures(follower.pictures)
     agents = {v: k for k, v in getattr(reader, "paths", {}).items()}
     known = {f["id"] for f in facts if f["t"] == "agent"}
     for file in reader.files():
         agent = MAIN if file == path else agents.get(file, file.stem[6:])
-        info = scan(file, program.kind, lambda at, row, files: captures.record(actor(agent), at, row, files), child=agent != MAIN)
+        info = scan(file, program.kind, lambda at, row, files, agent=agent: captures.record(actor(agent), at, row, files), child=agent != MAIN)
         if agent != MAIN and actor(agent) not in known and info["start"]:
             # Some Claude versions leave a child transcript without matching metadata.
-            facts.append(dict(t="agent", at=info["start"], id=actor(agent), parent=MAIN, name="Agent", uses=[]))
+            facts.append({"t": "agent", "at": info["start"], "id": actor(agent), "parent": MAIN, "name": "Agent", "uses": []})
         if file == path and info["title"] and not any(f["t"] == "session" for f in facts):
-            facts.insert(0, dict(t="session", at=info["start"], title=clean(info["title"])))
+            facts.insert(0, {"t": "session", "at": info["start"], "title": clean(info["title"])})
     images = list(stages(captures, clean))
     used = {f["image"]["src"] for f in images}
     for ref in follower.pictures.blobs.keys() - used:
@@ -85,9 +68,6 @@ def recover(program, path, sink, listing, *, workflow=None):
     final = Swarm()
     for fact in facts:
         final.apply(fact)
-    for agent, data in final.agents.items():
-        if data["status"] in LIVE:
-            facts.append(dict(t="quiet", agent=agent, at=final.at))
     follower.facts = facts
     follower.swarm.title = final.title
     follower.connect(restart=False)
@@ -95,5 +75,5 @@ def recover(program, path, sink, listing, *, workflow=None):
     fields = {v for fact in facts for v in fact.values() if isinstance(v, str)}
     fields.update(f["image"]["caption"] for f in images)
     results = len(final.outputs) + sum(bool(a["links"] or a["commits"]) for a in final.agents.values())
-    return dict(agents=len(final.agents), results=results, pictures=len(captures.found), approved=len(images),
-                redactions=sum(len(re.findall(markers, field)) for field in fields))
+    return {"calls": len(final.calls), "agents": len(final.agents), "results": results, "pictures": len(captures.found), "approved": len(images),
+                "redactions": sum(len(re.findall(markers, field)) for field in fields)}
