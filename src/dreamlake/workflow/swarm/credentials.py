@@ -1,14 +1,39 @@
-"""Recognize credentials locally. Inspect whole values before making display excerpts."""
+"""Recognize credentials locally before making display excerpts.
+
+A name can identify a value through any of these relationships:
+
+* assignments, options, HTTP headers and name/value pairs in data or code
+* an XML or HTML element and its text, or successive plist elements
+* sibling attributes or fields naming each other, in either order
+* neighbouring command words, function arguments, tuples or two-column lists
+* a column heading and the cells below it in Markdown, CSV, TSV or SQL output
+* a sentence introducing a credential, including translated labels
+* a prompt and reply, a pipe, here string or heredoc supplying a password
+* program-specific switches and positional arguments
+
+Keep the name where possible. Treat ambiguous named values as private.
+"""
 
 from __future__ import annotations
 
 import json
 import re
-from collections.abc import Iterator, Mapping
+from collections.abc import Iterator
 from itertools import chain, pairwise
 from typing import Any
 
-SECRET = "[secret]"
+from .fields import (
+    SECRET,
+    field_mask,
+    is_pair,
+    markup,
+    neighbours,
+    placeholder,
+    sensitive,
+    tables,
+)
+
+_HEADERS = frozenset({"authorization", "proxy-authorization", "cookie", "set-cookie"})
 
 # Provider token families adapted from Gitleaks v8.24.3 (MIT, Zachary Rice)
 # https://github.com/gitleaks/gitleaks/blob/v8.24.3/config/gitleaks.toml
@@ -33,44 +58,6 @@ KNOWN = re.compile(r"""(?x)
       | https?://(?:canary\.|ptb\.)?discord(?:app)?\.com/api/webhooks/\d+/[\w-]+
     )""", re.ASCII)
 
-_WORDS = re.compile(r"[^a-zA-Z0-9]+|(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])")
-_PRIVATE = frozenset({
-    "password", "passwords", "passwd", "pwd", "pass", "passphrase", "secret", "secrets",
-    "token", "tokens", "auth", "authorization", "credential", "credentials", "cookie", "cookies",
-    "private", "otp", "totp", "pgpassword", "apikey", "accesskey", "authtoken", "sessionkey",
-})
-_HEADERS = frozenset({"authorization", "proxy-authorization", "cookie", "set-cookie"})
-_COUNTER = re.compile(r"(?:max|num|total|input|output|prompt|completion|remaining)? ?tokens?(?: count| limit)?")
-_PATH = re.compile(r"^(?:[/~]|\.{1,2}(?:/|$)|[a-zA-Z]:[\\/]|\$PWD\b)")
-
-
-def sensitive(name: str, value: Any, *, option: bool = False, verification: bool = False) -> bool:
-    """Shared decision for a parsed name and value, including native tool parameters."""
-    parts = [part.lower() for part in _WORDS.split(name) if part]
-    if not parts:
-        return False
-    label = " ".join(parts)
-    if label == "key":
-        if option or name.startswith("-"):
-            return True
-        return (isinstance(value, str) and len(value) >= 12 and any(c.isalpha() for c in value)
-                and any(c.isdigit() for c in value))
-    if label == "pwd" and isinstance(value, str) and (_PATH.match(value) or "/" in value):
-        return False
-    if label in ("token type", "token kind", "auth type"):
-        return False
-    if len(parts) > 1 and _COUNTER.fullmatch(label) and isinstance(value, (str, int)) and str(value).isdecimal():
-        return False
-    if "code" in parts and ("verification" in parts or verification):
-        return True
-    if _PRIVATE.intersection(parts):
-        return True
-    if any(a in ("api", "access", "account", "session", "signature", "encryption", "signing") and b == "key"
-           for a, b in pairwise(parts)):
-        return True
-    return len(parts) > 1 and parts[-1] == "key" and parts[-2] not in ("public", "primary", "foreign", "sort", "hot")
-
-
 # Short flags have meaning only in the command that owns them. Case matters.
 _FLAGS = {
     "sshpass": "p", "mysql": "p", "mysqladmin": "p", "mysqldump": "p", "mariadb": "p",
@@ -78,15 +65,36 @@ _FLAGS = {
     "curl": "uUb", "ssh-keygen": "NP", "redis-cli": "a",
     "ldapsearch": "w", "ldapadd": "w", "ldapmodify": "w", "ldapdelete": "w",
     "ldapcompare": "w", "ldapwhoami": "w", "ldappasswd": "was", "ldapmodrdn": "w",
+    "mongo": "p", "mongosh": "p", "mongodump": "p", "mongorestore": "p", "mongoexport": "p",
+    "mongoimport": "p", "zip": "P", "unzip": "P", "7z": "p", "7za": "p", "7zz": "p",
+    "smbclient": "U", "sqlcmd": "P", "lftp": "u", "ftp": "u", "gh secret": "b",
     "http": "a", "https": "a", "httpie": "a", "openssl": "K",
 }
 _LONG = {"openssl": {"passin", "passout", "k"}, "curl": {"user", "proxy-user", "oauth2-bearer"},
-         "wget": {"http-passwd", "ftp-passwd"}, "redis-cli": {"auth"}}
-_PROGRAMS = set(_FLAGS) | set(_LONG) | {"wandb", "docker", "podman"}
+         "wget": {"http-passwd", "ftp-passwd"}, "redis-cli": {"auth"},
+         "keytool": {"storepass", "keypass", "srcstorepass", "deststorepass", "srckeypass", "destkeypass"},
+         "smbclient": {"user", "authentication-file"}, "lftp": {"user"},
+         "plink": {"pw"}, "pscp": {"pw"}, "psftp": {"pw"}, "gh secret": {"body"},
+         "kubectl secret": {"from-literal"}, "rsync": {"password-file"}}
+_SETTERS = {"aws", "set", "setenv", "export", "env", "git", "npm", "yarn", "pnpm", "heroku", "config",
+            "ansible", "ansible-playbook", "vault", "redis-cli", "oc", "kubectl"}
+_PROGRAMS = set(_FLAGS) | set(_LONG) | _SETTERS | {
+    "wandb", "docker", "podman", "gh", "htpasswd", "ansible-vault", "xfreerdp", "xfreerdp3", "wfreerdp",
+}
+_PORT = re.compile(r"\d{1,5}")
+
+
+def _option_value(program: str, option: str, value: str) -> bool:
+    if program == "psql" and option == "p" and _PORT.fullmatch(value.lstrip("=")):
+        return False
+    return not placeholder(value.lstrip("="))
+
+
 # A lossless shell lexer. Keep the original spelling and offsets. Runs of
 # ordinary characters, escapes, and quotes are disjoint. Never evaluate input.
 _LEX = re.compile(r"""(?x)
     (?P<break>[;|&()\n]) | (?P<space>[ \t\r]++)
+  | (?i:<your[ _-]\w+>)
   | (?P<comment>(?<!\S)\#[^\n]*+)
   | (?P<single>'(?:[^'\\]++|\\[\s\S])*+'?)
   | (?P<double>"(?:[^"\\]++|\\[\s\S])*+"?)
@@ -95,21 +103,16 @@ _LEX = re.compile(r"""(?x)
 _ASSIGN = re.compile(r"([a-zA-Z_]\w*)=(?!=)")
 _OPTION = re.compile(r"^--?([\w.-]+)(=)?")
 _PAIR = re.compile(r"""(?ix)
-    (?<![\w.-]) (["']?) ((?:api|access|private|session|signature)[ \t]+key|[\w][\w.-]*+) \1
-    [ \t]*+ (?:\])? [ \t]*+ (:=|=>|= (?![=]) | : (?!//)) [ \t]*+
+    (?<![\w.-]) (["']?) (mot[ \t]+de[ \t]+passe|(?:api|access|private|session|signature)[ \t]+key|[\w][\w.-]*+) \1
+    [ \t]*+ (?:\])? [ \t]*+ (:=|=>|\|\|=|\?=|= (?![=]) | : (?!//)) [ \t]*+
 """)
+_REFERENCE = re.compile(r"\{[ \t]*+[a-zA-Z_$][\w$]*+(?:\.[\w$]++)*+[ \t]*+\}")
 _BARE = re.compile(r"""(?:\\[^\n]|[^\s,;'"&|)\]}\\])++""")
 _QUOTED = re.compile(r"""(?:"(?:[^"\\]++|\\.)*+"?|'(?:[^'\\]++|\\.)*+'?)""", re.DOTALL)
 _PEM = re.compile(r"-----(BEGIN|END) [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----")
 _PEM_ROW = re.compile(r"[a-zA-Z0-9+/=_-]+")
 _VERIFY = re.compile(r"\bverification\b", re.IGNORECASE)
 _CODE = re.compile(r"(?i)\b(otp|code)\s+(?:is[: ]*+)?(\d{3}[ -]\d{3}|[\d-]{4,12})\b")
-
-
-def verification(fields: Mapping[str, Any]) -> bool:
-    """A verification notice can be in a sibling field of a numeric code."""
-    return any(_VERIFY.search(name) or isinstance(value, str) and _VERIFY.search(value)
-               for name, value in fields.items())
 
 
 def _blocks(text: str) -> str:
@@ -165,11 +168,55 @@ def _words(text: str) -> Iterator[tuple[str, str]]:
         yield "".join(parts), text[start:]
 
 
+def _literal(word: str) -> str:
+    """Preserve a Kubernetes literal's key even when the name is arbitrary."""
+    key, equal, value = word.partition("=")
+    if placeholder(value if equal else word):
+        return word
+    return (key + equal if equal else "") + SECRET
+
+
+def _option(program: str, word: str, raw: str) -> tuple[str, str]:
+    """Return the option's spelling and the name governing its next argument."""
+    offset = 1
+    if program == "curl":
+        # curl accepts several switches together, for example -fsSu.
+        while offset < len(word) and word[offset] in "fsSkLiIvq":
+            offset += 1
+    if offset < len(word) and word[offset] in _FLAGS.get(program, ""):
+        if len(word) == offset + 1:
+            return raw, "-" + word[offset]
+        if _option_value(program, word[offset], word[offset + 1:]):
+            raw = word[:offset + 1] + SECRET
+        return raw, ""
+
+    option = _OPTION.match(word)
+    if not option:
+        return raw, ""
+    name = option[1]
+    if program == "kubectl secret" and name == "from-literal":
+        if option[2]:
+            return word[:option.end()] + _literal(word[option.end():]), ""
+        return raw, "literal"
+    if name in _LONG.get(program, ()):
+        name = "password"
+    if option.end() == len(word) and name != "password-stdin" and sensitive(name, option=True):
+        return raw, name
+    if option[2] and sensitive(name, word[option.end():], option=True):
+        raw = word[:option.end()] + SECRET
+    return raw, ""
+
+
 def _shell(words: Iterator[tuple[str, str]], depth: int) -> list[str]:
     out = []
     program = ""
     pending = ""
     netrc = False
+    prompt = False
+    expect = False
+    positional = 0
+    no_file = False
+    ftp_user = False
     # A secret word ending in $ may be followed by a command substitution.
     substitution = False
     skip = 0
@@ -186,29 +233,88 @@ def _shell(words: Iterator[tuple[str, str]], depth: int) -> list[str]:
             if raw[0] in "\n;|&()":
                 program = ""
                 pending = ""
+                positional = 0
+                no_file = False
             out.append(raw)
             continue
         if depth and not pending and raw.startswith("#"):
             # Quotes in a shell comment cannot absorb the next command.
             out.append("#" + scrub(raw[1:], depth - 1))
             continue
+        if program == "htpasswd" and word.startswith("-") and not word.startswith("--"):
+            if "n" in word and not no_file:
+                no_file = True
+                if positional:
+                    positional -= 1
+            if "b" in word:
+                positional = 2 if no_file else 3
+            out.append(raw)
+            continue
+        if positional:
+            positional -= 1
+            if not positional and not placeholder(word):
+                raw = SECRET
+            out.append(raw)
+            continue
         if pending:
-            if word == "=":
+            if word in ("=", ":", "=>", "->", ":="):
                 out.append(raw)
                 continue
-            if sensitive(pending, word, option=True):
-                out.append(SECRET)
-                pending = ""
-                substitution = word == "$"
+            if pending == "send" and word in ("--", "-s", "-h"):
+                out.append(raw)
                 continue
+            if pending == "literal":
+                raw = _literal(word)
+            elif pending == "send" or (pending.startswith("-") and _option_value(program, pending[1:], word)) or (
+                    not pending.startswith("-") and sensitive(pending, word, option=True)):
+                raw = SECRET
+                substitution = word == "$"
+            out.append(raw)
             pending = ""
+            continue
+        if expect and not word.startswith("-"):
+            prompt = sensitive(word) or "assword" in word
+            expect = False
         assignment = _ASSIGN.match(raw)
-        if assignment and assignment.end() < len(raw) and raw[assignment.end()] not in "{[":
+        if assignment and assignment.end() < len(raw) and raw[assignment.end()] not in "{[<":
             name = assignment[1]
             env = name == "KEY" or (name == "key" and out[-1:] != ["("] and not raw.startswith("key=lambda"))
-            if sensitive(name, word.partition("=")[2], option=env):
+            private = sensitive(name, word.partition("=")[2], option=env)
+            if program == "vault write" and not placeholder(word.partition("=")[2]):
+                private = True
+            if private and not (name == "key" and sensitive(word[4:])):
                 raw = assignment[0] + SECRET
-                substitution = word.endswith("=$")
+                substitution = word.endswith(("=$", "=<"))
+        elif word.lstrip("{") in ("send", "send_user") and prompt:
+            pending = "send"
+            prompt = False
+        elif word in ("expect", "expect_exact"):
+            expect = True
+        elif word == "secret" and program in ("gh", "kubectl", "oc"):
+            program = "gh secret" if program == "gh" else "kubectl secret"
+        elif program in ("gh secret", "kubectl secret") and not word.startswith("-"):
+            # A secret can have the same name as another program.
+            out.append(raw)
+            continue
+        elif program in ("xfreerdp", "xfreerdp3", "wfreerdp") and word.lower().startswith(("/p:", "/gp:", "/pth:")):
+            key, _, value = word.partition(":")
+            if not placeholder(value):
+                raw = key + ":" + SECRET
+        elif word.lower() == "user" and (program == "ftp" or ftp_user or word == "USER"):
+            positional = 2
+        elif word.upper() == "PASS" and (ftp_user or word == "PASS"):
+            pending = "password"
+        elif word == "ftp":
+            ftp_user = True
+            program = word
+        elif word in ("put", "write", "patch") and program == "vault":
+            program = "vault write"
+        elif word == "encrypt_string" and program == "ansible-vault":
+            program = "ansible literal"
+        elif word == "login" and program == "vault":
+            program = "vault login"
+        elif program in ("ansible literal", "vault login") and not word.startswith("-"):
+            raw = SECRET if not placeholder(word) else raw
         elif word in _PROGRAMS:
             program = word
         elif "/" in word and word.rsplit("/", 1)[-1] in _PROGRAMS:
@@ -216,35 +322,18 @@ def _shell(words: Iterator[tuple[str, str]], depth: int) -> list[str]:
         elif word == "login" and program in ("docker", "podman", "wandb"):
             pending = "password" if program == "wandb" else ""
             program += " login"
-        elif word in ("machine", "default", "login"):
+        elif word in ("machine", "default", "login", "user"):
             netrc = True
-        elif netrc and word.lower() in ("password", "passwd"):
-            pending = "password"
+        elif netrc and sensitive(word) and re.fullmatch(r"[\w.-]+", word):
+            pending = word
         elif word.startswith("-"):
-            option = _OPTION.match(word)
-            # curl allows switches such as -fsSu followed by one argument.
-            flags = _FLAGS.get(program, "")
-            offset = 1
-            if program == "curl":
-                while offset < len(word) and word[offset] in "fsSkLiIvq":
-                    offset += 1
-            if offset < len(word) and word[offset] in flags:
-                if len(word) == offset + 1:
-                    pending = "password"
-                else:
-                    raw = word[:offset + 1] + SECRET
-            elif option:
-                name = option[1]
-                if name in _LONG.get(program, ()):
-                    name = "password"
-                if option[2]:
-                    if sensitive(name, word[option.end():], option=True):
-                        raw = word[:option.end()] + SECRET
-                        if option.end() == len(word):
-                            pending = name
-                        substitution = word.endswith("=$")
-                elif option.end() == len(word) and name != "password-stdin" and sensitive(name, "", option=True):
-                    pending = name
+            raw, pending = _option(program, word, raw)
+            substitution = word.endswith(("=$", "=<")) and SECRET in raw
+        elif program in _SETTERS or word.isupper() and "_" in word:
+            # Package managers can prefix a setting with a registry URL.
+            setting = word.rsplit(":", 1)[-1]
+            if re.fullmatch(r"[\w.-]+", setting) and sensitive(setting):
+                pending = setting
         offset = assignment.end() if assignment else 0
         quoted = raw[offset:]
         if depth and quoted.startswith(("'", '"')) and quoted[-1] == quoted[0] and len(quoted) > 2:
@@ -258,6 +347,16 @@ def _shell(words: Iterator[tuple[str, str]], depth: int) -> list[str]:
     return out
 
 
+def _reads_password(command: str) -> bool:
+    if re.search(r"\bsudo\b", command) and re.search(r"(?:^|\s)(?:-[a-zA-Z]*S|--stdin)\b", command):
+        return True
+    if "password-stdin" in command and re.search(r"\b(docker|podman)\b", command):
+        return True
+    if "htpasswd" in command and re.search(r"\s-[a-zA-Z]*i\b", command):
+        return True
+    return bool(re.search(r"\b(?:gh secret set|vault login)\b", command))
+
+
 _HEREDOC = re.compile(r"""(?<!<)<<-?[ \t]*+['"]?([a-zA-Z_]\w*)""")
 
 
@@ -266,14 +365,31 @@ def _stdin(text: str, depth: int) -> str:
     lines = []
     rows = iter(text.splitlines(keepends=True))
     for row in rows:
-        login = "--password-stdin" in row and ("docker" in row or "podman" in row)
+        # Scan each pipeline segment once. A password consumer may have
+        # further commands downstream.
+        login = False
+        commands = []
+        segment: list[str] = []
+        for _, raw in _words(row):
+            if raw == "|":
+                commands.append("".join(segment))
+                segment.clear()
+            else:
+                segment.append(raw)
+        commands.append("".join(segment))
+        for index in range(len(commands) - 1, -1, -1):
+            if _reads_password(commands[index]):
+                login = True
+                if index:
+                    producer = "|".join(commands[:index]).strip()
+                    if not re.fullmatch(r"""echo\s+["']?\$\w+["']?""", producer):
+                        commands[:index] = [SECRET + " "]
+                break
         if login:
-            _, pipe, command = row.rpartition("|")
-            if pipe and "password-stdin" in command:
-                row = SECRET + " |" + command
-            command, redirect, _ = row.partition("<<<")
-            if redirect:
-                row = command + "<<< " + SECRET + "\n"
+            row = "|".join(commands)
+            command, redirect, source = row.partition("<<<")
+            if redirect and not placeholder(source.strip().strip("'\"")):
+                row = command + "<<< " + SECRET + ("\n" if row.endswith("\n") else "")
         lines.append(row)
         marker = _HEREDOC.search(row)
         if not marker:
@@ -306,13 +422,15 @@ def _pairs(text: str) -> str:
         start = match.end()
         limit = following.start() if following else len(text)
         nearby = bool(_VERIFY.search(text, max(0, start - 80), start + 80))
-        if name.lower() != "key" and not sensitive(name, "", verification=nearby):
+        if name.lower() != "key" and not sensitive(name, verification=nearby):
             continue
         if separator == ":" and text.startswith("#", start):
             newline = text.find("\n", start, limit)
             if newline >= 0 and text.startswith((" ", "\t"), newline + 1):
                 start = newline
         multiline = text.startswith(("\n", "\r"), start)
+        if multiline and separator == "=":
+            continue
         if multiline:
             while start < len(text) and text[start].isspace():
                 start += 1
@@ -325,8 +443,12 @@ def _pairs(text: str) -> str:
                               and text[max(0, match.start() - 1):match.start()] != "("))
         if text.startswith(('f"', "f'", 'r"', "r'", '$"', "$'"), start) and name.lower() != "key":
             start += 1
+        if text.startswith("$", start) and re.match(r"\$\{\w+\}", text[start:start+128]):
+            continue
+        if text.startswith("<", start) and re.match(r"(?i)<your[ _-]\w+>", text[start:start+80]):
+            continue
         quoted = _QUOTED.match(text, start)
-        block = (multiline or text[start] in "|>") and separator == ":" and name.lower() != "key"
+        block = (multiline or text[start] in "|>!") and separator == ":" and name.lower() != "key"
         header = (name.lower() in _HEADERS or name.lower().startswith("x-")) and separator == ":" and not match[1]
         if header:
             # A quoted -H argument can be followed by more command words.
@@ -355,7 +477,13 @@ def _pairs(text: str) -> str:
             if name.lower() == "key" and not option:
                 # A container isn't a scalar. Continue looking inside it.
                 continue
-            end = text.find("\n", start)
+            # A JSX key can point to a property. It is not a shell assignment.
+            if name == "key" and _REFERENCE.match(text, start):
+                before = text[max(0, match.start() - 512):match.start()]
+                if before.rfind("<") > before.rfind(">"):
+                    continue
+            group = re.compile(r"\{[^{}\n]*+\}").match(text, start)
+            end = group.end() if group else text.find("\n", start)
             end = len(text) if end < 0 else end
         elif text.startswith(SECRET, start):
             end = start + len(SECRET)
@@ -363,8 +491,15 @@ def _pairs(text: str) -> str:
             stop = limit if name.lower() in ("key", "pwd") and not option else len(text)
             bare = _BARE.match(text, start, stop)
             if not bare:
-                continue
-            end = bare.end()
+                if stop == limit and start >= stop:
+                    continue
+                end = text.find("\n", start)
+                end = len(text) if end < 0 else end
+            else:
+                end = bare.end()
+            if end > start and text[end - 1] == "(":
+                close = text.find("\n", end, stop)
+                end = stop if close < 0 else close
             # A YAML plain scalar or an INI value can include spaces.
             if separator == ":" or match[0].endswith((" ", "\t")):
                 while end < stop and text[end] not in "\r\n,;)'\"}]":
@@ -372,6 +507,8 @@ def _pairs(text: str) -> str:
                         break
                     end += 1
         value = text[start:end].strip("\"'")
+        if name == "key" and quoted and sensitive(value):
+            continue
         if not sensitive(name, value, option=option, verification=nearby):
             continue
         quote = text[start] if quoted and not header else ""
@@ -383,11 +520,23 @@ def _pairs(text: str) -> str:
 
 def _json_value(value: Any, depth: int) -> Any:
     if isinstance(value, dict):
-        verify = verification(value)
-        return {KNOWN.sub(SECRET, key): SECRET if sensitive(key, item, verification=verify) else _json_value(item, depth)
+        mask = field_mask(value)
+        return {KNOWN.sub(SECRET, key): SECRET if key in mask else _json_value(item, depth)
                 for key, item in value.items()}
     if isinstance(value, list):
-        if all(isinstance(v, str) for v in value) and any(v.startswith("-") for v in value):
+        if len(value) == 2 and isinstance(value[0], str) and is_pair(*value, standalone=True):
+            return [value[0], SECRET]
+        if value and isinstance(value[0], list) and all(isinstance(k, str) for k in value[0]):
+            header = value[0]
+            columns = {i for i, k in enumerate(header) if sensitive(k)}
+            if columns and not (len(header) == 2 and is_pair(*header)):
+                rows = []
+                for row in value[1:]:
+                    if isinstance(row, list):
+                        row = [SECRET if i in columns and not placeholder(v) else v for i, v in enumerate(row)]
+                    rows.append(_json_value(row, depth))
+                return [[scrub(k, depth) for k in header], *rows]
+        if all(isinstance(v, str) for v in value) and any(v.startswith("-") or v in _PROGRAMS for v in value):
             value = _shell(((v, v) for v in value), depth)
         return [_json_value(item, depth) for item in value]
     if isinstance(value, str):
@@ -405,14 +554,19 @@ def scrub(text: str, depth: int = 5) -> str:
         except (ValueError, RecursionError):
             pass
     text = _blocks(text)
-    if depth and ("password-stdin" in text or "<<" in text):
+    if "<" in text or "value" in text.lower() or "content" in text.lower():
+        text = markup(text)
+    if "\n" in text or "," in text or "\t" in text or "|" in text:
+        text = tables(text)
+    text = neighbours(text)
+    if depth and ("|" in text or "<<" in text):
         text = _stdin(text, depth)
     if depth and "\\\n" in text:
         joined = text.replace("\\\n", "")
         cleaned = scrub(joined, depth - 1)
         if joined != cleaned:
             return cleaned
-    if "-" in text or "=" in text or "login" in text or "password" in text:
+    if any(c in text for c in "-= \t"):
         text = "".join(_shell(_words(text), depth))
     text = _pairs(text)
     if depth and r'\"' in text:

@@ -8,20 +8,20 @@ import socket
 from collections.abc import Iterable
 from pathlib import PurePosixPath
 
-from .credentials import SECRET, scrub
+from .credentials import scrub
+from .fields import SECRET
 
 SIGNED, MAIL, ADDRESS, ID = "[signed link]", "[e-mail]", "[address]", "[id]"
 
 # The patterns for secrets have the flag re.A: `\b` and `\w` then see the start of a key right after Chinese text.
 _BLOCKS = re.compile(
     r"<(system-reminder|pasted_content|task-notification|agent-message|cross-session-message|local-command-[a-z]+)\b[^<>]*+>.*?(?:</\1>|\Z)", re.DOTALL)
-_NAMED_ZH = re.compile(r"((?:密码|口令|密钥|令牌)\s*+(?:[=:：]|是|为)?\s*+)[!-~]{6,}")
 _BEARER = re.compile(r"(?i)\b(bearer|basic)\s+[\w.~+/=-]{12,}", re.ASCII)
 # Match through the final @ in the authority, before e-mail and key detection.
 _USERINFO = re.compile(r"""(\b[a-z][a-z0-9+.-]{1,12}://)[^/?#\s<>"']*@""", re.IGNORECASE | re.ASCII)
 _URL = re.compile(r"""\b([a-z][a-z0-9+.-]{1,12})://((?:\[secret\]@)?(?:\[[a-fA-F0-9:]+\])?[^\s<>"'`)\]}]+)""", re.IGNORECASE | re.ASCII)
 _SIGNED = re.compile(r"(?i)(signature|x-amz-|x-goog-|[?&](?:sig|token|key|auth|expires|se|sp|code|secret|password)=)")
-_MAIL = re.compile(r"(?<![\w.+-])[\w.+-]++@(?:[\w-]++\.)++[a-zA-Z]++(?![\w-]|\.[\w-])", re.ASCII)
+_MAIL = re.compile(r"(?<![\w.+-])[\w.+-]++(?<!\\[nrt])@(?:[\w-]++\.)++[a-zA-Z]++(?![\w-]|\.[\w-])", re.ASCII)
 _IPV4 = re.compile(r"(?<![\w.])(?:\d{1,3}\.){3}\d{1,3}(?![\w.]*\.\d)(?::\d+)?", re.ASCII)
 _IPV6 = re.compile(r"(?<![\w:])(?:[0-9a-f]{1,4}:){3,7}[0-9a-f]{1,4}(?![\w:])|(?<![\w:])(?:[0-9a-f]{1,4}:){1,6}:[0-9a-f:]*(?![\w:])", re.IGNORECASE | re.ASCII)
 _MAC = re.compile(r"(?i)\b(?:[0-9a-f]{2}[:-]){5}[0-9a-f]{2}\b", re.ASCII)
@@ -184,6 +184,12 @@ class Redactor:
     @staticmethod
     def _path(path: str) -> str:
         """The name of the file, and not where it is."""
+        # Preserve relative alternatives in a shell brace expansion.
+        _, brace, group = path.rpartition("/{")
+        if brace and group.endswith("}") and "," in group:
+            choices = group[:-1].split(",")
+            if all(item and not item.startswith(("/", "~", "../")) for item in choices):
+                return "…/{" + ",".join(_tokens(item) for item in choices) + "}"
         name = PurePosixPath(path.rstrip("/")).name
         # Repeated hex placeholders in absolute paths were protected before.
         if re.fullmatch(r"([a-fA-F0-9])\1{31,}", PurePosixPath(name).stem):
@@ -211,7 +217,6 @@ class Redactor:
             return f"\x00{len(kept) - 1}\x00"
 
         text = _URL.sub(lambda m: keep(self._url(m)), text.replace("\x00", ""))
-        text = _NAMED_ZH.sub(rf"\1{SECRET}", text)
         text = _BEARER.sub(rf"\1 {SECRET}", text)
         text = _MAIL.sub(MAIL, text)
         text = _MAC.sub(ADDRESS, text)
@@ -226,6 +231,10 @@ class Redactor:
         def path(match: re.Match[str]) -> str:
             if not recorded and r"\ " in match[0] and match[0].startswith(("/Users/", "/home/", "~/")):
                 return "…/[file]"
+            # A quoted @/ prefix denotes a project import alias.
+            if match.start() and text[match.start() - 1] == "@" and (
+                    match.start() == 1 or text[match.start() - 2] in ("'", '"', " ")):
+                return match[0]
             # An awk pattern ends at the slash before its action.
             if "/{" in match[0] and re.search(r"""\b(?:awk|sed)\b[^\n]*['"][^'"]*$""", text[max(0, match.start()-120):match.start()]):
                 return match[0]

@@ -9,7 +9,7 @@ import shlex
 from collections.abc import Mapping
 from typing import Any
 
-from .credentials import SECRET, sensitive, verification
+from .fields import SECRET, field_mask
 from .reader import Fact, digest, does
 from .redact import Redactor, line
 
@@ -120,11 +120,11 @@ def _command_title(body: str) -> str:
 
 def parameters(redact: Redactor, args: Mapping[str, Any]) -> Fact:
     table = {}
-    verify = verification(args)
+    mask = field_mask(args)
     for key, value in args.items():
         if isinstance(value, float) and not math.isfinite(value):
             value = None
-        if sensitive(key, value, verification=verify) or key in ("thread_ts", "message_ts"):
+        if key in mask or key in ("thread_ts", "message_ts"):
             value = SECRET
         if value is not None and not isinstance(value, (int, float)):
             value = excerpt(clean(redact, value))
