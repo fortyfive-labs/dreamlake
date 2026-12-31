@@ -1,5 +1,10 @@
 # Release notes
 
+## Unreleased
+
+- `client.bundles.visibility`, `set_visibility` and `set_entry_visibility` read and set
+  [who can open a bundle or single entries of it](bundle-visibility.md).
+
 ## 0.76.2 — Pictures in Codex sessions
 
 [Follow a Codex session](workflow.md#record-claude-code-or-codex) with

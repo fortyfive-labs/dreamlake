@@ -11,6 +11,9 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Iterator
 from urllib.parse import quote, urlsplit
 
+from . import bundle_visibility
+from .bundle_visibility import BundleAccess
+
 if TYPE_CHECKING:
     from ._client import DreamLakeClient
 
@@ -253,7 +256,7 @@ class AssetSearchPage:
 
 
 class Bundles:
-    """Bundle reads under the caller's current access."""
+    """Bundle search, and who can open a bundle, under the caller's current access."""
 
     def __init__(self, client: DreamLakeClient):
         self.client = client
@@ -325,6 +328,35 @@ class Bundles:
             if cursor in seen or not page.hits:
                 raise BundleSearchError("invalid_bundle_search_cursor", 502)
             seen.add(cursor)
+
+    def visibility(self, namespace: str, bundle: str) -> BundleAccess:
+        """Who can open the bundle and each entry of its latest version."""
+        return bundle_visibility.read(self.client, namespace, bundle)
+
+    def set_visibility(self, namespace: str, bundle: str, visibility: str) -> BundleAccess:
+        """Make the bundle ``"public"``, ``"unlisted"`` or ``"private"``.
+
+        Entries follow it until the first entry setting. After that, this
+        changes only the bundle's overview.
+        """
+        return bundle_visibility.set_bundle(self.client, namespace, bundle, visibility)
+
+    def set_entry_visibility(self, namespace: str, bundle: str, entries: dict[str, str], *,
+                             revoke_guest_link: bool = False) -> BundleAccess:
+        """Set who can open single entries, such as ``{"pile-1": "public"}``.
+
+        The first call makes every entry you do not name private, and entries
+        added later start private. This cannot be undone: the entries never
+        follow the bundle again. Settings apply to every version. A file that a
+        private entry uses stays closed for others, even when an open entry
+        lists it; read ``warnings`` of the result.
+
+        A bundle with a guest link is refused, because that link opens
+        everything; ``revoke_guest_link=True`` ends the link first. Large
+        settings are sent in parts of 500. After an error, ``changed`` of
+        ``BundleVisibilityError`` names the entries already saved.
+        """
+        return bundle_visibility.set_entries(self.client, namespace, bundle, entries, revoke_guest_link)
 
     @staticmethod
     def _page(raw: Any, namespace: str, bundle: str, version: int | None) -> AssetSearchPage:
