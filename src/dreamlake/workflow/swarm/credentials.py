@@ -25,6 +25,7 @@ from typing import Any
 from .fields import (
     HELP,
     SECRET,
+    SMART_QUOTES,
     field_mask,
     is_pair,
     markup,
@@ -96,12 +97,13 @@ def _option_value(program: str, option: str, value: str) -> bool:
 # A lossless shell lexer. Keep the original spelling and offsets. Runs of
 # ordinary characters, escapes, and quotes are disjoint. Never evaluate input.
 _LEX = re.compile("(?P<help>" + HELP.pattern + r""") |
-    (?P<break>[;|&()\n]) | (?P<space>[ \t\r]++)
+    (?P<break>[;|&()\n]) | (?P<space>[ \t\r]++|\\\n)
   | (?i:<your[ _-]\w+>)
   | (?P<comment>(?<!\S)\#[^\n]*+)
   | (?P<single>'(?:[^'\\]++|\\[\s\S])*+'?)
   | (?P<double>"(?:[^"\\]++|\\[\s\S])*+"?)
-  | (?P<escape>\\[^\n]?) | (?P<plain>[^\s;|&()'"\\]++) | .
+  | (?P<smart>""" + SMART_QUOTES + r""")
+  | (?P<escape>\\[^\n]?) | (?P<plain>[^\s;|&()'"\\“‘「『]++) | .
 """, re.VERBOSE | re.MULTILINE)
 _ASSIGN = re.compile(r"([a-zA-Z_]\w*)=(?!=)")
 _OPTION = re.compile(r"^--?([\w.-]+)(=)?")
@@ -109,6 +111,32 @@ _PAIR = re.compile(r"""(?ix)
     (?<![\w.-]) (["']?) (mot[ \t]+de[ \t]+passe|(?:api|access|private|session|signature)[ \t]+key|[\w][\w.-]*+) \1
     [ \t]*+ (?:\])? [ \t]*+ (:=|=>|\|\|=|\?=|= (?![=]) | : (?!//)) [ \t]*+
 """)
+# Accept a small grammar of references, not arbitrary unquoted identifiers.
+# A type annotation may itself have a default that still needs checking.
+_IDENT = r"[A-Za-z_]\w*+"
+_PATH = rf"{_IDENT}(?:\.{_IDENT})*+"
+_ENV = r"""os\.environ\[(?:"[A-Z_]\w*+"|'[A-Z_]\w*+')\]"""
+_CODE_PREFIX = re.compile(rf"(?:{_ENV}|{_PATH})")
+_END_EXPR = r"(?=[ \t]*+(?:[,;)#\r\n]|$))"
+_ANNOTATION = re.compile(
+    r"(?:(?:typing\.)?Optional\[(?:str|bytes|int|bool|float)\]|(?:str|bytes|int|bool|float)"
+    r"(?:[ \t]*+\|[ \t]*+None)?)[ \t]*+(?:(=)[ \t]*+|(?=[,;)#\r\n]|$))")
+_DEFAULT_VALUE = re.compile(r"(?:0|None)" + _END_EXPR)
+_ARG = rf"""(?:{_PATH}|"\[secret\]"|'\[secret\]')"""
+_ARGS = rf"{_ARG}(?:[ \t]*+,[ \t]*+{_ARG})*+"
+_REFERENCE_EXPR = re.compile(
+    rf"(?P<ref>{_ENV}|{_PATH})(?P<call>\([ \t]*+(?:{_ARGS}[ \t]*+)?\))?"
+    + _END_EXPR)
+_SMART_LITERAL = re.compile(SMART_QUOTES)
+_COMMA = re.compile(r"[ \t]*+,[ \t]*+")
+_CALL_START = re.compile(rf"""(?<![\w.])({_PATH})\([ \t]*+""")
+
+
+def _code_reference(text: str, start: int, name: str) -> bool:
+    ref = _REFERENCE_EXPR.match(text, start)
+    return bool(ref and (ref["call"] or "." in ref["ref"] or ref["ref"] == name))
+
+
 _REFERENCE = re.compile(r"\{[ \t]*+[a-zA-Z_$][\w$]*+(?:\.[\w$]++)*+[ \t]*+\}")
 _BARE = re.compile(r"""(?:\\[^\n]|[^\s,;'"&|)\]}\\])++""")
 _QUOTED = re.compile(r"""(?:"(?:[^"\\]++|\\.)*+"?|'(?:[^'\\]++|\\.)*+'?)""", re.DOTALL)
@@ -228,6 +256,7 @@ def _shell(words: Iterator[tuple[str, str]], depth: int) -> list[str]:
     # A secret word ending in $ may be followed by a command substitution.
     substitution = False
     skip = 0
+    last_word = ""
     for word, raw in words:
         if substitution:
             substitution = False
@@ -239,14 +268,18 @@ def _shell(words: Iterator[tuple[str, str]], depth: int) -> list[str]:
                 skip += (raw == "(") - (raw == ")")
                 continue
             skip = 0
-        if not word and raw and raw[0] in " \t\r\n;|&()-":
+        if not word and raw and (raw == "\\\n" or raw[0] in " \t\r\n;|&()-"):
             if raw[0] in "\n;|&()":
-                program = ""
+                if raw in "()":
+                    # An argument named user is not a .netrc directive.
+                    netrc = False
+                program = last_word = ""
                 pending = ""
                 positional = 0
                 no_file = False
             out.append(raw)
             continue
+        previous, last_word = last_word, word
         if depth and not pending and raw.startswith("#"):
             # Quotes in a shell comment cannot absorb the next command.
             out.append("#" + scrub(raw[1:], depth - 1))
@@ -266,7 +299,28 @@ def _shell(words: Iterator[tuple[str, str]], depth: int) -> list[str]:
                 raw = SECRET
             out.append(raw)
             continue
+        if raw.startswith("-") and not pending and re.fullmatch(r"[\w.][\w.-]*", previous) and sensitive(previous):
+            # Program flags with attached arguments have their own grammar.
+            raw, pending = _option(program, word, raw)
+            if pending or SECRET in raw:
+                out.append(raw)
+                continue
+            pending = previous
         if pending:
+            # A setting can precede a switch that introduces its value.
+            # Preserve the switch even when the setting alone is sensitive.
+            switch = _OPTION.match(word) if raw.startswith("-") else None
+            if switch and pending not in ("literal", "send") and not pending.startswith("-"):
+                if switch[2] and switch.end() < len(word):
+                    if not placeholder(word[switch.end():]):
+                        raw = word[:switch.end()] + SECRET
+                    pending = ""
+                out.append(raw)
+                continue
+            if program == "set" and pending.lower() == "token" and word in ("limit", "count", "limits", "counts"):
+                pending = ""
+                out.append(raw)
+                continue
             if _METAVAR.fullmatch(word) and word == raw and pending not in ("send", "literal"):
                 out.append(raw)
                 pending = ""
@@ -303,6 +357,10 @@ def _shell(words: Iterator[tuple[str, str]], depth: int) -> list[str]:
             name = assignment[1]
             env = name == "KEY" or (name == "key" and out[-1:] != ["("] and not raw.startswith("key=lambda"))
             private = sensitive(name, word.partition("=")[2], option=env)
+            # The shell lexer splits calls at "(". Defer possible references
+            # to the assignment parser, which can see the entire expression.
+            if private and not env and not name.isupper() and _CODE_PREFIX.fullmatch(raw, assignment.end()):
+                private = False
             if program == "vault write" and not placeholder(word.partition("=")[2]):
                 private = True
             if private and not (name == "key" and sensitive(word[4:])):
@@ -317,7 +375,7 @@ def _shell(words: Iterator[tuple[str, str]], depth: int) -> list[str]:
             program = "gcloud secrets"
         elif word == "secret" and program in ("gh", "kubectl", "oc"):
             program = "gh secret" if program == "gh" else "kubectl secret"
-        elif program in ("gh secret", "kubectl secret") and not word.startswith("-"):
+        elif program in ("gh secret", "kubectl secret", "gcloud secrets") and not word.startswith("-"):
             # A secret can have the same name as another program.
             out.append(raw)
             continue
@@ -436,6 +494,30 @@ def _stdin(text: str, depth: int) -> str:
     return "".join(lines)
 
 
+def _call_literals(text: str) -> str:
+    """Inspect literal arguments of credential functions, even outside assignments."""
+    pieces: list[str] = []
+    cursor = 0
+    for call in _CALL_START.finditer(text):
+        if call.start() < cursor or not (sensitive(call[1]) or call[1].split(".")[-1] == "getpass"):
+            continue
+        start = call.end()
+        while True:
+            arg = _QUOTED.match(text, start) or _SMART_LITERAL.match(text, start) or _CODE_PREFIX.match(text, start)
+            if not arg:
+                break
+            if arg.re != _CODE_PREFIX and not placeholder(arg[0].strip("\"'“”‘’「」『』")):
+                opening = arg[0][0]
+                closing = {"“": "”", "‘": "’", "「": "」", "『": "』"}.get(opening, opening)
+                pieces.extend((text[cursor:start], opening, SECRET, closing))
+                cursor = arg.end()
+            comma = _COMMA.match(text, arg.end())
+            if not comma:
+                break
+            start = comma.end()
+    return "".join(pieces) + text[cursor:]
+
+
 def _pairs(text: str) -> str:
     """Scan field assignments in config, source, DSNs and embedded fragments."""
     pieces: list[str] = []
@@ -471,6 +553,16 @@ def _pairs(text: str) -> str:
         option = separator == "=" and not match[1] and (
             name == "KEY" or (match[0] == "key=" and not text.startswith("lambda", start)
                               and text[max(0, match.start() - 1):match.start()] != "("))
+        if not multiline and not match[1] and not option and not name.isupper() and name.lower() not in _HEADERS:
+            if separator == ":" and (annotation := _ANNOTATION.match(text, start)):
+                if not annotation[1]:
+                    continue
+                start = annotation.end()
+                if start >= len(text) or _DEFAULT_VALUE.match(text, start):
+                    continue
+                separator = "="
+            if separator == "=" and _code_reference(text, start, name):
+                continue
         if text.startswith(('f"', "f'", 'r"', "r'", '$"', "$'"), start) and name.lower() != "key":
             start += 1
         if text.startswith("$", start) and re.match(r"\$\{\w+\}", text[start:start+128]):
@@ -610,13 +702,18 @@ def scrub(text: str, depth: int = 5) -> str:
     if "\n" in text or "," in text or "\t" in text or "|" in text:
         text = tables(text)
     text = neighbours(text)
+    if "(" in text:
+        text = _call_literals(text)
     if depth and ("|" in text or "<<" in text):
         text = _stdin(text, depth)
     if depth and "\\\n" in text:
         joined = text.replace("\\\n", "")
         cleaned = scrub(joined, depth - 1)
         if joined != cleaned:
-            return cleaned
+            # Keep continuations between arguments only if the resulting
+            # command still agrees with the fully joined security check.
+            spaced = scrub(text, 0)
+            return spaced if spaced.replace("\\\n", "") == cleaned else cleaned
     if any(c in text for c in "-= \t"):
         text = "".join(_shell(_words(text), depth))
     text = _pairs(text)

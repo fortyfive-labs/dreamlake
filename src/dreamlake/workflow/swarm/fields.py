@@ -272,16 +272,21 @@ _LITERAL = re.compile(r"""(?:"(?:[^"\\]++|\\.)*+"?|'(?:[^'\\]++|\\.)*+'?|[\w$*]+
 # to a line so a prompt cannot consume the command or report after it.
 _LABEL = re.compile(r"""(?ix)
     (?P<zh>密码|密碼|口令|密钥|密鑰|令牌)
-    | (?<![\w.-])(?P<name>(?:api|access|session|private)[ ]key|mot[ ]de[ ]passe|[a-z_][\w.-]*+)
-      (?=[ \t]|['’]s\b)
+    | (?<![a-z0-9_.-])(?P<name>(?:api|access|session|private)[ ]key|mot[ ]de[ ]passe|contraseña|[a-z_][a-z0-9_.-]*+)
+      (?=[ \t：是为為设設改应應“‘「『]|['’]s\b)
 """)
 _JOIN = re.compile(r"""(?ix)
-    (?:[ \t]*+(?:已?(?:改成|改为|改為|设(?:置)?[为成]|設(?:置)?[為成]|是|为|為|成)|=>|->|[：:=])[ \t]*+
-    | [ \t]++(?:is|was|equals|to|as|with|ist|est|es|lautet)\b[ \t:=]*+
+    (?:[ \t]*+(?:(?:已|应该|應該)?(?:改成|改为|改為|设(?:置)?[为成]|設(?:置)?[為成]|是|为|為|成)|=>|->|[：:=])[ \t]*+
+    | [ \t]++(?P<change>(?:was[ \t]++)?changed[ \t]++from)[ \t]++
+    | [ \t]++(?P<account>for)[ \t]++[^\s:：]++[ \t]*+[:：][ \t]*+
+    | [ \t]++(?:should[ \t]++be|is|was|equals|to|as|with|ist|est|es|lautet)\b[ \t:=]*+
     | ['’]s[ \t]++)
 """)
-_WORD = re.compile(r"""[^\s,;，；。！？<>()\[\]{}"'“”‘’]++""")
-_QUOTE = re.compile(r'''"(?:[^"\\\r\n]++|\\.)*+"?|'(?:[^'\\\r\n]++|\\.)*+'?|“[^”\r\n]*+”?|‘[^’\r\n]*+’?|「[^」\r\n]*+」?|\x60[^\x60\r\n]*+\x60?''')
+_WORD = re.compile(r"""[^\s,;，；。！？<>()\[\]{}"'“”‘’「」『』]++""")
+SMART_QUOTES = r"“[^”\r\n]*+”?|‘[^’\r\n]*+’?|「[^」\r\n]*+」?|『[^』\r\n]*+』?"
+_QUOTE = re.compile(r""""(?:[^"\\\r\n]++|\\.)*+"?|'(?:[^'\\\r\n]++|\\.)*+'?|""" + SMART_QUOTES + r"""|\x60[^\x60\r\n]*+\x60?""")
+_TO = re.compile(r"(?i)[ \t]++to[ \t]++")
+_SWITCH = re.compile(r"--?[a-zA-Z][\w.-]*+(?==|\s|$)")
 _PASSWORD = re.compile(r"(?i)password|passwd|passphrase|passwort|contraseña|mot de passe|^pw$")
 _END = re.compile(r"[.!?。！？,，;；]|[ \t]*+\r?$")
 _ORDINARY = frozenset({
@@ -333,6 +338,13 @@ HELP = re.compile(r"""
 """, re.MULTILINE | re.VERBOSE)
 
 
+def _masked_word(word: re.Match[str]) -> str:
+    raw = word[0]
+    if word.re == _QUOTE and len(raw) > 1 and raw[-1] in "\"'”’」』\x60":
+        return raw[0] + SECRET + raw[-1]
+    return SECRET
+
+
 def _sentence(line: str) -> str:
     if HELP.match(line):
         return line
@@ -348,14 +360,29 @@ def _sentence(line: str) -> str:
         start = join.end() if join else label.end()
         while start < len(line) and line[start] in " \t":
             start += 1
-        if start == label.end() or start >= len(line):
+        if start >= len(line) or _SWITCH.match(line, start):
             continue
         # Keep assignment and header syntax for the config parser unless
         # the surrounding words introduce a password in a sentence.
         if not label["zh"] and join and join[0].strip() in ("=", ":") and (
-                name.lower() == "key" or not line[max(0, label.start() - 64):label.start()].strip()):
+                name.lower() == "key" or line[label.start() - 1:label.start()] in ("(", ",")
+                or not line[max(0, label.start() - 64):label.start()].strip()):
             continue
+        # A change names two separate values. Keep the connecting words.
         quoted = _QUOTE.match(line, start)
+        if join and join["change"]:
+            old = quoted or _WORD.match(line, start)
+            if not old:
+                continue
+            pieces.extend((line[cursor:start], _masked_word(old)))
+            cursor = scanned = old.end()
+            to = _TO.match(line, cursor)
+            if not to:
+                continue
+            start = to.end()
+            quoted = _QUOTE.match(line, start)
+        if not quoted and start == label.end():
+            continue
         word = quoted or _WORD.match(line, start)
         if not word:
             continue
@@ -364,17 +391,16 @@ def _sentence(line: str) -> str:
         if not raw or placeholder(raw.strip("\"'")):
             continue
         end = start + len(raw)
-        if not quoted and not looks_like_value(raw):
+        if not quoted and not looks_like_value(raw) and not (join and (join["change"] or join["account"])):
             # A plain word can be a password at the end of a sentence.
             # Chinese status messages do not require spaces between words.
             if not join or not raw.isascii() or raw.lower() in _ORDINARY:
                 continue
-            if not label["zh"] and not _PASSWORD.search(name):
+            if not label["zh"] and join[0].isascii() and not _PASSWORD.search(name):
                 continue
             if not _END.match(line, end):
                 continue
-        replacement = raw[0] + SECRET + raw[-1] if quoted and len(raw) > 1 and raw[-1] in "\"'”’」\x60" else SECRET
-        pieces.extend((line[cursor:start], replacement))
+        pieces.extend((line[cursor:start], _masked_word(word)))
         cursor = end
     pieces.append(line[cursor:])
     return "".join(pieces)
