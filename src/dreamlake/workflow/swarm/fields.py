@@ -10,6 +10,10 @@ from typing import Any
 
 SECRET = "[secret]"
 
+# Git helper configuration can also be an arbitrary shell program. Accept
+# only complete, known invocations without extra arguments or substitutions.
+GIT_HELPERS = {"cache", "store", "manager", "manager-core", "osxkeychain", "libsecret", "!gh auth git-credential"}
+
 _WORDS = re.compile(r"[\W_]+|(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])")
 _PRIVATE = frozenset({
     "passwort", "contraseña", "password", "passwords", "passwd", "pw", "pwd", "pass", "passphrase", "secret", "secrets",
@@ -46,6 +50,10 @@ def sensitive(name: str, value: Any = _UNKNOWN, *, option: bool = False, verific
         return False
     label = " ".join(parts)
     if label in ("pass rate", "token ids", "token id", "password hint"):
+        return False
+    # A pass can be a stage in a report. Inspect the fields within
+    # the object. Scalar passwords, including DB_PASS, remain private.
+    if isinstance(value, Mapping) and parts[-1] == "pass" and not _PRIVATE.intersection(parts[:-1]):
         return False
     if label == "key":
         if option or name.startswith("-"):
@@ -207,6 +215,10 @@ def is_pair(first: str, second: Any, *, standalone: bool = False) -> bool:
                 (standalone or not isinstance(second, str) or second.lower() not in _COLUMN_NAMES))
 
 
+# A loop binding also looks like a two-column data row.
+_BINDING = re.compile(r"[ \t]*+(?:async[ \t]++)?for[ \t]++[a-zA-Z_]++[ \t]*+,[ \t]*+[a-zA-Z_]++[ \t]++in\b")
+
+
 def tables(text: str) -> str:
     """Use the header once for all subsequent records. Preserve separators and padding."""
     out = []
@@ -215,7 +227,7 @@ def tables(text: str) -> str:
     lines = text.splitlines(keepends=True)
     rows = iter(enumerate(lines))
     for index, line in rows:
-        if line.lstrip().startswith("-") and not _RULE.fullmatch(line):
+        if _BINDING.match(line) or (line.lstrip().startswith("-") and not _RULE.fullmatch(line)):
             columns.clear()
             out.append(line)
             continue
@@ -345,6 +357,14 @@ def _masked_word(word: re.Match[str]) -> str:
     return SECRET
 
 
+_DECLARATION = re.compile(r"\b(?:const|let|var)[ \t]++$")
+_COMPOUND = re.compile(r"[A-Za-z]++(?:-[A-Za-z]++)++")
+
+
+def declared(text: str, start: int) -> bool:
+    return bool(_DECLARATION.search(text, max(0, start - 64), start))
+
+
 def _sentence(line: str) -> str:
     if HELP.match(line):
         return line
@@ -365,7 +385,7 @@ def _sentence(line: str) -> str:
         # Keep assignment and header syntax for the config parser unless
         # the surrounding words introduce a password in a sentence.
         if not label["zh"] and join and join[0].strip() in ("=", ":") and (
-                name.lower() == "key" or line[label.start() - 1:label.start()] in ("(", ",")
+                name.lower() == "key" or declared(line, label.start()) or line[label.start() - 1:label.start()] in ("(", ",")
                 or not line[max(0, label.start() - 64):label.start()].strip()):
             continue
         # A change names two separate values. Keep the connecting words.
@@ -388,7 +408,16 @@ def _sentence(line: str) -> str:
             continue
         scanned = word.end()
         raw = word[0] if quoted else word[0].rstrip(".!?，。！")
+        if name.lower() == "credential.helper" and raw.strip("\"'") in GIT_HELPERS:
+            continue
         if not raw or placeholder(raw.strip("\"'")):
+            continue
+        # In prose these can be verbs or adjectives, as in "pass
+        # read-only files". Keep explicit assignments and quoted values private.
+        if not join and not quoted and (
+            name.lower() in ("pass", "private") and _COMPOUND.fullmatch(raw)
+            or name.lower() == "auth" and raw == "git-credential"
+        ):
             continue
         end = start + len(raw)
         if not quoted and not looks_like_value(raw) and not (join and (join["change"] or join["account"])):
