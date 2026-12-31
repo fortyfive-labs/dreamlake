@@ -9,7 +9,15 @@ from __future__ import annotations
 import re
 from collections.abc import Iterator
 
-from .fields import LOOKUP, SECRET, SMART_QUOTES, declared, placeholder, sensitive
+from .fields import (
+    LOOKUP,
+    SECRET,
+    SHELL_DIRS,
+    SMART_QUOTES,
+    declared,
+    placeholder,
+    sensitive,
+)
 
 _PATH = r"[A-Za-z_]\w*+(?:\.[A-Za-z_]\w*+)*+"
 _HEAD = re.compile(rf"""(?mx)
@@ -62,6 +70,8 @@ def _mixed(word: str) -> bool:
 def _start(text: str, head: re.Match[str]) -> int | None:
     """Distinguish an expression from an option, header or plain config scalar."""
     name, pos = head["name"], head.end()
+    if name in SHELL_DIRS and not head["index"]:
+        return None  # Let the assignment parser distinguish a directory from a DSN.
     member = name.rsplit(".", 1)[-1].lower()
     if not (sensitive(name) or member in ("key", "keyname", "getpass")):
         first = _FIRST.match(text, pos) if LOOKUP.search(name) else None

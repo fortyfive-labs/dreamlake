@@ -26,6 +26,7 @@ from .fields import (
     GIT_HELPERS,
     HELP,
     SECRET,
+    SHELL_DIRS,
     SMART_QUOTES,
     field_mask,
     is_pair,
@@ -282,6 +283,10 @@ def _shell(words: Iterator[tuple[str, str]], depth: int) -> list[str]:
                 raw = SECRET
             out.append(raw)
             continue
+        if not pending and word in SHELL_DIRS:
+            last_word = ""
+            out.append(raw)
+            continue
         if raw.startswith("-") and not pending and re.fullmatch(r"[\w.][\w.-]*", previous) and sensitive(previous):
             # Program flags with attached arguments have their own grammar.
             raw, pending = _option(program, word, raw)
@@ -349,7 +354,7 @@ def _shell(words: Iterator[tuple[str, str]], depth: int) -> list[str]:
         if assignment and assignment.end() < len(raw) and raw[assignment.end()] not in "{[<":
             name = assignment[1]
             env = name == "KEY" or (name == "key" and out[-1:] != ["("] and not raw.startswith("key=lambda"))
-            private = sensitive(name, word.partition("=")[2], option=env)
+            private = name not in SHELL_DIRS and sensitive(name, word.partition("=")[2], option=env)
             # The shell lexer splits calls at "(". Defer possible references
             # to the assignment parser, which can see the entire expression.
             start = assignment.end()
@@ -516,6 +521,8 @@ def _pairs(text: str) -> str:
         name, separator = match[2], match[3]
         start = match.end()
         limit = following.start() if following else len(text)
+        if name in SHELL_DIRS and text[max(0, match.start()-2):match.start()].endswith(("$", "${")):
+            continue  # A colon after a shell expansion can separate PATH entries.
         nearby = bool(_VERIFY.search(text, max(0, start - 80), start + 80))
         if name.lower() != "key" and not sensitive(name, verification=nearby):
             continue
@@ -620,6 +627,14 @@ def _pairs(text: str) -> str:
             continue
         if name == "key" and quoted and sensitive(value):
             continue
+        # A shell assignment can name a relative directory. In a connection
+        # string the same uppercase spelling is a password field.
+        if name in SHELL_DIRS and match[0] == name + "=" and not value.startswith("{"):
+            before = text[max(0, match.start()-256):match.start()].rstrip(" \t")
+            previous = before[:-1].rsplit(";", 1)[-1].lstrip()
+            after_field = before.endswith(";") and "=" in previous and not previous.startswith(("export ", "env "))
+            if not after_field and not re.match(r";[ \t]*+[\w ]++=", text[end:end+64]):
+                continue
         if not sensitive(name, value, option=option, verification=nearby):
             continue
         quote = text[start] if quoted and not header else ""

@@ -234,8 +234,8 @@ class Swarm:
         self.calls[f["id"]] = f
 
     def _on_discard(self, f: Event) -> None:
-        if self.calls.get(f["id"], {}).get("t") == "preview":
-            del self.calls[f["id"]]
+        if f.get("cell_wait") or self.calls.get(f["id"], {}).get("t") == "preview":
+            self.calls.pop(f["id"], None)
 
     def _on_call(self, f: Event) -> None:
         if f["agent"] == MAIN and f["status"] == "working" and self.interrupted is not None:

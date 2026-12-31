@@ -9,6 +9,8 @@ from itertools import pairwise
 from typing import Any
 
 SECRET = "[secret]"
+# Exact shell names only. MYSQL_PWD and the pwd field of a DSN are credentials.
+SHELL_DIRS = frozenset({"PWD", "OLDPWD"})
 
 # Git helper configuration can also be an arbitrary shell program. Accept
 # only complete, known invocations without extra arguments or substitutions.
@@ -41,7 +43,7 @@ def placeholder(value: Any) -> bool:
 
 def sensitive(name: str, value: Any = _UNKNOWN, *, option: bool = False, verification: bool = False) -> bool:
     """Shared decision for a parsed name and value, including native tool parameters."""
-    if placeholder(value):
+    if placeholder(value) or (option and name in SHELL_DIRS):
         return False
     if _TRANSLATED.search(name):
         return True
@@ -211,6 +213,10 @@ _COLUMN_NAMES = {"user", "username", "name", "email", "id", "role", "host", "acc
 
 
 def is_pair(first: str, second: Any, *, standalone: bool = False) -> bool:
+    if standalone and first.lstrip("-") in SHELL_DIRS:
+        return False  # Also accept a two-word argv.
+    if re.fullmatch(r"(?:printenv|echo|export) +(?:OLD)?PWD", first):
+        return False  # A shell pipeline can look like a two-column table.
     return bool(_HEADER.fullmatch(first) and sensitive(first, second) and
                 (standalone or not isinstance(second, str) or second.lower() not in _COLUMN_NAMES))
 
@@ -377,7 +383,9 @@ def _sentence(line: str) -> str:
         if label.start() < scanned:
             continue
         name = label[0]
-        if name.lower() != "key" and not sensitive(name):
+        if label.start() and line[label.start() - 1] == "$" and re.match(r"(?:OLD)?PWD\b", name):
+            continue  # A suffix such as .log is outside the variable name.
+        if name in SHELL_DIRS or (name.lower() != "key" and not sensitive(name)):
             continue
         join = _JOIN.match(line, label.end())
         start = join.end() if join else label.end()

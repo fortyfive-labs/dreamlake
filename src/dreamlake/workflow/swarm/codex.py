@@ -100,6 +100,7 @@ class CodexReader(Reader):
         self.state.setdefault("aimed", {})
         if self.calls:
             self.state.setdefault("collab", {})
+            self.state.setdefault("cell_waits", {})
             self.state.setdefault("declined", {})
             self.state.setdefault("wrappers", {})
             self.state.setdefault("bindings", {})
@@ -191,6 +192,8 @@ class CodexReader(Reader):
         active = {key for group in self.state.get("wrappers", {}).values()
                   for wrapper in group.values() for key in wrapper["commands"]}
         for f in facts:
+            if f["t"] in ("call", "call_result") and f["id"] in self.state["cell_waits"]:
+                continue
             if f["t"] == "preview" and f["id"] not in active:
                 continue
             if f["t"] == "agent" and digest(self.state["agents"][f["id"]]["path"]) in self.state.get("encrypted_paths", {}):
@@ -238,7 +241,7 @@ class CodexReader(Reader):
         if wrapper in group:
             return
         commands: list[str] = []
-        group[wrapper] = {"at": at, "commands": commands}
+        group[wrapper] = {"commands": commands}
         raw = row.get("input") or ""
         for index, match in enumerate(_CMD.finditer(raw)):
             command = next(g for g in match.groups() if g is not None)
@@ -257,8 +260,8 @@ class CodexReader(Reader):
                 for preview in closed["commands"]:
                     yield {"t": "discard", "at": at, "id": preview}
 
-    def _bind(self, agent: str, row: Fact, key: str) -> tuple[str, int | None]:
-        """Consume once, in item order. Ambiguous concurrent wrappers stay separate."""
+    def _bind(self, agent: str, row: Fact, key: str) -> str:
+        """Reuse only a preview's node ID. All fields, even fallback times, come from the item."""
         group = self.state["wrappers"].get(agent, {})
         item = row["item"]
         parent = (item.get("parent_call_id") or row.get("parent_call_id") or item.get("wrapper_id")
@@ -272,8 +275,8 @@ class CodexReader(Reader):
         if wrapper and wrapper["commands"]:
             preview = wrapper["commands"].pop()
             self.state["bindings"][key] = preview
-            return preview, wrapper["at"]
-        return key, None
+            return preview
+        return key
 
     def _facts(self, agent: str, at: int, kind: str, row: dict[str, Any]) -> Iterator[Fact]:
         if not self.state["begun"]:
@@ -356,6 +359,17 @@ class CodexReader(Reader):
         elif what == "function_call" and row.get("name") in ("send_message", "followup_task"):
             yield from self._send(agent, at, row)
 
+    def _cell_wait(self, key: str, name: str, args: Fact, item: Fact, at: int) -> Iterator[Fact]:
+        """The request or the receipt alone may identify the cell being awaited."""
+        if name.rsplit(".", 1)[-1] != "wait" or ("cell_id" not in args and "cell_id" not in item):
+            return
+        assert self.calls
+        self.state["cell_waits"][key] = True
+        pending = self.calls.pending.pop(key, None)
+        collaboration = self.state["collab"].pop(key, None)
+        if pending or collaboration:
+            yield {"t": "discard", "id": key, "at": at, "cell_wait": True}
+
     def _collaboration(self, agent: str, at: int, row: Fact) -> Iterator[Fact]:
         calls = self.calls
         assert calls
@@ -390,7 +404,10 @@ class CodexReader(Reader):
                 yield {"t": "call_result", "at": at, "id": key, "output": excerpt(clean(self.redact, row.get("output", "")))}
             return
 
-        name = item.get("name") or item.get("tool")
+        name = item.get("name") or item.get("tool") or ""
+        yield from self._cell_wait(key, name, item.get("arguments") or {}, item, at)
+        if key in self.state["cell_waits"]:
+            return
         if item.get("type") == "SubAgentActivity":
             # A later notification of a child's completion isn't a call.
             name = {"started": "spawn_agent", "interacted": "send_message", "closed": "close_agent"}.get(item.get("kind"))
@@ -563,6 +580,9 @@ class CodexReader(Reader):
                 except ValueError:
                     pass
             args = dict(given) if isinstance(given, dict) else {"input": given}
+            yield from self._cell_wait(key, name, args, info, at)
+            if key in self.state["cell_waits"]:
+                return
             output = info.get("output") or info.get("result") or output
             if name == "web.search":
                 body = str(info.get("query") or args.pop("query", "") or args.pop("q", "") or args.pop("input", ""))
@@ -602,12 +622,9 @@ class CodexReader(Reader):
             return
         if complete:
             self._new("completed", agent, id)
-        fallback = None
         if tool == "command" and not fact:
-            binding, fallback = self._bind(agent, row, key)
+            binding = self._bind(agent, row, key)
         start, at = _times(row, at, fact)
-        if fallback is not None and "start" not in _recorded_times(row) and start == at and not started:
-            start = min(fallback, at)
         if complete:
             self.state["bindings"].pop(key, None)
         if fact and start != fact["start"]:

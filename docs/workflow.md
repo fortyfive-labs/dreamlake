@@ -147,6 +147,8 @@ calls or UDFs.
 Codex can show a preview while a wrapper runs. Only the recorded tool
 items count as calls. A skipped command disappears when the wrapper ends.
 Parallel commands can arrive in a different order from their previews.
+The recorded item supplies the command and its timing. Waiting for a
+running cell adds no call. A wait for agents still appears.
 
 With `--calls`, the main agent’s last answer appears under **Answer**.
 The recorder keeps the redacted text and takes up to three summary lines

@@ -11,7 +11,7 @@ particular agent program, so `graph.py` can draw a swarm of any of them. All tex
     run      agent                         a transcript of an agent has its first line
     step     agent text                    what it does now
     preview  agent id tool title start     provisional until an item arrives or the wrapper closes
-    discard  id                            a preview without an item
+    discard  id                            a preview without an item or a cell wait
     answer   text                          redacted final reply of the main agent
     call     agent id tool title args input? output? exit? status reason? start end? runs? udf?
     commit   agent id title branch

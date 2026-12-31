@@ -157,3 +157,34 @@ def test_verification_in_sibling_field():
 def test_long_plain_input(pattern):
     text = pattern * 10000
     assert clean(Redactor(local=False), text) == text
+
+
+@pytest.mark.parametrize("text", [
+    "echo $PWD.out TMPDIR=$PWD/tmp", "echo $PWD-store TMPDIR=$PWD/tmp", "printenv PWD | cat",
+    "export ROOT=$PWD; PWD=dist2 make", "export ROOT=$PWD TMPDIR=$PWD/tmp make", "export ROOT=$OLDPWD TMPDIR=$PWD/tmp make -j2",
+    'export ROOT="$PWD" TMPDIR="$PWD/tmp" make', "export PATH=$PWD:$PATH make",
+    'cmd --dir="$PWD" --out "$OLDPWD/bin"', 'echo "$PWD" "$PWD/tmp"', "echo $PWD report3",
+    "echo PWD --output sample4", "env PWD=build3 OLDPWD=build2 make", "printenv PWD OLDPWD",
+    'PWD="$PWD/tmp" make', 'PWD="./build" make', "echo ok; PWD=build3 make",
+    "tool --PWD build3 --OLDPWD build2", "tool --PWD=build3", 'cmd -C $PWD -o $PWD/out',
+    'make -C "${PWD}/src" OUT="${OLDPWD}/build"', 'echo "${PWD:-build3}"',
+    'export PWD=$PWD TMPDIR=$PWD/tmp make', 'echo "$PWD:build3"',
+    json.dumps(["cmd", "--root", "$PWD", "--output", "out3"]), json.dumps(["--PWD", "work3"]),
+])
+def test_working_directories(text):
+    redact = Redactor(local=False)
+    assert redact(text) == text
+    assert clean(redact, text) == text
+    assert json.loads(clean(redact, {"command": text}))["command"] == text
+
+
+@pytest.mark.parametrize("text", [
+    "pwd=hunter2", "MYSQL_PWD=hunter2", "env PWD=build3 MYSQL_PWD=hunter2 make",
+    "export ROOT=$PWD MYSQL_PWD=hunter2 db", "echo $PWD --password hunter2",
+    "Driver={Test};UID=sample;PWD=hunter2;", 'PWD="hunter2";UID=sample;',
+    "tool --pwd hunter2", "DB_PWD=hunter2", "PWD: hunter2",
+])
+def test_password_next_to_directory(text):
+    redact = Redactor(local=False)
+    assert "hunter2" not in clean(redact, text)
+    assert "hunter2" not in clean(redact, {"command": text})
