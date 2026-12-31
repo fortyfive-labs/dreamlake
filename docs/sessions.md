@@ -4,6 +4,15 @@
 through the existing account-authenticated REST API. It does not start, resume,
 attach, send input, upload transcripts, or create users/services.
 
+For **local** collection use the optional
+[Session Sync CLI](https://cli.dreamlake.ai/session-sync). `dl ss scan`
+works offline. After setup, `dl ss sync` can transfer eligible records under
+a separate source grant. These commands do not require a compute node.
+Reading or linking a registry entry through Python never grants access
+to a conversation on disk. See the
+[migration guide](https://docs.dreamlake.ai/session-sync/migration) for
+an existing Nymph collector.
+
 ```python
 from dreamlake import DreamLakeClient
 
@@ -26,8 +35,9 @@ no access. Query/permission failures are not retried against another namespace.
 
 `get(namespace, registry_id)` returns metadata without execution authority.
 The ID is the DreamLake 24-character registry ID, not a native provider UUID;
-`vendorSessionId` identifies the provider conversation. Descriptors retain
-server-provided host/enrollment/machine/Unix-user binding, `archiveOnly`,
+`vendorSessionId` identifies the provider conversation. When present, descriptors retain
+the server-provided host/enrollment/machine/Unix-user binding. Independent
+Session Sync sources have no execution target. Check `archiveOnly`,
 `canManage`, observation timestamps, fresh `runState` and durable `attention`.
 A binding is not proof that transport is connected. Silence makes live runtime
 unknown; it does not prove a process stopped or resolve waiting/error attention.

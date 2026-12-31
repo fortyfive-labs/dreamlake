@@ -6,6 +6,12 @@ The user-facing CLI is the **standalone DreamLake CLI**, not this package:
 curl -fsSL https://dl.dreamlake.ai/install.sh | bash
 ```
 
+The default installer provides `dl`. To add a tool, choose an
+[official CLI plugin](https://cli.dreamlake.ai/plugins). The Python package
+does not install plugins. For local Codex or Claude Code history, see
+[Session Sync](https://cli.dreamlake.ai/session-sync). For a compute node,
+see [Nymph](https://cli.dreamlake.ai/nymph).
+
 `upload`, `download`, `list`, `create`, `delete` and `update`
 have been removed from the Python package — install the standalone CLI and
 run them there. `pip install dreamlake` does not install a
