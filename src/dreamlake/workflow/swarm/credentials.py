@@ -80,7 +80,7 @@ _LONG = {"openssl": {"passin", "passout", "k"}, "curl": {"user", "proxy-user", "
          "wget": {"http-passwd", "ftp-passwd"}, "redis-cli": {"auth"},
          "keytool": {"storepass", "keypass", "srcstorepass", "deststorepass", "srckeypass", "destkeypass"},
          "smbclient": {"user", "authentication-file"}, "lftp": {"user"},
-         "plink": {"pw"}, "pscp": {"pw"}, "psftp": {"pw"}, "gh secret": {"body"},
+         "plink": {"pw"}, "pscp": {"pw"}, "psftp": {"pw"}, "gh secret": {"body", "g"},
          "kubectl secret": {"from-literal"}, "rsync": {"password-file"}}
 _SETTERS = {"aws", "set", "setenv", "export", "env", "npm", "yarn", "pnpm", "heroku", "config",
             "ansible", "ansible-playbook", "vault", "redis-cli", "oc", "kubectl"}
@@ -237,6 +237,7 @@ def _shell(words: Iterator[tuple[str, str]], depth: int) -> list[str]:
     substitution = False
     skip = 0
     last_word = ""
+    search_glob = False
     for word, raw in words:
         if substitution:
             substitution = False
@@ -254,12 +255,16 @@ def _shell(words: Iterator[tuple[str, str]], depth: int) -> list[str]:
                     # An argument named user is not a .netrc directive.
                     netrc = ""
                 program = last_word = ""
+                search_glob = False
                 pending = ""
                 positional = 0
                 no_file = False
             out.append(raw)
             continue
         previous, last_word = last_word, word
+        glob_value, search_glob = search_glob, False
+        if not previous and word == "rg":
+            program = word
         if not pending and word == "private" and _OPTION.fullmatch(previous):
             last_word = ""  # An option value cannot introduce the next switch.
             out.append(raw)
@@ -294,7 +299,16 @@ def _shell(words: Iterator[tuple[str, str]], depth: int) -> list[str]:
                 out.append(raw)
                 continue
             pending = previous
+            # Only a positional search term can introduce a file glob.
+            # A secret option may itself be followed by another switch.
+            search_glob = program == "rg" and word in ("-g", "--glob") and not previous.startswith("-")
         if pending:
+            # In rg, a search for a secret name can precede a file glob.
+            # Only exempt simple wildcard words, never credential options.
+            if glob_value and re.fullmatch(r"\*(?:[a-zA-Z]++\*)+", word):
+                pending = ""
+                out.append(raw)
+                continue
             if pending.lower() == "credential.helper" and word in GIT_HELPERS:
                 pending = ""
                 out.append(raw)

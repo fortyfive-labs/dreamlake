@@ -177,7 +177,7 @@ class Reader:
         """A quick look at a line before it is parsed."""
         return True
 
-    def _rows(self, file: Path) -> Iterator[dict[str, Any]]:
+    def _rows(self, file: Path, *, until: int | None = None) -> Iterator[dict[str, Any]]:
         """The complete new lines of a file. It is only read."""
         offset = self.state["offsets"].get(file.name, 0)
         try:
@@ -186,6 +186,8 @@ class Reader:
             with open(file, "rb") as stream:
                 stream.seek(offset)
                 for raw in stream:
+                    if until is not None and offset + len(raw) > until:
+                        break
                     if not raw.endswith(b"\n"):  # the program still writes this line
                         break
                     offset += len(raw)

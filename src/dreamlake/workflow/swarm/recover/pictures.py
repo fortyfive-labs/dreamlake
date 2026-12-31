@@ -7,19 +7,45 @@ import os
 import re
 from collections import defaultdict
 from pathlib import Path
+from urllib.parse import unquote
 
 from ..follow import Pictures
 from ..reader import digest
 
 _EXT = r"\.(?:png|jpe?g|webp)"
 _FILE = re.compile(_EXT + "$", re.IGNORECASE)
-_ARGUMENT = re.compile(r"""(?:^|[\s"'=>(,])([\w./@+~-]+""" + _EXT + r""")(?=$|[\s"'),;])""", re.IGNORECASE)
+_ARGUMENT = re.compile(
+    r"""(?:^|[\s=>(,])(?:"([^"\n]+""" + _EXT + r""")"|'([^'\n]+""" + _EXT + r""")'|((?:[\w./@+~%:-]|\\ )+""" + _EXT + r"""))(?=$|[\s),;])""",
+    re.IGNORECASE)
+_LOCAL = re.compile(r"file://(?:localhost)?(/(?!/)[^?#\\\r\n]*)", re.IGNORECASE | re.ASCII)
+_UNSAFE = re.compile(r"%(?:00|2f|5c|(?![0-9a-f]{2}))", re.IGNORECASE | re.ASCII)
+
+
+def _local(name: str) -> str | None:
+    if "\0" in name or name.startswith("//"):
+        return None
+    if "://" not in name and not name.lower().startswith("file:"):
+        return name
+    uri = _LOCAL.fullmatch(name)
+    if not uri or _UNSAFE.search(uri[1]):
+        return None
+    try:
+        return unquote(uri[1], errors="strict")
+    except UnicodeError:
+        return None
+
+
+def _arguments(command: str) -> list[str]:
+    return [(a or b or c).replace("\\ ", " ") for a, b, c in _ARGUMENT.findall(command)]
+
+
 _VIEW = re.compile(r"""\bview_image\s*\(\s*\{\s*["']?path["']?\s*:\s*["']([^"'\n]+)["']""")
 
 
 def paths(row: dict, cwd: str) -> list[tuple[str, str | None]]:
     """Direct file tools and literal image arguments to shell tools."""
-    names, calls = [], {}
+    names: list[str | None] = []
+    calls = {}
     payload = row.get("payload") or {}
     what = payload.get("type")
     if row.get("type") == "assistant":
@@ -28,7 +54,7 @@ def paths(row: dict, cwd: str) -> list[tuple[str, str | None]]:
                 continue
             given = tool.get("input") or {}
             if tool.get("name") == "Bash":
-                names.extend(_ARGUMENT.findall(given.get("command") or ""))
+                names.extend(_arguments(given.get("command") or ""))
             else:
                 name = given.get("file_path") or given.get("path")
                 names.append(name)
@@ -40,22 +66,30 @@ def paths(row: dict, cwd: str) -> list[tuple[str, str | None]]:
             names.append(item.get("path"))
         elif kind == "FileChange" and isinstance(item.get("changes"), dict):
             names.extend(item["changes"])
-        elif kind == "CommandExecution" and not item.get("exit_code"):
+        elif (kind == "CommandExecution" and not item.get("exit_code")
+              and str(item.get("status")).lower() not in ("failed", "error", "declined", "cancelled", "stopped", "interrupted")):
             command = item.get("command") or ""
-            names.extend(_ARGUMENT.findall(command if isinstance(command, str) else " ".join(command)))
+            names.extend(_arguments(command if isinstance(command, str) else " ".join(command)))
             cwd = item.get("cwd") or cwd
     elif what == "function_call" and payload.get("name") in ("view_image", "exec_command"):
-        args = json.loads(payload.get("arguments") or "{}")
+        args = payload.get("arguments") or {}
+        if isinstance(args, str):
+            args = json.loads(args)
         names.append(args.get("path"))
         calls[args.get("path")] = payload.get("call_id")
-        names.extend(_ARGUMENT.findall(args.get("cmd") or ""))
+        names.extend(_arguments(args.get("cmd") or ""))
         cwd = args.get("workdir") or cwd
     elif what == "custom_tool_call":
         names.extend(_VIEW.findall(payload.get("input") or ""))
         if len(names) == 1:
             calls[names[0]] = payload.get("call_id")
-    return list(dict.fromkeys((os.path.normpath(os.path.join(cwd, n)), calls.get(n)) for n in names
-                              if isinstance(n, str) and _FILE.search(n) and "://" not in n and "\0" not in n))
+    folder = _local(cwd)
+    found = []
+    for name in names:
+        path = _local(name) if isinstance(name, str) else None
+        if path and _FILE.search(path) and (folder is not None or os.path.isabs(path)):
+            found.append((os.path.normpath(os.path.join(folder or "", path)), calls.get(name)))
+    return list(dict.fromkeys(found))
 
 
 def embedded(row):
