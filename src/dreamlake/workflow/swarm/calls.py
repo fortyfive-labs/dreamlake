@@ -29,8 +29,15 @@ def inline_title(code: str) -> str:
     """Prefer an output file to the inputs. Only inspect literals, never run the script."""
     file = r"""(?<![\w.*{}-])([\w.*{}-]+\.[a-zA-Z][a-zA-Z0-9]{0,7})["']"""
     for row in code.splitlines():
-        if re.search(r"\b(savefig|save|imwrite|to_csv|to_json|write_text|write_bytes)\s*\(", row) or re.search(
-                r"""^(?>.*?\bopen\().*?,\s*["'][wax]""", row):
+        write = re.search(r"\b(savefig|save|imwrite|to_csv|to_json|write_text|write_bytes)\s*\(", row)
+        if write or re.search(r"""^(?>.*?\bopen\().*?,\s*["'][wax]""", row):
+            target_text = row[write.end():] if write else row
+            literal = re.search(r"""(["'])([^"'\n]+?\.[a-zA-Z][a-zA-Z0-9]{0,7})\1""", target_text)
+            if literal:
+                return "Writes " + literal[2].rsplit("/", 1)[-1].replace("\\ ", " ")
+            escaped = re.match(r"\s*((?:[\w./-]|\\ )+\.[a-zA-Z][a-zA-Z0-9]{0,7})(?=[,)])", target_text)
+            if escaped:
+                return "Writes " + escaped[1].rsplit("/", 1)[-1].replace("\\ ", " ")
             target = re.search(file, row)
             if target:
                 return "Writes " + target[1]
@@ -99,7 +106,7 @@ def _command_title(body: str) -> str:
             sub = " " + args[0] if args and re.fullmatch(r"[a-z][\w-]*", args[0]) else ""
             return "Runs " + program + sub
         if program == "cat" and args and args[0].startswith(">"):
-            target = " ".join(args).lstrip("> ").split()
+            target = [args[0].lstrip(">")] if args[0].lstrip(">") else args[1:]
             if target:
                 name = target[0].rsplit("/", 1)[-1]
                 if name.endswith(".py") and re.search(r"""(?:python[\d.]*|\$\w*PY["']?)\s+""" + re.escape(target[0]) + r"(?:\s|$)", code):

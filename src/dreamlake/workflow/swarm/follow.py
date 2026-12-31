@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 import hashlib
 import json
 import logging
@@ -224,6 +225,11 @@ class Follower:
         self.about = {key.casefold(): excerpt(clean(self.reader.redact, value)) for key, value in (about or {}).items()}
         self.question = excerpt(clean(self.reader.redact, question)) if question else None
         self.pictures = Pictures(pictures, self.reader.redact)
+        self._sent_blobs: set[str] = set()
+        self._views: dict[tuple[str, str], str] = {}
+        self.codex_pictures = calls and program.kind == "codex" and pictures is not None
+        if self.codex_pictures:
+            self.reader.capture = self._capture
         self.swarm = Swarm(self.pictures, phases=self.phases, tasks=self.tasks, question=self.question, about=self.about)
         self.wake = threading.Event()
         self.stopping = False
@@ -234,7 +240,9 @@ class Follower:
 
     def send(self, events: list[dict[str, Any]]) -> None:
         for ref in list(self.pictures.blobs):
-            self.sink.blob(self.pictures.blobs[ref])
+            if ref not in self._sent_blobs:
+                self.sink.blob(self.pictures.blobs[ref])
+                self._sent_blobs.add(ref)
             del self.pictures.blobs[ref]
         batch: list[dict[str, Any]] = []
         size = 0
@@ -305,12 +313,16 @@ class Follower:
         for i, fact in enumerate(facts):
             self.swarm.apply(fact)
             if fact["t"] != "step" or i == len(facts) - 1:
-                events += self.swarm.flush()
+                # The last picture in a turn may belong on the answer itself.
+                events += self.swarm.flush(defer_picture=i < len(facts) - 1)
         self.send(events)
 
     def read(self) -> list[dict[str, Any]]:
         """Use the same local routing and public ids for live and recovered sessions."""
         facts = self.reader.read()
+        if self.codex_pictures:
+            for fact in facts:
+                fact.pop("media", None)  # tool records already supply the approved pictures
         if self.reader.raw:
             return facts
         # A working call is also in the reader's pending table. Keep its local owner there.
@@ -332,16 +344,34 @@ class Follower:
 
     def _capture(self, row: dict[str, Any], at: int) -> Iterator[dict[str, Any]]:
         """Live equivalent of the approved file check in recovery. Never save raw paths."""
-        from .recover.pictures import paths
+        from .recover.pictures import embedded, paths
 
-        for path, _ in paths(row, row.get("cwd") or ""):
-            if os.path.isabs(path):
-                for image in self.pictures(path):
-                    yield {"t": "approved", "at": at, "image": image}
+        if not self.pictures._listed():
+            return
+        agent = row.get("agent", MAIN)
+        try:
+            for path, call in paths(row, row.get("cwd") or ""):
+                if call and self.codex_pictures:
+                    self._views[agent, call] = Path(path).name
+                if os.path.isabs(path) and Path(path).is_file():
+                    for image in self.pictures(path):
+                        fact = {"t": "approved", "at": at, "image": image}
+                        if self.codex_pictures:
+                            fact["agent"] = agent
+                        yield fact
+            if self._views and isinstance(row["payload"].get("output"), list):
+                for call, data in embedded(row):
+                    name = self._views.pop((agent, call), None)
+                    if name:
+                        snapshot = self.pictures.approved(base64.b64decode(data, validate=True), name)
+                        if snapshot:
+                            yield {"t": "approved", "at": at, "agent": agent, "image": snapshot}
+        except Exception as error:  # noqa: BLE001 - a malformed picture must not interrupt a session
+            log.debug("no picture from a tool: %s", type(error).__name__)
 
     def step(self) -> int:
         """One look at the files. Returns the number of new facts."""
-        if self.reader.calls and self.pictures.allowed:
+        if not self.codex_pictures and self.reader.calls and self.pictures.allowed:
             self.reader.capture = self._capture
         facts = self.read()
         facts += self._quiet([*self.facts, *facts] if not self.connected else [])
@@ -354,8 +384,13 @@ class Follower:
             self.connect()
         silent = self._silent()
         if facts or silent != self.swarm.silent:
-            for fact in facts if known else ():
-                self.swarm.apply(fact)
+            if known and self.codex_pictures:
+                # A picture receipt can be later than the command's recorded
+                # end. Emit each change at its own time, as in the first read.
+                self.play(facts)
+            elif known:
+                for fact in facts:
+                    self.swarm.apply(fact)
             self.swarm.silent = silent
             self.send(self.swarm.flush())
         return len(facts)
@@ -381,6 +416,10 @@ class Follower:
                 swarm.apply(fact)
         found = []
         for id, agent in swarm.agents.items():
+            # A completed Codex turn already has an end in the transcript.
+            # File modification times can be much later, especially on replay.
+            if self.codex_pictures and id == MAIN and agent["status"] == "waiting":
+                continue
             if agent["status"] in LIVE and self._file(id).exists():
                 found.append({"t": "quiet", "at": int(self._file(id).stat().st_mtime * 1000), "agent": id})
         return found
@@ -423,6 +462,15 @@ class Follower:
 
     def finish(self) -> None:
         """For a session that has ended."""
+        if self.connected and self.codex_pictures:
+            # Child transcripts can arrive before the parent's request. Use
+            # the same order as show, without guesses about idle agents.
+            from .codex import timed
+
+            ordered = sorted((f for f in timed(self.facts) if f["t"] not in ("preview", "quiet")),
+                             key=lambda f: f["seen"] if "seen" in f else f["at"])
+            if ordered != self.facts:
+                self.swarm = self.swarm.chronological(ordered)
         self.send(self.swarm.finish())
 
 

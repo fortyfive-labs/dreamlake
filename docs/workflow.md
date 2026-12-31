@@ -127,7 +127,7 @@ A table row without its header can also leave a value visible.
 Review the session before sharing it, including pictures and anything
 your program sends directly through the SDK.
 
-Version 0.76.1 starts a fresh recording when you follow a session again.
+Version 0.76.2 starts a fresh recording when you follow a Codex session again.
 It does not change earlier recordings. In 0.75.0 a value after
 `--key` could appear in a title, request or message. Check earlier
 recordings before sharing them again.
@@ -201,6 +201,11 @@ To allow a picture, inspect it first. Run `sha256sum chart.png > pictures.txt`
 and pass `--pictures pictures.txt`. The recorder checks the bytes against
 the list before including a picture from the session. It does not
 redact the contents of pictures.
+
+With `--calls`, both `follow` and `show` include each approved Codex
+picture once. Local paths and `file:///` or `file://localhost/` URLs
+are accepted. When the recorder can identify the command that wrote
+the picture, it links the picture to that command.
 
 ## Check delivery
 

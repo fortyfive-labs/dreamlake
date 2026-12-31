@@ -107,6 +107,7 @@ class Swarm:
         self.spawned: dict[str, str] = {}
         self.output_at: dict[str, int] = {}
         self.turn_image: Event | None = None
+        self.approved: dict[str, Event] = {}
         self.program_final = False
         self.outputs: dict[str, tuple[str, Event]] = {}
         self.frames: dict[tuple[str, int], Event] = {}
@@ -314,6 +315,18 @@ class Swarm:
                 self._end(MAIN, f["at"], "waiting", "")
             main.update(status="waiting", action={"text": f"Waits for {_some(busy, 'agent')}" if busy else "Waits for the next message", "at": f["at"]})
 
+    def chronological(self, facts: list[Event]) -> Swarm:
+        """Reconcile late agent records against the canvas already sent."""
+        ordered = Swarm(self.pictures, phases=self.phases, tasks=self.tasks, question=self.question, about=self.about)
+        ordered.program_final = self.program_final
+        for fact in facts:
+            ordered.apply(fact)
+        ordered._sent_title = self._sent_title
+        ordered._sent_nodes = self._sent_nodes
+        ordered._sent_edges = self._sent_edges
+        ordered._sent_messages = self._sent_messages
+        return ordered
+
     def finish(self, previous: str | None = None) -> list[Event]:
         """Close remaining work only once the recording is final."""
         killed = self.interrupted is not None
@@ -405,6 +418,8 @@ class Swarm:
                 self.owner.setdefault(made, f["agent"])
 
     def _on_approved(self, f: Event) -> None:
+        if f.get("agent"):
+            f = self.approved.setdefault(f["image"]["src"], f)
         self.turn_image = f["image"]
 
     def _on_answer(self, f: Event) -> None:
@@ -423,7 +438,7 @@ class Swarm:
         agent, key = f["agent"], f["id"]
         self._agent(agent)["shown"] = True
         node = {"kind": "output", "title": f["title"]}
-        self._on_approved(f)
+        self.turn_image = f["image"]
         if f.get("final"):
             self.program_final = True
             self.outputs.pop("o-answer", None)
@@ -519,7 +534,7 @@ class Swarm:
         return {"kind": "output", "view": "selection" if len(pictures) > 1 else "image" if pictures else "data", "images": pictures or None,
                 "title": name, "text": " · ".join(text) or None, "links": links or None, "dash": {"charts": [_list("Results", sorted(rows)[::-1], self._clock)]}}
 
-    def _draw(self) -> tuple[dict[str, dict[str, Any]], dict[str, dict[str, Any]]]:
+    def _draw(self, *, defer_picture: bool = False) -> tuple[dict[str, dict[str, Any]], dict[str, dict[str, Any]]]:
         nodes: dict[str, dict[str, Any]] = {}
         edges: dict[str, dict[str, Any]] = {}
 
@@ -536,6 +551,21 @@ class Swarm:
                     made = self._results_node(id)
                     if made:
                         nodes[f"o-{id}"] = made
+        attached = {image.get("src") for _, node in self.outputs.values() for image in node.get("images", [])}
+        for ref, picture in self.approved.items():
+            key = "p-" + ref.removeprefix("blob:")[:24]
+            if ref in attached:
+                continue
+            image = picture["image"]
+            # Use the answer slot for the latest live picture until the
+            # first answer arrives. Adding its text then needs no new image.
+            if image == self.turn_image and "o-answer" not in self.outputs and not self.program_final:
+                key = "o-answer"
+            if defer_picture and self.turn_image and key not in self._sent_nodes:
+                continue
+            self.output_at[key] = picture["at"]
+            nodes[key] = {"kind": "output", "title": image["caption"][:100], "view": "image", "images": [image]}
+            edge(self.key(picture["agent"]), key, "output")
         for key, (maker, node) in self.outputs.items():
             nodes[key] = dict(node)
             edge(self.key(maker), key, "output")
@@ -567,13 +597,13 @@ class Swarm:
 
     # To the canvas.
 
-    def flush(self) -> list[Event]:
+    def flush(self, *, defer_picture: bool = False) -> list[Event]:
         """The events since the last call. Each can be sent twice."""
         events: list[Event] = []
         if self.title and self.title != self._sent_title:
             events.append({"op": "session", "at": self.at, "title": self.title})
             self._sent_title = self.title
-        nodes, edges = self._draw()
+        nodes, edges = self._draw(defer_picture=defer_picture)
         events += self._mail(self._sent_nodes)
         gone = [id for id in self._sent_nodes if id not in nodes]
         for id in gone:
@@ -712,7 +742,9 @@ class Swarm:
             name = self.files.get(key) or (images[0].get("caption") if len(images) == 1 else None)
             if name and self.calls:
                 actor = MAIN if e["from"] == MAIN else e["from"].removeprefix("a-")
-                writer = picture_writer(calls, name, at, actor)
+                # The viewer may be a different agent from the writer.
+                automatic = images and images[0].get("src") in self.approved
+                writer = picture_writer(calls, name, at, None if automatic else actor)
                 if writer and writer["id"] in keep:
                     result["madeBy"] = "c-" + writer["id"]
                     owner = nodes[result["madeBy"]]["of"]

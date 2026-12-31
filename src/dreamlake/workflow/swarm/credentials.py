@@ -260,6 +260,8 @@ def _shell(words: Iterator[tuple[str, str]], depth: int) -> list[str]:
             out.append(raw)
             continue
         previous, last_word = last_word, word
+        if not previous and word == "rg":
+            program = word
         if not pending and word == "private" and _OPTION.fullmatch(previous):
             last_word = ""  # An option value cannot introduce the next switch.
             out.append(raw)
@@ -295,6 +297,13 @@ def _shell(words: Iterator[tuple[str, str]], depth: int) -> list[str]:
                 continue
             pending = previous
         if pending:
+            # In rg, a search for a secret name can precede a file glob.
+            # Only exempt simple wildcard words, never credential options.
+            if (program == "rg" and previous in ("-g", "--glob") and not pending.startswith("-")
+                    and re.fullmatch(r"\*(?:[a-zA-Z]++\*)+", word)):
+                pending = ""
+                out.append(raw)
+                continue
             if pending.lower() == "credential.helper" and word in GIT_HELPERS:
                 pending = ""
                 out.append(raw)

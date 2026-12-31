@@ -1,5 +1,13 @@
 # Release notes
 
+## 0.76.2 — Pictures in Codex sessions
+
+[Follow a Codex session](workflow.md#record-claude-code-or-codex) with
+`--calls --pictures pictures.txt` to see the same approved pictures as
+`show`. Repeated views share one picture. Command titles keep spaces in
+file names. The recorder also keeps simple `rg -g` globs after search terms
+such as `password`.
+
 ## 0.76.1 — The last answer of a session
 
 [Record Claude Code or Codex](workflow.md#record-claude-code-or-codex)
