@@ -1,12 +1,9 @@
 """Facts to the graph of a live session. Knows nothing of an agent program: see `reader.py` for the facts.
 
 What a reader sees, and why:
-- a round is one card: what a person asked for, and what came of it. Rounds stand in the order of time;
-- an agent belongs to the round of its newest task. So the present is at the end, and agents that finished in
-  an earlier round are lines in the card of that round, which opens on a click. Once nobody works, all of them
-  are shown;
+- each request has its own card, in order of time. An agent belongs to the round of its newest task;
 - one node for each agent, whatever it did: its tasks are the steps of its plan, so the waterfall shows when it
-  worked and when it rested. A tool call only changes the line that says what the agent does now;
+  worked and when it rested. Detailed tool calls are opt-in;
 - one node for the results of an agent, not one for each.
 
 The canvas follows from the state each time (`_draw`), and `flush` sends what changed.
@@ -17,13 +14,16 @@ from __future__ import annotations
 import html
 import re
 import time
-from typing import Any, Callable, Iterable
+from collections.abc import Callable, Iterable
+from typing import Any
+
+from .calls import picture_writer
+from .redact import line
 
 Event = dict[str, Any]
 MAIN = "main"
-PREFIXES = ("main", "a-", "r-", "o-", "e-", "p-")
+PREFIXES = ("main", "a-", "r-", "o-", "e-", "p-", "c-", "u-")
 LIVE = ("working", "waiting")
-WHOLE = 25  # agents of a session at rest that are shown all at once
 
 
 def _span(ms: int) -> str:
@@ -69,14 +69,28 @@ def short(text: str, words: int = 4) -> str:
 class Swarm:
     """`apply` takes facts, `flush` gives the events that bring a canvas to the present state."""
 
-    def __init__(self, pictures: Callable[[str], list[Any]] | None = None) -> None:
+    def __init__(self, pictures: Callable[[str], list[Any]] | None = None, *, question: str | None = None, about: dict[str, str] | None = None,
+                 tasks: dict[str, str] | None = None, phases: list[tuple[int, str]] | None = None) -> None:
         # `pictures` gives the image fields for the path of a file or a folder, without those that nobody allowed.
         self.pictures = pictures or (lambda _path: [])
+        self.phases = phases or []
+        self.tasks = tasks
+        self.question = question
+        self.about = about or {}
+        self.calls: dict[str, Event] = {}
+        self.left_behind: set[str] = set()  # open calls at a turn boundary, possibly completed later
+        self.interrupted: int | None = None
+        self.starts: dict[str, int] = {}
         self.at = self.begun = 0
         self.title = ""
         self.agents: dict[str, dict[str, Any]] = {}
         self.rounds: list[dict[str, Any]] = []
         self.messages: dict[str, Event] = {}
+        self.inputs: dict[str, list[str]] = {}
+        self.sources: dict[str, str] = {}
+        self.files: dict[str, str] = {}
+        self.spawned: dict[str, str] = {}
+        self.output_at: dict[str, int] = {}
         self.outputs: dict[str, tuple[str, Event]] = {}
         self.frames: dict[tuple[str, int], Event] = {}
         self.silent: dict[str, int] = {}  # minutes since the last sign of an agent, when that is long; from outside
@@ -110,12 +124,13 @@ class Swarm:
         if agent["runs"] and agent["runs"][-1]["status"] == "doing":
             return
         agent["runs"].append({"text": text, "status": "doing", "start": at})
+        agent.pop("reason", None)
         agent.update(status="working", error=None, action=None, needs=set())
 
     def _end(self, id: str, at: int, status: str, text: str) -> None:
         agent = self.agents[id]
         if agent["runs"] and agent["runs"][-1]["status"] == "doing":
-            agent["runs"][-1].update(status="done", end=max(at, agent["runs"][-1]["start"]))
+            agent["runs"][-1].update(status="stopped" if status == "stopped" else "done", end=max(at, agent["runs"][-1]["start"]))
         agent.update(status=status, action={"text": text, "at": at} if text else None)
 
     def _task(self, id: str, at: int, text: str) -> None:
@@ -155,20 +170,34 @@ class Swarm:
         self.title = f["title"]
 
     def _on_person(self, f: dict[str, Any]) -> None:
-        """Messages stay in one round until a task follows from them."""
+        """Each typed message is a request. Slack messages can share a round."""
+        if self.interrupted is not None and f["at"] >= self.interrupted:
+            self._resume()
         # An old message of a thread that is read only now belongs to the round in which it was written.
         round = next((r for r in reversed(self.rounds) if r["said"][0][0] <= f["at"]), self.rounds[0] if self.rounds else None)
-        if round is None or round is self.rounds[-1] and round["tasks"]:
+        if (round is None or f["place"] == "typed" or round["said"][0][2] == "typed"
+                or round is self.rounds[-1] and round["tasks"]):
             round = {"id": f"r-{f['id']}", "said": [], "tasks": []}
             self.rounds.append(round)
         said = round["said"]
         said.append((f["at"], f["who"], f["place"], f.get("text")))
         said.sort(key=lambda m: m[0])
+        if f.get("sdk"):
+            # Each SDK prompt starts its own turn, including text-only turns.
+            self._begin(MAIN, f["at"], "Reads request")
+            self.agents[MAIN]["round"] = len(self.rounds)
+            self.agents[MAIN]["runs"][-1]["of"] = len(self.rounds) - 1
 
     def _on_agent(self, f: dict[str, Any]) -> None:
         id, at = f["id"], f["at"]
         agent = self._agent(id)
-        agent.update(name=f["name"], parent=f["parent"], model=f.get("model"), shown=True, prompt={k: f[k] for k in ("summary", "detail", "raw") if f.get(k)} or None)
+        self.starts[id] = at
+        if f.get("encrypted_task"):
+            agent["encrypted_task"] = f["encrypted_task"]
+        if f.get("spawn"):
+            self.spawned[f["spawn"]] = id
+        prompt = {k: f[k] for k in ("summary", "detail", "raw") if f.get(k)}
+        agent.update(name=f["name"], parent=f["parent"], model=f.get("model"), shown=True, prompt=prompt or None)
         self._agent(f["parent"])
         self._begin(id, at, short(f["name"]))
         if f["parent"] == MAIN:
@@ -179,13 +208,41 @@ class Swarm:
         agent = self._agent(f["agent"])
         agent["model"] = f.get("model") or agent["model"]
         if f.get("text") and not agent["prompt"]:
+            if self.tasks is not None:
+                agent["prompt"] = {"summary": f["text"], "ownWords": True}
+                return
             agent["prompt"] = {"summary": f["text"], "detail": "- This is the task in the agent's own words. The program stores the prompt encrypted."}
+
+    def _on_call(self, f: Event) -> None:
+        if f["agent"] == MAIN and f["status"] == "working" and self.interrupted is not None:
+            self._resume()
+        self.calls[f["id"]] = f
+        agent = self._agent(f["agent"])
+        agent["shown"] = True
+        self.starts.setdefault(f["agent"], f["start"])
+        resumed = agent["status"] == "waiting" and agent["runs"] and agent["runs"][-1]["status"] == "stopped"
+        if f["status"] == "working" and (not agent["runs"] or resumed):
+            self._on_step(dict(f, text=f["title"]))
+
+    def _on_spawn(self, f: Event) -> None:
+        self.spawned[f["id"]] = f["target"]
+        if f.get("task"):
+            self._agent(f["target"])["encrypted_task"] = f["task"]
+
+    def _on_call_result(self, f: Event) -> None:
+        if f["id"] in self.calls:
+            call = self.calls[f["id"]]
+            change: Event = {k: f[k] for k in ("start", "end") if k in f}
+            if f.get("output"):
+                field = "reason" if call["status"] == "denied" else "output"
+                change[field] = f["output"]
+            self.calls[f["id"]] = {**call, **change}
 
     def _on_step(self, f: dict[str, Any]) -> None:
         id, at = f["agent"], f["at"]
         agent = self._agent(id)
         agent["steps"] += 1
-        if agent["status"] in ("done", "error") and agent["runs"] and at < agent["runs"][-1].get("end", 0) + 2000:
+        if agent["status"] in ("done", "error", "stopped") and agent["runs"] and at < agent["runs"][-1].get("end", 0) + 2000:
             return  # a last line that came after the note of the end
         if id == MAIN:
             now = len(self.rounds)
@@ -196,13 +253,55 @@ class Swarm:
         agent["runs"][-1].setdefault("of", len(self.rounds) - 1)
         agent.update(status="working", action={"text": f["text"], "at": at})
 
+    def _resume(self) -> None:
+        self.interrupted = None
+        main = self.agents[MAIN]
+        main.pop("reason", None)
+        main.update(status="waiting", action=None)
+
+    def _boundary(self, agent: str) -> None:
+        # Keep outstanding calls live until a result arrives or the recording ends.
+        for key, call in self.calls.items():
+            if call["agent"] == agent and call["status"] == "working":
+                self.left_behind.add(key)
+
+    def _close_calls(self, agent: str, at: int, stopped: bool, reason: str = "") -> None:
+        for key, call in self.calls.items():
+            if call["agent"] != agent or call["status"] != "working":
+                continue
+            if stopped and key not in self.left_behind:
+                self.calls[key] = dict(call, at=at, end=at, status="stopped", reason=reason)
+            else:
+                # The boundary tells us the call was abandoned, not when it ended.
+                self.calls[key] = dict(call, status="error", reason="No end in the record")
+
     def _on_turn(self, f: dict[str, Any]) -> None:
         main = self.agents[MAIN]
+        self._boundary(MAIN)
+        if f["state"] == "begin" and self.interrupted is not None:
+            self._resume()
         if f["state"] == "end" and main["status"] == "working":
             busy = sum(a["status"] in LIVE for id, a in self.agents.items() if id != MAIN)
+            if f.get("sdk"):
+                self._end(MAIN, f["at"], "waiting", "")
             main.update(status="waiting", action={"text": f"Waits for {_some(busy, 'agent')}" if busy else "Waits for the next message", "at": f["at"]})
 
+    def finish(self, previous: str | None = None) -> list[Event]:
+        """Close remaining work only once the recording is final."""
+        killed = self.interrupted is not None
+        at = self.interrupted if self.interrupted is not None else self.at
+        for id, agent in self.agents.items():
+            self._close_calls(id, at, killed, "The session was stopped")
+            if agent["status"] in LIVE:
+                self._end(id, at, "stopped" if killed else "done", "")
+        status = "killed" if killed else "completed"
+        events = self.flush()
+        if previous != status:
+            events.append({"op": "session", "at": at, "status": status})
+        return events
+
     def _on_idle(self, f: dict[str, Any]) -> None:
+        self._boundary(f["agent"])
         agent = self._agent(f["agent"])
         if agent["status"] == "working":
             agent.update(status="waiting", action={"text": "Waits for a command in the background", "at": f["at"]})
@@ -218,11 +317,11 @@ class Swarm:
             return
         self._agent(source)["sent"] += 1
         self._agent(target)["got"] += 1
-        self._message(f["id"], at, source, target, f["text"])
+        self._message(f["id"], at, source, target, f.get("message") or f["text"])
         if target == MAIN:
             self._reported(source, f)
             return
-        if self.agents[target]["status"] in ("done", "error") and f.get("task", True):  # the same agent goes on, with a new task
+        if self.agents[target]["status"] in ("done", "error", "stopped") and f.get("task", True):  # the same agent goes on, with a new task
             before = self.agents[target]
             # After a stop in the middle, the same task goes on.
             self._begin(target, at, before["runs"][-1]["text"] if before["cut"] and before["runs"] else short(f["text"], 6) or "Follow-up")
@@ -250,7 +349,19 @@ class Swarm:
         killed = f["status"] in ("killed", "stopped")
         failed = not killed and f["status"] != "completed"
         # A finished agent shows what came out of it where a working one shows what it does.
-        self._end(id, at, "error" if failed else "done", f["text"] or "Stopped")
+        if killed:
+            reason = f.get("reason") or f["text"]
+            if id == MAIN:
+                self.interrupted = at
+            self._close_calls(id, at, True, "The session was stopped" if id == MAIN else reason or "The agent was stopped")
+            if reason:
+                self.agents[id]["reason"] = reason
+        else:
+            self._boundary(id)
+        status = "stopped" if killed else "error" if failed else "done"
+        self._end(id, at, status, f["text"] or "Stopped")
+        if id == MAIN:
+            return
         self.agents[id]["error"] = (f["text"] or f"Stopped: {f['status']}") if failed else None
         self.agents[id]["cut"] = killed
         self._reported(id, f)
@@ -269,11 +380,21 @@ class Swarm:
         agent, key = f["agent"], f["id"]
         self._agent(agent)["shown"] = True
         node = {"kind": "output", "title": f["title"]}
+        if f.get("final"):
+            node.update(final=True, summary=f.get("summary"), text=f.get("text"))
         if f["live"]:
             node.update(view="live", show="film")
             self.frames[key, f["step"]] = {"op": "frame", "id": key, "step": f["step"], "at": f["at"], "image": f["image"]}
         else:
             node.update(view="image", images=[f["image"]])
+        self.output_at[key] = f["at"]
+        self.inputs[key] = f.get("uses", [])
+        if f.get("source"):
+            self.sources[key] = f["source"]
+        if f.get("file"):
+            self.files[key] = f["file"]
+        if f.get("data"):
+            node["data"] = f["data"]
         self.outputs[key] = agent, node
 
     def _on_link(self, f: dict[str, Any]) -> None:
@@ -290,32 +411,27 @@ class Swarm:
         names = list(dict.fromkeys(short(t["text"], 3) for t in self.rounds[index]["tasks"]))
         return ", ".join(names[:3]) + (f" and {len(names) - 3} more" if len(names) > 3 else "") if names else "Reads new messages"
 
-    def _made(self, agent: dict[str, Any]) -> str:
-        links = [l["label"] for _, l in agent["links"]]
-        return ", ".join(([_some(len(agent["commits"]), "commit")] if agent["commits"] else []) + links[-3:])
+    def _request_node(self, index: int) -> Event:
+        said = self.rounds[index]["said"]
+        at, who, place, text = said[0]
+        if place == "Slack":
+            who = " and ".join(dict.fromkeys(m[1] for m in said))
+            title, text = "Slack request", "Words from Slack are not shown."
+        else:
+            title = line(text) or "Request"
+        return {"kind": "request", "title": title, "text": text, "who": who,
+                "question": self.question if index == 0 else None, "start": at, "end": said[-1][0]}
 
-    def _round_text(self, index: int, folded: list[str]) -> str:
-        """The first lines are on the card. All of it opens on a click."""
-        round = self.rounds[index]
-        said = round["said"]
-        people = list(dict.fromkeys(m[1] for m in said))
-        since, last = self._clock(said[0][0]), self._clock(said[-1][0])
-        head = f"{' and '.join(people)}, {since}: {self._subject(index)}."
-        lines = [head, "", f"{_some(len(said), 'message')}, {since if since == last else f'{since} to {last}'}. Words from Slack are not shown."
-                 if any(not m[3] for m in said) else f"{_some(len(said), 'message')}, {since}"]
-        lines += [f"{who}, {self._clock(at)}: {text}" for at, who, _, text in said if text]
-        for task in round["tasks"]:
-            agent = self.agents[task["agent"]]
-            run = next((r for r in agent["runs"] if r["start"] == task["at"]), None)
-            state = f"done {self._clock(run['end'])}, {_span(run['end'] - run['start'])}" if run and "end" in run else agent["status"]
-            lines += ["", f"{agent['name']}: {state}" + (f"\nTask: {task['text']}" if task["text"] != agent["name"] else "")]
-            if task["agent"] in folded:
-                made = self._made(agent)
-                lines += ([agent["action"]["text"]] if agent["action"] else []) + ([f"Made: {made}"] if made else [])
-        return "\n".join(lines)[:3900]
+    def _about(self, name: str, task: str | None = None) -> str | None:
+        if name.casefold() in self.about:
+            return self.about[name.casefold()]
+        first = re.split(r"(?<=[.!?])\s+|\n", (task or "").strip(), maxsplit=1)[0]
+        return first if 0 < len(first) <= 72 else None
 
     def _agent_node(self, id: str) -> dict[str, Any]:
         agent = self.agents[id]
+        task = (self.tasks or {}).get(agent["name"].casefold())
+        prompt = task or agent.get("encrypted_task")
         runs = [dict(r) for r in agent["runs"]]
         if id == MAIN:
             for run in runs:
@@ -332,7 +448,9 @@ class Swarm:
                 "Tool calls": agent["steps"] // 10 * 10 if agent["steps"] >= 10 else agent["steps"], "Messages": agent["sent"] + agent["got"] or None,
                 "Commits": len(agent["commits"]) or None, "Model": agent["model"]}
         return {
-            "kind": "agent", "title": agent["name"], "status": status, "action": action, "error": agent["error"], "prompt": agent["prompt"],
+            "kind": "agent", "title": agent["name"], "status": status, "action": action, "error": agent["error"],
+            "reason": agent.get("reason"), "about": self._about(agent["name"], task or (agent["prompt"] or {}).get("raw")),
+            "prompt": {"summary": prompt} if prompt else agent["prompt"],
             "intent": self.title if id == MAIN else (agent["prompt"] or {}).get("summary"),
             # The bar of the waterfall is the newest task; the earlier ones are its steps, and the rest between them stays empty.
             "start": runs[-1 if id != MAIN else 0]["start"] if runs else None, "end": None if busy or not runs else runs[-1]["end"],
@@ -342,7 +460,7 @@ class Swarm:
 
     def _results_node(self, id: str) -> dict[str, Any] | None:
         agent = self.agents[id]
-        commits, links = agent["commits"], [l for _, l in agent["links"]][-12:]
+        commits, links = agent["commits"], [link for _, link in agent["links"]][-12:]
         pictures = list({p["src"]: p for m in agent["media"][-24:] for p in self.pictures(m)}.values())[-6:]
         if not (commits or links or pictures):
             return None
@@ -351,21 +469,11 @@ class Swarm:
         text += [_some(len(commits), "commit")] if commits and links else []
         text += [f"{len(links) - 1} more " + ("link" if len(links) == 2 else "links")] if len(links) > 1 else []
         kinds = {"repo": "Pull request", "artifact": "Artifact", "memo": "Memo"}
-        rows = [(at, f"{sha} {title}".strip()) for at, sha, title in commits] + [(at, f"{kinds.get(l['kind'], 'Link')} {l['label']}") for at, l in agent["links"]]
+        rows = [(at, f"{sha} {title}".strip()) for at, sha, title in commits] + [(at, f"{kinds.get(link['kind'], 'Link')} {link['label']}") for at, link in agent["links"]]
         return {"kind": "output", "view": "selection" if len(pictures) > 1 else "image" if pictures else "data", "images": pictures or None,
                 "title": name, "text": " · ".join(text) or None, "links": links or None, "dash": {"charts": [_list("Results", sorted(rows)[::-1], self._clock)]}}
 
     def _draw(self) -> tuple[dict[str, dict[str, Any]], dict[str, dict[str, Any]]]:
-        now = len(self.rounds) - 1
-        if len(self.agents) <= WHOLE and not any(a["status"] in LIVE for a in self.agents.values()):
-            now = 0  # at rest there is no present to show: the whole swarm
-        folded = {id for id, a in self.agents.items() if a["status"] == "done" and a["round"] is not None and a["round"] < now and id != MAIN}
-        # Helpers of an agent go where it goes, once they have finished.
-        for id, a in self.agents.items():
-            up = a["parent"]
-            if now > 0 and id != MAIN and up != MAIN and a["status"] == "done" and (up in folded or self.agents[up]["runs"] and a["runs"] and a["runs"][-1]["start"] < self.agents[up]["runs"][-1]["start"]):
-                folded.add(id)
-        folded.difference_update(agent for agent, _ in self.outputs.values())
         nodes: dict[str, dict[str, Any]] = {}
         edges: dict[str, dict[str, Any]] = {}
 
@@ -375,18 +483,16 @@ class Swarm:
 
         if self.begun:
             for i, r in enumerate(self.rounds):
-                gone = [id for id in folded if any(t["agent"] == id for t in r["tasks"])]
-                nodes[r["id"]] = {"kind": "request", "title": f"{r['said'][0][1]}, {self._clock(r['said'][0][0])}", "text": self._round_text(i, gone),
-                                  "start": r["said"][0][0], "end": r["said"][-1][0]}
+                nodes[r["id"]] = self._request_node(i)
             for id, agent in self.agents.items():
-                if id not in folded and (id == MAIN or agent["shown"]):
+                if id == MAIN or agent["shown"]:
                     nodes[self.key(id)] = self._agent_node(id)
                     made = self._results_node(id)
                     if made:
                         nodes[f"o-{id}"] = made
-        for key, (agent, node) in self.outputs.items():
-            nodes[key] = node
-            edge(self.key(agent), key, "output")
+        for key, (maker, node) in self.outputs.items():
+            nodes[key] = dict(node)
+            edge(self.key(maker), key, "output")
         for before, after in zip(self.rounds, self.rounds[1:]):
             edge(before["id"], after["id"], "depends")
         if self.rounds:
@@ -400,16 +506,18 @@ class Swarm:
                 index = agent["round"]
                 if agent["parent"] != MAIN:
                     edge(self.key(agent["parent"]), key, "spawned")
-                elif index is None:
+                elif index is None or self.phases:
                     edge(MAIN, key, "spawned")
                 elif not any(self.agents[s]["round"] == index for s in shown):  # else its round shows through the other agent
                     edge(self.rounds[index]["id"], key, "input")
             edge(key, f"o-{id}", "output")
+        if self.begun and (self.phases or self.calls):
+            self._details(nodes, edges, edge)
         return {id: {k: v for k, v in n.items() if v is not None} for id, n in nodes.items()}, edges
 
     def alive(self) -> list[str]:
         """The agents that the canvas shows as present."""
-        return [self.key(id) for id, a in self.agents.items() if a["status"] in LIVE and self.key(id) in self._sent_nodes]
+        return [key for key, node in self._sent_nodes.items() if node["kind"] == "agent" and node["status"] in LIVE]
 
     # To the canvas.
 
@@ -420,7 +528,6 @@ class Swarm:
             events.append({"op": "session", "at": self.at, "title": self.title})
             self._sent_title = self.title
         nodes, edges = self._draw()
-        # The last message of an agent that folds now: while its node is still there.
         events += self._mail(self._sent_nodes)
         gone = [id for id in self._sent_nodes if id not in nodes]
         for id in gone:
@@ -449,9 +556,9 @@ class Swarm:
         self._sent_messages.update(new)
         return [{"op": "message", "id": id, **self.messages[id]} for id in new]
 
-    def resume(self, snapshot: dict[str, Any]) -> list[Event]:
+    def resume(self, snapshot: dict[str, Any], *, final: bool = False) -> list[Event]:
         """What a canvas needs that already shows some state: after a restart, or after a lost connection."""
-        server = {"created", "at", "seenAt"}
+        server = {"createdSeq", "created", "at", "seenAt"}
         self._sent_title = snapshot.get("title", "")
         self._sent_nodes = {id: {k: v for k, v in n.items() if k not in server} for id, n in snapshot["nodes"].items() if id.startswith(PREFIXES)}
         self._sent_edges = {id: {k: v for k, v in e.items() if k != "at"} for id, e in snapshot["edges"].items() if id.startswith("e-")}
@@ -462,4 +569,101 @@ class Swarm:
                     del self.frames[pair]
         newest = sorted(self.messages, key=lambda id: self.messages[id]["at"])[-200:]
         self._sent_messages = {m["id"] for m in snapshot["messages"]} | (set(self.messages) - set(newest))
-        return self.flush()
+        # Compare the final state directly, without reopening completed nodes on every replay.
+        return self.finish(snapshot.get("status")) if final else self.flush()
+
+    def _details(self, nodes: dict[str, Event], edges: dict[str, Event], edge: Callable[[str, str, str], None]) -> None:
+        phases = self.phases
+
+        def phase(at: int) -> int:
+            return max((i for i, (t, _) in enumerate(phases) if t <= at), default=0)
+
+        def stage(i: int) -> str:
+            return f"main-{i}" if i else MAIN
+
+        if phases and MAIN in nodes:
+            for agent in self.agents:
+                key = self.key(agent)
+                if key in nodes:
+                    start = self.starts.get(agent) or nodes[key].get("start") or self.begun
+                    nodes[key]["phase"] = phases[phase(start)][1]
+            if len(phases) > 1:
+                main = nodes[MAIN]
+                for i in range(phase(self.at) + 1):
+                    start, title = phases[i]
+                    node = nodes[stage(i)] = dict(main, title=title, phase=title, about=self._about(title), stageOf=main["title"],
+                                                  start=start if i else min(self.begun, start), plan=None)
+                    if i < phase(self.at):
+                        node.pop("reason", None)
+                        node.update(status="done", end=phases[i + 1][0], action=None, error=None)
+                    if i:
+                        edge(stage(i - 1), stage(i), "inherits")
+                for e in edges.values():
+                    if e["from"] == MAIN and e["rel"] == "spawned":
+                        e["from"] = stage(phase(nodes[e["to"]].get("start") or self.at))
+
+        calls = sorted(self.calls.values(), key=lambda f: f["start"])
+        # Reserve space for every failure first. An invocation and its UDF stay together.
+        room = 500 - len(nodes)
+        keep: set[str] = set()
+        for f in sorted(calls, key=lambda f: (f["status"] == "error", f["start"]), reverse=True):
+            cost = 2 if "runs" in f else 1
+            if room >= cost and len(keep) < 300:
+                keep.add(f["id"])
+                room -= cost
+
+        counts: dict[str, list[int]] = {}
+        for f in calls:
+            i = phase(f["start"])
+            owner = stage(i) if f["agent"] == MAIN else self.key(f["agent"])
+            total = counts.setdefault(owner, [0, 0])
+            total[0] += 1
+            if f["id"] not in keep:
+                total[1] += 1
+                continue
+            call = {k: v for k, v in f.items() if k not in ("t", "agent", "at", "id", "udf")}
+            if phases:
+                call["phase"] = phases[i][1]
+            target = self.spawned.get(f["id"])
+            if target:
+                other = stage(i) if target == MAIN else self.key(target)
+                if other in nodes:
+                    call["agent"] = other
+            nodes["c-" + f["id"]] = dict(call, kind="tool", of=owner)
+            if "runs" in call:
+                run, udf = call["runs"], f["udf"]
+                nodes[run] = {k: call[k] for k in ("start", "end", "phase", "status") if k in call}
+                nodes[run].update(kind="udf", title=udf["name"], text=udf.get("text"), source=udf.get("source"),
+                                  args=udf.get("args"), data=udf.get("data"), about=udf.get("about"))
+                edge(owner, run, "input")
+                # A return value feeds the caller unless it named a result that uses it.
+                results = [key for key, inputs in self.inputs.items() if run in inputs]
+                for result_id in results or [owner]:
+                    edge(run, result_id, "input")
+        for owner, (count, omitted) in counts.items():
+            node = nodes[owner]
+            rows = dict(node["dash"]["charts"][0]["rows"])
+            rows["Tool calls"] = count
+            if omitted:
+                rows["Calls left out"] = omitted
+            node["dash"] = {"charts": [{"ctype": "table", "rows": rows}, *node["dash"]["charts"][1:]]}
+        for e in edges.values():
+            if e["rel"] != "output" or nodes[e["to"]]["kind"] != "output":
+                continue
+            at = self.output_at.get(e["to"], self.at)
+            owner = stage(phase(at)) if e["from"] == MAIN else e["from"]
+            key = e["to"]
+            result = nodes[key]
+            images = result.get("images") or []
+            # Approved pictures use the original filename as their caption.
+            name = self.files.get(key) or (images[0].get("caption") if len(images) == 1 else None)
+            if name and self.calls:
+                actor = MAIN if e["from"] == MAIN else e["from"].removeprefix("a-")
+                writer = picture_writer(calls, name, at, actor)
+                if writer and writer["id"] in keep:
+                    result["madeBy"] = "c-" + writer["id"]
+                    owner = nodes[result["madeBy"]]["of"]
+            source = self.sources.get(key, "")
+            e["from"] = source if nodes.get(source, {}).get("kind") == "udf" else owner
+            if phases:
+                result["phase"] = phases[phase(at)][1]

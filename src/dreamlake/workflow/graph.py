@@ -12,6 +12,8 @@ from typing import TYPE_CHECKING, Any, Iterable, Iterator, Literal, Mapping, Seq
 
 from .images import Blob, encode, video
 from .people import Act, Handler, People, Stopped
+from .swarm.calls import clean, excerpt, parameters
+from .swarm.redact import Redactor
 from .transport import HttpSink, Outbox, Sink, WorkflowError
 
 if TYPE_CHECKING:
@@ -196,10 +198,68 @@ class Edge:
         self.session._emit("remove", id=self.id)
 
 
+_Tool = Literal["command", "edit", "read", "image", "agent", "mcp", "other"]
+_Outcome = Literal["done", "error", "denied", "stopped"]
+
+
+class _Invocation(Node):
+    """One tool call or one run of a program."""
+
+    def __init__(self, owner: Agent, kind: str, title: str, args: Mapping[str, Any] | None,
+                 start: int | None, **fields: Any) -> None:
+        super().__init__(owner.session, owner.session._id(kind))
+        self.kind = kind
+        self.status = "working"
+        self._redact = Redactor()
+        self._run: _Invocation | None = None
+        given = {k: excerpt(clean(self._redact, v)) if k in ("name", "input", "source", "about", "text", "phase") else v
+                 for k, v in fields.items() if v is not None}
+        if args is not None:
+            given["args"] = parameters(self._redact, args)
+        self.update(kind=kind, title=excerpt(clean(self._redact, title)), status=self.status,
+                    start=_now() if start is None else start, **given)
+        owner._invocations.append(self)
+
+    def finish(self, status: _Outcome = "done", *, output: str | None = None, exit: int | None = None,
+               reason: str | None = None, data: Mapping[str, Any] | None = None, end: int | None = None) -> None:
+        """Finish this invocation. A tool also finishes the program it ran."""
+        if self.status != "working" or status not in get_args(_Outcome):
+            raise ValueError("expected a working invocation and a terminal status")
+        fields: dict[str, Any] = {"end": _now() if end is None else end}
+        if self.kind == "udf":
+            if status == "denied" or any(v is not None for v in (output, exit, reason)):
+                raise ValueError("only a tool can be denied or have output, exit or reason")
+            if data is not None:
+                fields["data"] = parameters(self._redact, data)
+        else:
+            if data is not None:
+                raise ValueError("give data to the program that returned it")
+            if reason is not None:
+                fields["reason"] = excerpt(clean(self._redact, reason))
+            if status == "denied":
+                if self._run:
+                    fields["runs"] = None
+                    self._run.remove()
+                    self._run.status = "denied"
+            else:
+                if exit is not None:
+                    fields["exit"] = exit
+                    if exit and status == "done":
+                        status = "error"
+                if output is not None:
+                    fields["output"] = excerpt(clean(self._redact, output))
+                if self._run and self._run.status == "working":
+                    self._run.finish(status, end=fields["end"])
+        self.status = status
+        self.update(status=status, **fields)
+
+
 class Agent(Node):
     def __init__(self, session: Session, id: str, name: str) -> None:
         super().__init__(session, id)
         self.name = name
+        self._invocations: list[_Invocation] = []
+        self._phase: str | None = None
         self.status = "waiting"
         self._plan: list[dict[str, Any]] = []
         self._step = -1
@@ -231,7 +291,9 @@ class Agent(Node):
         action = {"text": _text(text), "at": _now()}
         if skill:
             action["skill"] = skill
-        again = {"end": None, "error": None} if self.status in ("done", "error") else {}
+        again = {"end": None, "error": None} if self.status in ("done", "error", "stopped") else {}
+        if self.status == "stopped":
+            again["reason"] = None
         self.status = "working"
         if not self._begun:
             self._begun = True
@@ -316,11 +378,48 @@ class Agent(Node):
         self.session.connect(self, child, "inherits" if inherits else "spawned")
         return child
 
+    def udf(self, title: str, *, about: str | None = None, text: str | None = None,
+            source: str | None = None, args: Mapping[str, Any] | None = None,
+            start: int | None = None, phase: str | None = None) -> _Invocation:
+        """One run of a program. Use finish(data=...) for its return value."""
+        run = _Invocation(self, "udf", title, args, start, about=about, text=text, source=source,
+                          phase=phase or self._phase)
+        self.session.connect(self, run, "input")
+        self.session.connect(run, self, "input")
+        return run
+
+    def call(self, title: str, *, tool: _Tool = "command", name: str | None = None,
+             args: Mapping[str, Any] | None = None, input: str | None = None, runs: _Invocation | None = None,
+             agent: Agent | None = None, start: int | None = None, phase: str | None = None) -> _Invocation:
+        """Start a tool call. Use finish(output=..., exit=...) when it returns."""
+        if tool not in get_args(_Tool):
+            raise ValueError("unknown tool type")
+        if agent and agent.session is not self.session:
+            raise ValueError("agent must belong to this session")
+        if runs and (runs not in self._invocations or runs.kind != "udf" or runs.status != "working"):
+            raise ValueError("runs must be a working program of this agent")
+        call = _Invocation(self, "tool", title, args, start, of=self.id, tool=tool, name=name, input=input,
+                           runs=runs.id if runs else None, agent=agent.id if agent else None, phase=phase or self._phase)
+        call._run = runs
+        return call
+
     # What it makes. Each call adds one output node.
 
-    def output(self, view: str, *, title: str | None = None, sources: Any = None, **fields: Any) -> Node:
-        node = self.session._node("out", kind="output", view=view, title=title, **fields)
-        self.session.connect(self, node, "output")
+    def output(self, view: str, *, title: str | None = None, sources: Any = None,
+               final: bool | None = None, summary: Sequence[str] | None = None,
+               made_by: _Invocation | None = None, producer: _Invocation | None = None, **fields: Any) -> Node:
+        if summary is not None:
+            if isinstance(summary, str) or len(summary) > 3 or not all(isinstance(s, str) for s in summary):
+                raise ValueError("summary must be a sequence of up to three lines")
+            fields["summary"] = [_text(s) for s in summary]
+        if made_by:
+            if made_by not in self._invocations or made_by.kind != "tool" or made_by.status != "done":
+                raise ValueError("made_by must be a successful tool call of this agent")
+            fields["madeBy"] = made_by.id
+        if producer and (producer not in self._invocations or producer.kind != "udf" or producer.status == "denied"):
+            raise ValueError("producer must be a program of this agent")
+        node = self.session._node("out", kind="output", view=view, title=title, final=final, **fields)
+        self.session.connect(producer or self, node, "output")
         for source in _many(sources):
             self.session.connect(source, node, "depends")
         return node
@@ -384,6 +483,16 @@ class Agent(Node):
                       if s["status"] == "doing" else s for s in self._plan]
         self._set("done", end=now, action=None, focus=None, spot=None, plan=self._plan)
 
+    def stop(self, reason: str | None = None) -> None:
+        """Stop the active step and outstanding calls."""
+        now = _now()
+        for invocation in self._invocations:
+            if invocation.status == "working":
+                invocation.finish("stopped", end=now, reason=reason if invocation.kind == "tool" else None)
+        self._plan = [dict(s, status="stopped", end=now) if s["status"] == "doing" else s for s in self._plan]
+        self._set("stopped", end=now, action=None, focus=None, spot=None, plan=self._plan,
+                  reason=excerpt(clean(Redactor(), reason)) if reason else None)
+
     def fail(self, error: Any) -> None:
         self._set("error", end=_now(), action=None, focus=None, spot=None, error=_text(error))
 
@@ -391,9 +500,11 @@ class Agent(Node):
         return self
 
     def __exit__(self, kind: Any, error: BaseException | None, _trace: Any) -> None:
-        if error is not None:
-            self.fail(str(error) if isinstance(error, Stopped) else f"{type(error).__name__}: {error}")
-        elif self.status not in ("done", "error"):
+        if isinstance(error, (Stopped, KeyboardInterrupt)):
+            self.stop(str(error) or "The session was stopped")
+        elif error is not None:
+            self.fail(f"{type(error).__name__}: {error}")
+        elif self.status not in ("done", "error", "stopped"):
             self.done()
 
 
@@ -526,9 +637,10 @@ class Session:
         self._links = _with_link(self._links, kind, ref, label, role)
         self._emit("session", links=self._links)
 
-    def request(self, text: str, *, images: Any = None, videos: Any = None) -> Node:
+    def request(self, text: str, *, question: str | None = None, images: Any = None, videos: Any = None) -> Node:
         """What a person asked for, as the search bar of the canvas sends it."""
-        return self._node("request", kind="request", text=_text(text), images=[self._image(i) for i in _many(images)] or None,
+        return self._node("request", kind="request", text=text, question=question and _text(question),
+                          images=[self._image(i) for i in _many(images)] or None,
                           videos=[self._video(v) for v in _many(videos)] or None)
 
     def input(self, title: str, *, images: Any = None, videos: Any = None, text: str | None = None, phase: str | None = None) -> Node:
@@ -561,7 +673,7 @@ class Session:
 
     def agent(self, name: str, *, intent: str | None = None, input: Any = None, text: str | None = None,
               skills: Sequence[str] | None = None, model: str | None = None, phase: str | None = None,
-              stage_of: str | None = None) -> Agent:
+              stage_of: str | None = None, about: str | None = None) -> Agent:
         """Add an agent. `input` is a node or a list of nodes and images; nodes become connections.
 
         Give successive objectives of one stateful agent the same stage_of name.
@@ -571,11 +683,12 @@ class Session:
                 raise ValueError("stage_of must be a session name of 1 to 80 characters")
             stage_of = stage_of.strip()
         agent = Agent(self, self._id("agent"), name)
+        agent._phase = phase
         sources = _many(input)
         images = [self._image(i) for i in sources if not isinstance(i, Node)]
         given = {k: v for k, v in (("text", text and _text(text)), ("images", images)) if v}
         fields = {"intent": intent and _text(intent), "input": given or None, "model": model, "phase": phase,
-                  "skills": list(skills) if skills else None, "stageOf": stage_of}
+                  "skills": list(skills) if skills else None, "stageOf": stage_of, "about": about and _text(about)}
         agent.update(kind="agent", title=name, status="waiting", at=_now(),
                      **{k: v for k, v in fields.items() if v})
         with self._lock:
@@ -611,6 +724,10 @@ class Session:
     def close(self, status: str = "completed") -> None:
         if self._closed.is_set():
             return
+        if status == "killed":
+            for agent in self._agents:
+                if agent.status in ALIVE:
+                    agent.stop("The session was stopped")
         for id in self._requests:
             self._ack(id, *(("done",) if status == "completed" else ("refused", "stopped" if status == "killed" else "failed")))
         self._emit("session", status=status)

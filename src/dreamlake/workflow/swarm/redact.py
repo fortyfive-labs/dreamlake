@@ -3,59 +3,76 @@
 from __future__ import annotations
 
 import getpass
-import math
 import re
 import socket
-from collections import Counter
+from collections.abc import Iterable
 from pathlib import PurePosixPath
-from typing import Iterable
 
-SECRET, SIGNED, MAIL, ADDRESS, ID = "[secret]", "[signed link]", "[e-mail]", "[address]", "[id]"
+from .credentials import scrub
+from .fields import SECRET
+
+SIGNED, MAIL, ADDRESS, ID = "[signed link]", "[e-mail]", "[address]", "[id]"
 
 # The patterns for secrets have the flag re.A: `\b` and `\w` then see the start of a key right after Chinese text.
 _BLOCKS = re.compile(
-    r"<(system-reminder|pasted_content|task-notification|agent-message|cross-session-message|local-command-[a-z]+)\b[^>]*>.*?(?:</\1>|\Z)", re.S)
-_PEM = re.compile(r"-----BEGIN [^-]+-----.*?(?:-----END [^-]+-----|\Z)", re.S)
-_KNOWN = re.compile(r"""(?x)
-    \b(?: sk-[\w-]{12,} | gh[pousr]_\w{16,} | github_pat_\w{16,} | glpat-[\w-]{12,} | xox[a-z]-[\w-]{8,} | xapp-[\w-]{8,}
-      | hf_\w{16,} | npm_\w{16,} | pypi-[\w-]{16,} | AIza[\w-]{20,} | (?:AKIA|ASIA)[A-Z0-9]{12,} | dlt?_[A-Za-z0-9]{16,}
-      | eyJ[\w-]{6,}\.[\w-]{6,}(?:\.[\w-]*)? )""", re.A)
-_NAMED = re.compile(  # password = x, "api_key": "x", --token x, Authorization: Bearer x
-    r"""(?i)((?:\b|_)(?:pass(?:word|wd|phrase)?|secret|token|api[_-]?key|access[_-]?key|private[_-]?key|credential|cookie|authorization)s?["']?\s*(?:[=:]|\s(?=\S*\d))\s*["']?(?:bearer\s+|basic\s+)?)(?!\[)([^\s"',;)\]}]{6,})""", re.A)
-_NAMED_ZH = re.compile(r"((?:密码|口令|密钥|令牌)\s*(?:[=:：]|是|为)?\s*)[!-~]{6,}")
-_BEARER = re.compile(r"(?i)\b(bearer|basic)\s+[\w.~+/=-]{12,}", re.A)
-_URL = re.compile(r"\b([a-z][a-z0-9+.-]{1,12})://([^\s<>\"'`)\]}]+)", re.I | re.A)
+    r"<(system-reminder|pasted_content|task-notification|agent-message|cross-session-message|local-command-[a-z]+)\b[^<>]*+>.*?(?:</\1>|\Z)", re.DOTALL)
+_BEARER = re.compile(r"(?i)\b(bearer|basic)[ \t]+(?!authentication\b)[\w.~+/=-]{12,}", re.ASCII)
+# Match through the final @ in the authority, before e-mail and key detection.
+_USERINFO = re.compile(r"""(\b[a-z][a-z0-9+.-]{1,12}://)[^/?#\s<>"']*@""", re.IGNORECASE | re.ASCII)
+_URL = re.compile(r"""\b([a-z][a-z0-9+.-]{1,12})://((?:\[secret\]@)?(?:\[[a-fA-F0-9:]+\])?[^\s<>"'`)\]}]+)""", re.IGNORECASE | re.ASCII)
 _SIGNED = re.compile(r"(?i)(signature|x-amz-|x-goog-|[?&](?:sig|token|key|auth|expires|se|sp|code|secret|password)=)")
-_MAIL = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+", re.A)
-_IPV4 = re.compile(r"(?<![\w.])(?:\d{1,3}\.){3}\d{1,3}(?![\w.]*\.\d)(?::\d+)?", re.A)
-_IPV6 = re.compile(r"(?<![\w:])(?:[0-9a-f]{1,4}:){3,7}[0-9a-f]{1,4}(?![\w:])|(?<![\w:])(?:[0-9a-f]{1,4}:){1,6}:[0-9a-f:]*(?![\w:])", re.I | re.A)
-_MAC = re.compile(r"(?i)\b(?:[0-9a-f]{2}[:-]){5}[0-9a-f]{2}\b", re.A)
-_PHONE = re.compile(r"(?<![\w+])\+\d[\d ()-]{8,}\d", re.A)
-_PATH = re.compile(r"(?<![A-Za-z0-9_.:/\]…])(?:~|/(?=[\w.@~-]))[\w.@~+-]*(?:/(?:[\w.@*{},+~-]|\\[ ()&'])+)+/?")
-_SLACK = re.compile(r"\b[UCDTGWBF]0[A-Z0-9]{7,}\b|\b1\d{9}\.\d{6}\b", re.A)
-_UUID = re.compile(r"(?i)\b[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\b", re.A)
-_AGENT = re.compile(r"\ba[0-9a-f]{16}\b", re.A)
-_BLOB = re.compile(r"(?<![\w/…-])[A-Za-z0-9_+/=-]{20,}(?![\w-])", re.A)
+_MAIL = re.compile(r"(?<![\w.+-])[\w.+-]++(?<!\\[nrt])@(?:[\w-]++\.)++[a-zA-Z]++(?![\w-]|\.[\w-])", re.ASCII)
+_IPV4 = re.compile(r"(?<![\w.])(?:\d{1,3}\.){3}\d{1,3}(?![\w.]*\.\d)(?::\d+)?", re.ASCII)
+_IPV6 = re.compile(r"(?<![\w:])(?:[0-9a-f]{1,4}:){3,7}[0-9a-f]{1,4}(?![\w:])|(?<![\w:])(?:[0-9a-f]{1,4}:){1,6}:[0-9a-f:]*(?![\w:])", re.IGNORECASE | re.ASCII)
+_MAC = re.compile(r"(?i)\b(?:[0-9a-f]{2}[:-]){5}[0-9a-f]{2}\b", re.ASCII)
+_PHONE = re.compile(r"(?<![\w+])\+\d[\d ()-]{8,}\d", re.ASCII)
+# A home prefix stops at another tilde, even beside punctuation or Unicode.
+_PATH = re.compile(
+    r"(?<![A-Za-z0-9_.*?:/\]…])(?:~[\w.@+-]*+|/[\w.@~+-]++)(?:/(?:[\w.@*{},+~-]|\\[ ()&'])++)++/?")
+_SLACK = re.compile(r"\b[UCDTGWBF]0[A-Z0-9]{7,}\b", re.ASCII)
+_SLACK_TIME = re.compile(r"""(\b(?:thread|message)[_ ]ts["']?\s*[:=]\s*["']?)1\d{9}\.\d{6}\b""", re.IGNORECASE | re.ASCII)
+_COMMON_ACCOUNTS = {"root", "admin", "user", "ubuntu", "guest", "runner", "developer", "test"}
+_LISTING = re.compile(r"(?m)^([ \t]*[bcdlps-][rwxstST-]{9}[.+@]?[ \t]+\d+[ \t]+)(\S+)([ \t]+)(\S+)")
+_UUID = re.compile(r"(?i)\b[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\b", re.ASCII)
+_AGENT = re.compile(r"\ba[0-9a-f]{16}\b", re.ASCII)
+_BLOB = re.compile(r"(?<![\w+-])[A-Za-z0-9_+/=-]{32,}", re.ASCII)
 _SAYS = r"(?:wrote|writes|said|says|asked|asks|answered|replied|added|verbatim|quote[ds]?|words|request|message|chose|wants)"
-_QUOTE = re.compile(r'"""(.+?)"""|“([^”]+)”|「([^」]+)」|«([^»]+)»|(?<![\w=])"([^"\n]+(?:\n[^"\n]+)*)"', re.S)
-_LINK = re.compile(r"!?\[([^\]\n]+)\]\((?:[^()\n]|\([^)\n]*\)|\[[^\]\n]*\])*\)")  # of Markdown
+_QUOTE = re.compile(r'"""(.+?)"""|“([^“”]+)”|「([^「」]+)」|«([^«»]+)»|(?<![\w=])"([^"\n]+(?:\n[^"\n]+)*)"', re.DOTALL)
+_LINK = re.compile(r"!?\[([^\[\]\n]++)\]\((?:[^()\n\[]++|\([^()\n]*+\)|\[[^\[\]\n]*+\])*+\)")  # Markdown
 _LOOPBACK = re.compile(r"^(?:127\.|0\.0\.0\.0)")
 
 
-def entropy(text: str) -> float:
-    n = len(text)
-    return -sum(c / n * math.log2(c / n) for c in Counter(text).values())
+def hide_credentials(text: str) -> str:
+    return _USERINFO.sub(r"\1[secret]@", text)
+
+
+# A separator can join ordinary names, counters, ISO dates and git/run IDs.
+_PLAIN = re.compile(r"[A-Za-z]+|[0-9]+|[0-9]{8}T[0-9]{6}Z?|[a-fA-F0-9]{7,64}")
 
 
 def _random(text: str) -> bool:
-    """A long run without spaces that no person would write."""
-    if re.fullmatch(r"[0-9a-fA-F]{32,}", text):
-        return True
-    kinds = sum(bool(re.search(p, text)) for p in (r"[a-z]", r"[A-Z]", r"\d"))
-    words = re.split(r"[-_/=+]", text)
-    # Names such as `dreamlake-live-workflows-2026` are long too, but their parts are short and plain.
-    plain = all(re.fullmatch(r"[A-Za-z]?[a-z]*(?:[A-Z][a-z]+)*\d{0,4}|[A-Z]+|\d{1,8}", w) for w in words)
-    return not plain and kinds >= 2 and entropy(text) > (3.4 if kinds == 3 else 3.8)
+    if len(text) < 32 or not all(re.search(p, text) for p in ("[A-Z]", "[a-z]", "[0-9]")):
+        return False
+    return not any(_PLAIN.fullmatch(p) for p in re.split(r"[-_/=+]", text) if p)
+
+
+def _tokens(text: str) -> str:
+    def protect(token: str) -> str:
+        if _random(token):
+            return SECRET
+        return "/".join(SECRET if _random(part) else part for part in token.split("/"))
+
+    def blob(match: re.Match[str]) -> str:
+        token = match[0]
+        if re.match(r"""(?:\\?["'])?\s*:""", text[match.end():match.end()+10]):
+            return token
+        # A name or directory must not shield an independently long value.
+        key, sep, value = token.partition("=")
+        if sep and value.strip("=") and re.fullmatch(r"[\w-]+", key):
+            return key + sep + protect(value)
+        return protect(token)
+
+    return _BLOB.sub(blob, text)
 
 
 class Redactor:
@@ -64,8 +81,26 @@ class Redactor:
     def __init__(self, hide: Iterable[str] = (), *, local: bool = True) -> None:
         self.people: set[str] = set()
         self.agents: dict[str, str] = {}
-        words = set(hide) | ({getpass.getuser(), socket.gethostname()} if local else set())
-        self._hide = re.compile(r"(?ia)\b(?:%s)\b" % "|".join(map(re.escape, sorted(words, key=len, reverse=True)))) if words else None
+        words = set(hide)
+        self.account = getpass.getuser() if local else ""
+        if local:
+            words.add(socket.gethostname())
+            if self.account.casefold() not in _COMMON_ACCOUNTS:
+                words.add(self.account)
+        names = "|".join(map(re.escape, sorted(words, key=len, reverse=True)))
+        self._hide = re.compile(rf"(?ia)\b(?:{names})\b") if words else None
+
+    def _account(self, text: str) -> str:
+        # A common login also names variables, directories and ordinary objects.
+        name = re.escape(self.account)
+        text = re.sub(rf"(?ia)(?<![\w.-]){name}@(?=[a-z_][\w-]*(?![\w.-]))", "[name]@", text)
+        text = re.sub(rf"(?ia)(?<![\w/])(?:/(?:home|users)/{name}|~{name}|/root)(?=/|\b)", "~", text)
+
+        def listing(match: re.Match[str]) -> str:
+            owner, group = (("[name]" if word == self.account else word) for word in (match[2], match[4]))
+            return match[1] + owner + match[3] + group
+
+        return _LISTING.sub(listing, text)
 
     def person(self, name: str) -> None:
         name = name.strip()
@@ -124,36 +159,57 @@ class Redactor:
             return match[0]
 
         text = _QUOTE.sub(one, text)
-        text = re.sub(rf"({names}) \([^)\n]*\)", r"\1", text)  # who somebody is
-        text = re.sub(rf"(?m)^(\W*(?:{names})(?: \([^)\n]*\))?): .+$", r"\1: [words not shown]", text)
-        return re.sub(r"(?m)^\s*>.*(?:\n\s*>.*)*", "[quoted words]", text)
+        text = re.sub(rf"({names}) \([^()\n]*+\)", r"\1", text)  # who somebody is
+        text = re.sub(rf"(?m)^([^\w\n]*+(?:{names})(?: \([^)\n]*\))?): .+$", r"\1: [words not shown]", text)
+        return re.sub(r"(?m)^[ \t]*+>.*(?:\n[ \t]*+>.*)*", "[quoted words]", text)
 
     def _url(self, match: re.Match[str]) -> str:
         scheme, rest = match[1], match[2]
-        tail = re.search(r"[.,;:]+$", rest)
+        tail = re.search(r"(?<![.,;:])[.,;:]++$", rest)
         rest, end = (rest[: tail.start()], tail[0]) if tail else (rest, "")
-        if _SIGNED.search(rest) or "@" in rest.split("/")[0]:
+        if _SIGNED.search(rest):
             return SIGNED + end
+        credentials = SECRET + "@" if rest.startswith(SECRET + "@") else ""
+        rest = rest.removeprefix(credentials)
         host, _, path = rest.partition("/")
         if "slack.com" in host:
             return "[Slack link]" + end
-        if _IPV4.match(host) and not _LOOPBACK.match(host):
+        if (host.startswith("[") and ":" in host) or (_IPV4.match(host) and not _LOOPBACK.match(host)):
             return ADDRESS + end
         if scheme == "file":
             return self._path(path) + end
-        path = "/".join(SECRET if _random(p) else p for p in re.split(r"[?#]", path)[0].split("/"))
-        return f"{scheme}://{host}" + (f"/{path}" if path else "") + end
+        path = "/".join(_tokens(p) for p in re.split(r"[?#]", path)[0].split("/"))
+        return f"{scheme}://{credentials}{host}" + (f"/{path}" if path else "") + end
 
     @staticmethod
     def _path(path: str) -> str:
         """The name of the file, and not where it is."""
+        # Preserve relative alternatives in a shell brace expansion.
+        _, brace, group = path.rpartition("/{")
+        if brace and group.endswith("}") and "," in group:
+            choices = group[:-1].split(",")
+            if all(item and not item.startswith(("/", "~", "../")) for item in choices):
+                return "…/{" + ",".join(_tokens(item) for item in choices) + "}"
         name = PurePosixPath(path.rstrip("/")).name
-        return f"…/{SECRET if _random(name) else name}"
+        # Repeated hex placeholders in absolute paths were protected before.
+        if re.fullmatch(r"([a-fA-F0-9])\1{31,}", PurePosixPath(name).stem):
+            return "…/" + SECRET
+        return "…/" + _tokens(name)
 
-    def __call__(self, text: str) -> str:
+    def __call__(self, text: str, *, recorded: bool = False, verbatim: bool = False, key: bool = False) -> str:
         text = _BLOCKS.sub("", text)
-        text = _PEM.sub(SECRET, text)
-        text = self._quotes(text)
+        text = hide_credentials(scrub(text))
+        if self.account.casefold() in _COMMON_ACCOUNTS:
+            text = self._account(text)
+        text = _SLACK_TIME.sub(r"\1[id]", text)
+        if recorded:
+            text = re.sub(r"(?i)(?:/home/|/Users/)[\w.@-]+", "~", text)
+            text = _IPV4.sub(ADDRESS, text)
+            text = _SLACK.sub(ID, text)
+            text = _MAIL.sub(MAIL, text)
+            text = re.sub(self._names(), "[name]", text)
+        else:
+            text = self._quotes(text)
         kept: list[str] = []
 
         def keep(value: str) -> str:
@@ -161,9 +217,6 @@ class Redactor:
             return f"\x00{len(kept) - 1}\x00"
 
         text = _URL.sub(lambda m: keep(self._url(m)), text.replace("\x00", ""))
-        text = _KNOWN.sub(SECRET, text)
-        text = _NAMED.sub(lambda m: m[1] + SECRET if re.search(r"\d|[A-Z].*[a-z]|[a-z].*[A-Z]|[^\w/.-]", m[2]) else m[0], text)
-        text = _NAMED_ZH.sub(rf"\1{SECRET}", text)
         text = _BEARER.sub(rf"\1 {SECRET}", text)
         text = _MAIL.sub(MAIL, text)
         text = _MAC.sub(ADDRESS, text)
@@ -171,13 +224,30 @@ class Redactor:
         text = _IPV6.sub(lambda m: m[0] if re.fullmatch(r"[\d:]{4,8}", m[0]) else ADDRESS, text)
         text = _PHONE.sub("[phone]", text)
         text = _SLACK.sub(ID, text)
-        text = _UUID.sub(ID, text)
+        if not recorded:
+            text = _UUID.sub(ID, text)
         text = _AGENT.sub(lambda m: f"“{self.agents[m[0]]}”" if m[0] in self.agents else "[agent]", text)
-        text = _PATH.sub(lambda m: self._path(m[0]), text)
-        text = _BLOB.sub(lambda m: SECRET if _random(m[0]) else m[0], text)
+
+        def path(match: re.Match[str]) -> str:
+            if not recorded and r"\ " in match[0] and match[0].startswith(("/Users/", "/home/", "~/")):
+                return "…/[file]"
+            # A quoted @/ prefix denotes a project import alias.
+            if match.start() and text[match.start() - 1] == "@" and (
+                    match.start() == 1 or text[match.start() - 2] in ("'", '"', " ")):
+                return match[0]
+            # An awk pattern ends at the slash before its action.
+            if "/{" in match[0] and re.search(r"""\b(?:awk|sed)\b[^\n]*['"][^'"]*$""", text[max(0, match.start()-120):match.start()]):
+                return match[0]
+            return self._path(match[0])
+
+        text = _PATH.sub(path, text)
+        if not key:
+            text = _tokens(text)
         if self._hide:
             text = self._hide.sub("[name]", text)
         text = re.sub(r"\x00(\d+)\x00", lambda m: self._hide.sub("[name]", kept[int(m[1])]) if self._hide else kept[int(m[1])], text)
+        if verbatim:
+            return text
         return re.sub(r"\n{3,}", "\n\n", text).strip()
 
 

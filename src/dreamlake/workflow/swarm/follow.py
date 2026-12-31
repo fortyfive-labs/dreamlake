@@ -9,13 +9,24 @@ import os
 import signal
 import threading
 import time
+from collections.abc import Iterable
 from pathlib import Path
-from typing import Any, Iterable
+from typing import Any
 
-from ..images import Blob, encode, video
-from ..transport import MAX_BATCH, MAX_BYTES, HttpSink, Sink, WorkflowError
-from .graph import LIVE, Swarm
-from .reader import Reader
+from ..images import Blob, encode
+from ..transport import (
+    MAX_BATCH,
+    MAX_BYTES,
+    BatchRefused,
+    FileSink,
+    HttpSink,
+    MemorySink,
+    Sink,
+    WorkflowError,
+)
+from .calls import clean, excerpt
+from .graph import LIVE, MAIN, Swarm
+from .reader import CALL_VERSION, Reader, digest
 from .redact import Redactor
 
 log = logging.getLogger("dreamlake.workflow.swarm")
@@ -36,7 +47,7 @@ class Store:
         folder.mkdir(parents=True, exist_ok=True, mode=0o700)
         folder.chmod(0o700)
         self.folder, self.facts_file, self.cursor_file = folder, folder / "facts.jsonl", folder / "cursor.json"
-        self.lock = open(folder / "lock", "a+")
+        self.lock = open(folder / "lock", "a+")  # noqa: SIM115 - held for the lifetime of the follower
         os.chmod(folder / "lock", 0o600)
 
     def take(self) -> bool:
@@ -57,7 +68,7 @@ class Store:
             cursor = json.loads(self.cursor_file.read_text())
             if cursor["version"] == self.version and cursor["options"] == options:
                 with open(self.facts_file, "rb") as stream:
-                    facts = [json.loads(l) for l in stream.read(cursor["bytes"]).splitlines()]
+                    facts = [json.loads(row) for row in stream.read(cursor["bytes"]).splitlines()]
                 os.truncate(self.facts_file, cursor["bytes"])
                 return facts, cursor["reader"]
         except (OSError, ValueError, KeyError):
@@ -80,15 +91,19 @@ class Pictures:
     """Only files that a person has looked at and listed. The list holds the SHA-256 of each file, so a file that
     was written again after that is not shown."""
 
-    def __init__(self, allowed: Path | None) -> None:
-        self.allowed, self.made, self.blobs = allowed, {}, {}
-        self._stamp, self._list = 0.0, set()
+    def __init__(self, allowed: Path | None, redact: Redactor | None = None) -> None:
+        self.allowed = allowed
+        self.redact = redact or Redactor()
+        self.made: dict[str, tuple[float, dict[str, Any] | None]] = {}
+        self.blobs: dict[str, Blob] = {}
+        self._stamp = 0.0
+        self._list: set[str] = set()
 
     def _listed(self) -> set[str]:
         try:
             stamp = self.allowed.stat().st_mtime if self.allowed else 0.0
-            if stamp != self._stamp:
-                self._stamp, self._list = stamp, {l.split()[0] for l in self.allowed.read_text().splitlines() if l.strip()}
+            if self.allowed and stamp != self._stamp:
+                self._stamp, self._list = stamp, {row.split()[0] for row in self.allowed.read_text().splitlines() if row.strip()}
                 self.made.clear()
         except OSError:
             return set()
@@ -107,7 +122,7 @@ class Pictures:
             return None
         blob = encode(data)
         self.blobs[blob.ref] = blob
-        return blob.image(caption)
+        return blob.image(self.redact(caption))
 
     def _one(self, path: str, listed: set[str]) -> dict[str, Any] | None:
         try:
@@ -120,58 +135,109 @@ class Pictures:
             if not str(path).lower().endswith(".mp4"):
                 image = self.approved(data, Path(path).name)
             elif hashlib.sha256(data).hexdigest() in listed:
-                blob = _still(str(path))
+                blob = _still(data)
                 self.blobs[blob.ref] = blob
-                image = blob.image(Path(path).name)
+                image = blob.image(self.redact(Path(path).name))
             self.made[path] = (stamp, image)
             return image
-        except Exception as error:  # a file that is gone, or no picture
+        except Exception as error:  # noqa: BLE001 - a bad picture cannot stop recording
             log.debug("no picture from a file: %s", type(error).__name__)
             return None
 
 
-def _still(path: str) -> Blob:
+def _still(data: bytes) -> Blob:
     import subprocess
+    from tempfile import TemporaryFile
 
-    shot = subprocess.run(["ffmpeg", "-v", "error", "-sseof", "-3", "-i", path, "-frames:v", "1", "-f", "image2pipe", "-c:v", "png", "-"],
-                          capture_output=True, check=True, timeout=60)
+    # ffmpeg needs a seekable input. Never reopen a path after approving its contents.
+    with TemporaryFile() as source:
+        source.write(data)
+        source.seek(0)
+        shot = subprocess.run(["ffmpeg", "-v", "error", "-protocol_whitelist", "file", "-f", "mp4",
+                               "-sseof", "-3", "-i", f"/dev/fd/{source.fileno()}", "-frames:v", "1",
+                               "-f", "image2pipe", "-c:v", "png", "-"],
+                              pass_fds=(source.fileno(),), capture_output=True, check=True, timeout=60)
     return encode(shot.stdout)
 
 
 def allow(files: Iterable[str], listing: Path) -> None:
     listing.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
     with open(os.open(listing, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600), "a") as stream:
-        for file in files:
-            stream.write(f"{hashlib.sha256(Path(file).read_bytes()).hexdigest()}  {Path(file).name}\n")
+        stream.writelines(f"{hashlib.sha256(Path(file).read_bytes()).hexdigest()}  {Path(file).name}\n" for file in files)
 
 
-def live_id(program: type[Reader], session: Path) -> str:
+def actor(value: str) -> str:
+    return MAIN if value == MAIN else digest(value)
+
+
+def live_id(program: type[Reader], session: Path, *, calls: bool = False) -> str:
     """The same session of DreamLake for the same transcript, also from another state folder.
 
     A new version of the reader or the redactor starts a new one, because the history keeps what the old one sent.
     """
-    return "live_" + hashlib.sha256(f"{program.kind} {program.version} {session.stem}".encode()).hexdigest()[:16]
+    return "live_" + hashlib.sha256(f"{program.kind} {program.version + CALL_VERSION * int(calls)} {session.stem}".encode()).hexdigest()[:16]
+
+
+def _legacy(batch: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Project recorder deltas onto the previous protocol, including updates without kind."""
+    kept = []
+    for event in batch:
+        key = event.get("id", "")
+        if key.startswith(("c-", "u-", "e-u-")) or key.startswith("e-") and "-u-" in key:
+            continue
+        if event["op"] != "node":
+            kept.append(event)
+            continue
+        fields = dict(event["set"])
+        for field in ("madeBy", "about", "reason", "question", "final", "summary", "who"):
+            fields.pop(field, None)
+        if key.startswith("r-") and fields.get("text"):
+            fields["text"] = excerpt(fields["text"])
+        if fields.get("status") == "stopped":
+            fields["status"] = "done"
+        if fields.get("plan"):
+            fields["plan"] = [dict(step, status="skipped") if step["status"] == "stopped" else step
+                              for step in fields["plan"]]
+        if fields.get("prompt"):
+            fields["prompt"] = {k: v for k, v in fields["prompt"].items() if k != "ownWords"}
+        if fields:
+            kept.append({**event, "set": fields})
+    return kept
 
 
 class Follower:
-    def __init__(self, program: type[Reader], session: Path, sink: Sink, *, workflow: str, store: Store | None, pictures: Path | None = None,
-                 raw: bool = True, hide: Iterable[str] = ()) -> None:
+    def __init__(self, program: type[Reader], session: Path, sink: Sink | FileSink | MemorySink, *, workflow: str, store: Store | None, pictures: Path | None = None,
+                 raw: bool = True, hide: Iterable[str] = (), calls: bool = False, question: str | None = None, about: dict[str, str] | None = None,
+                 tasks: dict[str, str] | None = None, udfs: list[dict[str, Any]] | None = None, phases: list[dict[str, Any]] | None = None) -> None:
         self.session, self.sink, self.workflow, self.store = session, sink, workflow, store
-        self.options = {"raw": raw, "hide": sorted(hide)}
+        self.options: dict[str, Any] = {"raw": raw, "hide": sorted(hide), "full_requests": True}
+        if calls:
+            self.options.update(calls=True, udfs=[{k: v for k, v in u.items() if k != "results"} for u in udfs or []])
+        if store and calls:
+            store.version = program.version + CALL_VERSION
         self.facts, state = store.load(self.options) if store else ([], None)
-        self.reader = program(session, Redactor(hide), raw=raw, state=state)
-        self.pictures = Pictures(pictures)
-        self.swarm = Swarm(self.pictures)
+        details: dict[str, Any] = {"calls": True, "udfs": udfs} if calls else {}
+        self.reader = program(session, Redactor(self.options["hide"]), raw=raw, state=state, **details)
+        self.phases = sorted((p["at"], excerpt(clean(self.reader.redact, p["phase"]))) for p in phases or [])
+        # None preserves the original prompt events for sessions without call recording.
+        self.tasks = {name.casefold(): excerpt(clean(self.reader.redact, text)) for name, text in (tasks or {}).items()} if calls or tasks else None
+        self.about = {key.casefold(): excerpt(clean(self.reader.redact, value)) for key, value in (about or {}).items()}
+        self.question = excerpt(clean(self.reader.redact, question)) if question else None
+        self.pictures = Pictures(pictures, self.reader.redact)
+        self.swarm = Swarm(self.pictures, phases=self.phases, tasks=self.tasks, question=self.question, about=self.about)
         self.wake = threading.Event()
         self.stopping = False
         self.connected = False
         self.sent = 0
+        self._legacy = False
+        self._omit_links = False
 
     def send(self, events: list[dict[str, Any]]) -> None:
         for ref in list(self.pictures.blobs):
             self.sink.blob(self.pictures.blobs[ref])
             del self.pictures.blobs[ref]
-        batch, size = [], 0
+        batch: list[dict[str, Any]] = []
+        size = 0
         for event in events:
             n = len(json.dumps(event).encode())
             if batch and (len(batch) >= MAX_BATCH or size + n > MAX_BYTES):
@@ -184,20 +250,35 @@ class Follower:
         self.sent += len(events)
 
     def _post(self, batch: list[dict[str, Any]]) -> None:
-        try:
-            self.sink.events(batch)
-        except WorkflowError as error:
-            # A server from before the links of nodes refuses them. Their labels are in the text too.
-            if "links" not in str(error) or not any("links" in e.get("set", ()) for e in batch):
-                raise
-            self.sink.events([{**e, "set": {k: v for k, v in e["set"].items() if k != "links"}} if "set" in e else e for e in batch])
+        if self._legacy:
+            batch = _legacy(batch)
+        while batch:
+            if self._omit_links:
+                batch = [{**e, "set": {k: v for k, v in e["set"].items() if k != "links"}}
+                         if "set" in e else e for e in batch]
+            try:
+                self.sink.events(batch)
+                return
+            except WorkflowError as error:
+                if not self._omit_links and "links" in str(error) and any("links" in e.get("set", ()) for e in batch):
+                    self._omit_links = True
+                    continue
+                # Never resend after a timeout. Only a validation refusal guarantees atomicity.
+                if self._legacy or not isinstance(error, BatchRefused):
+                    raise
+                reduced = _legacy(batch)
+                if reduced == batch:
+                    raise
+                self._legacy = True
+                log.warning("The server refused the new workflow events. Continuing without tool calls or programs.")
+                batch = reduced
 
     def connect(self, *, restart: bool = True) -> None:
         """Brings the canvas to the state of the known facts. A canvas without any gets the whole course."""
-        self.sink.open({"workflow": self.workflow, "session": live_id(type(self.reader), self.session), "title": self.swarm.title or f"{self.reader.program} session",
+        self.sink.open({"workflow": self.workflow, "session": live_id(type(self.reader), self.session, calls=bool(self.reader.calls)), "title": self.swarm.title or f"{self.reader.program} session",
                         "description": f"A {self.reader.program} session and its agents"})
         snapshot = self.sink.snapshot() if hasattr(self.sink, "snapshot") else {"nodes": {}, "edges": {}, "messages": []}
-        self.swarm = Swarm(self.pictures)
+        self.swarm = Swarm(self.pictures, phases=self.phases, tasks=self.tasks, question=self.question, about=self.about)
         if snapshot["nodes"]:
             for fact in self.facts:
                 self.swarm.apply(fact)
@@ -209,12 +290,12 @@ class Follower:
                     for frame in frames:
                         if "image" in frame:
                             self.pictures.blobs.pop(frame["image"]["src"], None)
-            self.send(self.swarm.resume(snapshot))
+            self.send(self.swarm.resume(snapshot, final=not restart))
         else:
             self.play(self.facts)
-        if not restart and snapshot.get("status") != "completed":
-            self.finish()
-        elif restart and snapshot.get("status", "running") != "running":
+            if not restart:
+                self.finish()
+        if restart and snapshot.get("status", "running") != "running":
             self.send([{"op": "session", "at": int(time.time() * 1000), "status": "running"}])
         self.connected = True
 
@@ -227,9 +308,31 @@ class Follower:
                 events += self.swarm.flush()
         self.send(events)
 
+    def read(self) -> list[dict[str, Any]]:
+        """Use the same local routing and public ids for live and recovered sessions."""
+        facts = self.reader.read()
+        if self.reader.raw:
+            return facts
+        # A working call is also in the reader's pending table. Keep its local owner there.
+        facts = [fact.copy() for fact in facts]
+        names = {v["name"]: k for k, v in self.reader.state["agents"].items()}
+        for fact in facts:
+            if fact["t"] == "send":
+                target = fact["to"]
+                fact["to"] = MAIN if target in ("team-lead", "coordinator", "parent") else names.get(target, target)
+            for key in ("agent", "from", "to", "parent", "target", "id"):
+                if key in fact and (key != "id" or fact["t"] == "agent"):
+                    fact[key] = actor(fact[key])
+        return facts
+
+    def _file(self, agent: str) -> Path:
+        if not self.reader.raw and agent != MAIN:
+            agent = next((key for key in self.reader.state["agents"] if actor(key) == agent), agent)
+        return self.reader.file(agent)
+
     def step(self) -> int:
         """One look at the files. Returns the number of new facts."""
-        facts = self.reader.read()
+        facts = self.read()
         facts += self._quiet([*self.facts, *facts] if not self.connected else [])
         if facts:
             if self.store:
@@ -250,8 +353,8 @@ class Follower:
         """Whole minutes since the last line of each working agent, from 5 minutes on."""
         found = {}
         for id, agent in self.swarm.agents.items():
-            if agent["status"] == "working" and self.reader.file(id).exists():
-                age = time.time() - self.reader.file(id).stat().st_mtime
+            if agent["status"] == "working" and self._file(id).exists():
+                age = time.time() - self._file(id).stat().st_mtime
                 if age > SILENT:
                     found[id] = int(age // 60)
         return found
@@ -267,8 +370,8 @@ class Follower:
                 swarm.apply(fact)
         found = []
         for id, agent in swarm.agents.items():
-            if agent["status"] in LIVE and self.reader.file(id).exists():
-                found.append({"t": "quiet", "at": int(self.reader.file(id).stat().st_mtime * 1000), "agent": id})
+            if agent["status"] in LIVE and self._file(id).exists():
+                found.append({"t": "quiet", "at": int(self._file(id).stat().st_mtime * 1000), "agent": id})
         return found
 
     def age(self) -> float:
@@ -278,8 +381,13 @@ class Follower:
     def follow(self, *, every: float = 1.0, idle_exit: float | None = None) -> None:
         beat = 0.0
         signal.signal(signal.SIGUSR1, lambda *_: self.wake.set())
-        for stop in (signal.SIGTERM, signal.SIGINT):
-            signal.signal(stop, lambda *_: (setattr(self, "stopping", True), self.wake.set()))
+
+        def stop(*_: Any) -> None:
+            self.stopping = True
+            self.wake.set()
+
+        for sig in (signal.SIGTERM, signal.SIGINT):
+            signal.signal(sig, stop)
         while not self.stopping:
             age = QUIET
             try:
@@ -289,8 +397,8 @@ class Follower:
                 if alive and time.monotonic() - beat > BEAT:
                     self.sink.events([{"op": "beat", "at": int(time.time() * 1000), "ids": alive}])
                     beat = time.monotonic()
-            except WorkflowError as error:
-                log.warning("the canvas is behind, trying again: %s", error)
+            except WorkflowError:
+                log.warning("The canvas is behind. Trying again.")
                 self.connected = False
             if idle_exit and age > idle_exit:
                 break
@@ -300,7 +408,7 @@ class Follower:
 
     def finish(self) -> None:
         """For a session that has ended."""
-        self.send([{"op": "session", "at": self.swarm.at, "status": "completed"}])
+        self.send(self.swarm.finish())
 
 
 class LiveSink(HttpSink):

@@ -1,0 +1,2 @@
+{"timestamp":"2026-11-09T14:30:23Z","type":"assistant","message":{"content":[{"type":"tool_use","id":"t","name":"Bash","input":{"command":"python audit.py --extended"}}]}}
+{"timestamp":"2026-11-09T14:30:26Z","type":"user","message":{"content":"[Request interrupted by user for tool use]"}}

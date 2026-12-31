@@ -30,6 +30,10 @@ class WorkflowError(RuntimeError):
     pass
 
 
+class BatchRefused(WorkflowError):
+    """The server rejected every event in the batch. It is safe to send a subset."""
+
+
 class Sink(Protocol):
     url: str | None
 
@@ -123,6 +127,8 @@ class HttpSink:
                 reply = self._client.post((base or self.base) + path, **kwargs)
                 if reply.is_success:
                     return reply
+                if reply.status_code == 422 and path.endswith("/events"):
+                    raise BatchRefused(f"DreamLake refused an update (422: {reply.text[:300]})")
                 problem = f"{reply.status_code}: {reply.text[:300]}"
                 again = reply.status_code in self.RETRY
             except httpx.TransportError as error:
@@ -176,7 +182,7 @@ class HttpSink:
         if reply is None:
             reply = self._post(f"/{self.session}/events", json={"ref": ref, "events": events}).json()
         elif reply["type"] == "refused":
-            raise WorkflowError(f"DreamLake refused an update ({reply['message']})")
+            raise BatchRefused(f"DreamLake refused an update ({reply['message']})")
         if self._news and (last := reply.get("seq")):  # a program does not get its own events, but a person may type in its texts
             self._news({"type": "events", "events": [{**e, "seq": last - len(events) + i} for i, e in enumerate(events, 1)]})
 
