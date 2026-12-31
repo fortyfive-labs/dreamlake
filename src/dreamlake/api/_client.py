@@ -271,10 +271,13 @@ class DreamLakeClient:
         return httpx.Client(
             base_url=self.dl_url,
             headers=self._headers(),
-            transport=_BorrowedTransport(self._transport) if self._transport is not None else None,
+            transport=self._borrowed_transport(),
             timeout=30,
             event_hooks={"request": [self._memo_agent_headers]},
         )
+
+    def _borrowed_transport(self) -> "httpx.BaseTransport | None":
+        return _BorrowedTransport(self._transport) if self._transport is not None else None
 
     def _memo_agent_headers(self, request: httpx.Request) -> None:
         """Attribute explicit agent Memos operations; never infer from Python use."""

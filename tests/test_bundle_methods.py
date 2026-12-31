@@ -99,3 +99,42 @@ def test_method_names(name):
     with pytest.raises(ValueError):
         expert.invoke(name)
     assert not seen
+
+
+FILES = {"episode": {"filename": "episode.mcap", "size": 5}}
+LINK = "https://storage.invalid/x?signature=SECRET"
+
+
+def with_file(storage, link=None):
+    seen = []
+
+    def handle(request):
+        seen.append(request)
+        if request.url.host == "storage.invalid":
+            return storage
+        if request.url.path.endswith("/files/episode"):
+            return httpx.Response(200, json={"url": LINK, "filename": "episode.mcap", "size": 5, **(link or {})})
+        return httpx.Response(200, json={**call("succeeded", {"success": True}), "files": FILES})
+    client = DreamLakeClient(dl_url="https://api.invalid", token="caller", transport=httpx.MockTransport(handle))
+    return client.bundles.entry(REF).invoke("evaluate", request_id="trial-01"), seen
+
+
+def test_download_saves_the_file_and_keeps_the_login_from_the_storage(tmp_path):
+    job, seen = with_file(httpx.Response(200, content=b"bytes"))
+    assert job.files == FILES
+    saved = job.download("episode", tmp_path / "out")
+    assert saved == tmp_path / "out" / "episode.mcap" and saved.read_bytes() == b"bytes"
+    assert [p.name for p in saved.parent.iterdir()] == ["episode.mcap"]
+    assert "authorization" not in seen[-1].headers and seen[-2].headers["Authorization"] == "Bearer caller"
+    with pytest.raises(KeyError, match="episode"):
+        job.download("log", tmp_path)
+
+
+@pytest.mark.parametrize("storage, link", [
+    (httpx.Response(403), None), (httpx.Response(200, content=b"byt"), None),
+    (httpx.Response(200, content=b"bytes"), {"filename": "../../x"})])
+def test_a_download_that_fails_leaves_nothing_and_shows_no_link(tmp_path, storage, link):
+    job, _ = with_file(storage, link)
+    with pytest.raises(BundleMethodError) as error:
+        job.download("episode", tmp_path)
+    assert list(tmp_path.iterdir()) == [] and "SECRET" not in str(error.value) and error.value.__context__ is None

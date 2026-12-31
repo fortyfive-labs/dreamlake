@@ -5,11 +5,16 @@ The code, the log and the compute stay with the owner.
 """
 from __future__ import annotations
 
+import os
 import re
+import tempfile
 import time
 import uuid
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 from urllib.parse import quote
+
+import httpx
 
 if TYPE_CHECKING:
     from ._client import DreamLakeClient
@@ -17,6 +22,7 @@ if TYPE_CHECKING:
 _REF = re.compile(r"@?([^/@#:\s]+)/([^/@#:\s]+)@([1-9][0-9]*)#([^/@#:\s]+)")
 _METHOD = re.compile(r"[a-z][a-z0-9_]{0,63}")
 _CALL = re.compile(r"[0-9a-f]{64}")
+_FILENAME = re.compile(r"[a-z][a-z0-9_]{0,63}(\.[A-Za-z0-9_-]+)?")
 #: The longest that the server waits in one read.
 _WAIT_S = 20
 
@@ -65,6 +71,8 @@ class MethodCall:
         #: ``running``, ``succeeded``, ``failed``, ``cancelled`` or ``not_started``, as of the last answer.
         self.state: str = body["state"]
         self._result = body.get("result")
+        #: The files of a call that succeeded: ``{name: {"filename": ..., "size": ...}}``.
+        self.files: dict[str, dict[str, Any]] = body.get("files") or {}
 
     def __repr__(self) -> str:
         return f"MethodCall(request_id={self.request_id!r}, state={self.state!r})"
@@ -95,6 +103,49 @@ class MethodCall:
         if not isinstance(self._result, dict):
             raise BundleMethodError("invalid_response", "the server sent no usable answer")
         return dict(self._result)
+
+    def download(self, name: str, folder: str | os.PathLike[str] = ".") -> Path:
+        """Wait for the end and save one of :attr:`files` in ``folder``. Returns its path; a file of this name is replaced.
+
+        Raises :class:`BundleMethodError` like :meth:`result`, and when the file cannot be downloaded.
+        """
+        self.result()
+        if name not in self.files:
+            raise KeyError(f"this call has no file {name!r}; it has: {', '.join(self.files) or 'none'}")
+        # A new link for every download: it works for a few minutes.
+        link = _send(self._client, "GET", f"/bundle-method-calls/{self.id}/files/{name}")
+        url, filename, size = link.get("url"), link.get("filename"), link.get("size")
+        if not isinstance(url, str) or not isinstance(filename, str) or not _FILENAME.fullmatch(filename):
+            raise BundleMethodError("invalid_response", "the server sent no usable answer")
+        folder = Path(folder)
+        folder.mkdir(parents=True, exist_ok=True)
+        handle, part = tempfile.mkstemp(dir=folder, prefix=f".{filename}.")
+        try:
+            with os.fdopen(handle, "wb") as out:
+                _fetch(self._client, url, out)
+            if os.path.getsize(part) != size:
+                raise BundleMethodError("download_failed", f"{name!r} did not arrive completely; try again")
+            os.chmod(part, 0o644)
+            os.replace(part, folder / filename)
+        finally:
+            Path(part).unlink(missing_ok=True)
+        return folder / filename
+
+
+def _fetch(client: DreamLakeClient, url: str, out: Any) -> None:
+    """Without the login: the link is all that the storage needs. No error shows the link."""
+    failed = None
+    try:
+        with httpx.Client(transport=client._borrowed_transport(), timeout=60) as http, http.stream("GET", url) as answer:
+            if answer.is_success:
+                for chunk in answer.iter_bytes():
+                    out.write(chunk)
+            else:
+                failed = f"the storage answered HTTP {answer.status_code}", answer.status_code
+    except httpx.HTTPError as e:
+        failed = f"the download stopped ({type(e).__name__}); try again", None
+    if failed:
+        raise BundleMethodError("download_failed", *failed)
 
 
 class BundleEntry:
