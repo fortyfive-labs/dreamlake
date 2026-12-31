@@ -8,6 +8,8 @@ output and give it up to three summary lines.
 
 [Record Claude Code or Codex](workflow.md#record-claude-code-or-codex)
 with `--calls` to include redacted tool inputs and outputs. Calls are off by default.
+The recorder also hides more credentials in titles, requests and messages.
+Earlier recordings are unchanged.
 
 ## 0.75.0 — Stages of one session
 

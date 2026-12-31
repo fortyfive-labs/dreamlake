@@ -13,6 +13,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import shlex
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
@@ -87,7 +88,7 @@ def _root(session: Path) -> Path:
 
 
 class CodexReader(Reader):
-    kind, program, version = "codex", "Codex", 2
+    kind, program, version = "codex", "Codex", 3
 
     def __init__(self, session: Path, redact: Any, **more: Any) -> None:
         super().__init__(session, redact, **more)
@@ -464,7 +465,13 @@ class CodexReader(Reader):
         failed = status in ("failed", "error", "cancelled")
         if what == "CommandExecution":
             cmd = item.get("command") or [""]
-            body = cmd if isinstance(cmd, str) else cmd[-1]
+            if isinstance(cmd, str):
+                body = cmd
+            elif len(cmd) >= 3 and cmd[-2].startswith("-") and "c" in cmd[-2] and Path(cmd[0]).name in ("sh", "bash", "zsh", "dash", "fish"):
+                body = cmd[-1]
+            else:
+                # A direct argv vector can end with the value of an earlier option.
+                body = cmd[0] if len(cmd) == 1 else shlex.join(cmd)
             if fact and fact.get("input") == _TASK:
                 body = _TASK
             tool, title = "command", does(body)

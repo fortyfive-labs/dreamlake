@@ -8,38 +8,27 @@ import socket
 from collections.abc import Iterable
 from pathlib import PurePosixPath
 
-SECRET, SIGNED, MAIL, ADDRESS, ID = "[secret]", "[signed link]", "[e-mail]", "[address]", "[id]"
+from .credentials import SECRET, scrub
+
+SIGNED, MAIL, ADDRESS, ID = "[signed link]", "[e-mail]", "[address]", "[id]"
 
 # The patterns for secrets have the flag re.A: `\b` and `\w` then see the start of a key right after Chinese text.
 _BLOCKS = re.compile(
-    r"<(system-reminder|pasted_content|task-notification|agent-message|cross-session-message|local-command-[a-z]+)\b[^>]*>.*?(?:</\1>|\Z)", re.DOTALL)
-_PEM = re.compile(r"-----BEGIN [^-]+-----.*?(?:-----END [^-]+-----|\Z)", re.DOTALL)
-_KNOWN = re.compile(r"""(?x)
-    (?<![A-Za-z0-9])(?: sk-[\w-]{12,} | gh[pousr]_\w{16,} | github_pat_\w{16,} | glpat-[\w-]{12,} | xox[a-z]-[\w-]{8,} | xapp-[\w-]{8,}
-      | hf_\w{16,} | npm_\w{16,} | pypi-[\w-]{16,} | AIza[\w-]{20,} | (?:AKIA|ASIA)[A-Z0-9]{12,} | dlt?_[A-Za-z0-9]{16,}
-      | eyJ[\w-]{6,}\.[\w-]{6,}(?:\.[\w-]*)? )""", re.ASCII)
-_FIELD = r"(?:pass(?:word|wd|phrase)?|secret|token|api[ _-]?key|access[ _-]?key|private[ _-]?key|credential|cookie|authorization)s?"
-_KEY = rf"(?:\b|_|(?<=[a-z])(?=[A-Z]))(?i:{_FIELD})"
-SENSITIVE_KEY = re.compile(_KEY + "$", re.ASCII)
-# Match the value alone, including in JSON serialized inside an edit. Whitespace
-# separates a value from an option (--token abc), but not from ordinary prose.
-_NAMED = re.compile(rf"""(?x)
-    ((?:{_KEY}(?:\\?["'])?[ \t]*[:=]|--?(?:[\w-]+[-_])?(?i:{_FIELD})[ \t]+)[ \t]*)
-    (?:(\\?["'])(?:(?!\2)(?:\\[^\r\n]|[^\\\r\n]))*\2
-       | \[secret\] | (?:(?i:bearer|basic)\s+)?[^\s"',;)\]}}]+)""", re.ASCII)
-_COOKIE = re.compile(r"""(?i)(\bcookie:[ \t]*)[^\s;"']+(?:;[ \t]*[\w.-]+=[^\s;"']+)*""", re.ASCII)
-_NAMED_ZH = re.compile(r"((?:密码|口令|密钥|令牌)\s*(?:[=:：]|是|为)?\s*)[!-~]{6,}")
+    r"<(system-reminder|pasted_content|task-notification|agent-message|cross-session-message|local-command-[a-z]+)\b[^<>]*+>.*?(?:</\1>|\Z)", re.DOTALL)
+_NAMED_ZH = re.compile(r"((?:密码|口令|密钥|令牌)\s*+(?:[=:：]|是|为)?\s*+)[!-~]{6,}")
 _BEARER = re.compile(r"(?i)\b(bearer|basic)\s+[\w.~+/=-]{12,}", re.ASCII)
 # Match through the final @ in the authority, before e-mail and key detection.
 _USERINFO = re.compile(r"""(\b[a-z][a-z0-9+.-]{1,12}://)[^/?#\s<>"']*@""", re.IGNORECASE | re.ASCII)
 _URL = re.compile(r"""\b([a-z][a-z0-9+.-]{1,12})://((?:\[secret\]@)?(?:\[[a-fA-F0-9:]+\])?[^\s<>"'`)\]}]+)""", re.IGNORECASE | re.ASCII)
 _SIGNED = re.compile(r"(?i)(signature|x-amz-|x-goog-|[?&](?:sig|token|key|auth|expires|se|sp|code|secret|password)=)")
-_MAIL = re.compile(r"[\w.+-]+@(?:[\w-]+\.)+[a-zA-Z]+(?![\w-]|\.[\w-])", re.ASCII)
+_MAIL = re.compile(r"(?<![\w.+-])[\w.+-]++@(?:[\w-]++\.)++[a-zA-Z]++(?![\w-]|\.[\w-])", re.ASCII)
 _IPV4 = re.compile(r"(?<![\w.])(?:\d{1,3}\.){3}\d{1,3}(?![\w.]*\.\d)(?::\d+)?", re.ASCII)
 _IPV6 = re.compile(r"(?<![\w:])(?:[0-9a-f]{1,4}:){3,7}[0-9a-f]{1,4}(?![\w:])|(?<![\w:])(?:[0-9a-f]{1,4}:){1,6}:[0-9a-f:]*(?![\w:])", re.IGNORECASE | re.ASCII)
 _MAC = re.compile(r"(?i)\b(?:[0-9a-f]{2}[:-]){5}[0-9a-f]{2}\b", re.ASCII)
 _PHONE = re.compile(r"(?<![\w+])\+\d[\d ()-]{8,}\d", re.ASCII)
-_PATH = re.compile(r"(?<![A-Za-z0-9_.*?:/\]…])(?:~|/(?=[\w.@~-]))[\w.@~+-]*(?:/(?:[\w.@*{},+~-]|\\[ ()&'])+)+/?")
+# A home prefix stops at another tilde, even beside punctuation or Unicode.
+_PATH = re.compile(
+    r"(?<![A-Za-z0-9_.*?:/\]…])(?:~[\w.@+-]*+|/[\w.@~+-]++)(?:/(?:[\w.@*{},+~-]|\\[ ()&'])++)++/?")
 _SLACK = re.compile(r"\b[UCDTGWBF]0[A-Z0-9]{7,}\b", re.ASCII)
 _SLACK_TIME = re.compile(r"""(\b(?:thread|message)[_ ]ts["']?\s*[:=]\s*["']?)1\d{9}\.\d{6}\b""", re.IGNORECASE | re.ASCII)
 _COMMON_ACCOUNTS = {"root", "admin", "user", "ubuntu", "guest", "runner", "developer", "test"}
@@ -48,8 +37,8 @@ _UUID = re.compile(r"(?i)\b[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\b", re.AS
 _AGENT = re.compile(r"\ba[0-9a-f]{16}\b", re.ASCII)
 _BLOB = re.compile(r"(?<![\w+-])[A-Za-z0-9_+/=-]{32,}", re.ASCII)
 _SAYS = r"(?:wrote|writes|said|says|asked|asks|answered|replied|added|verbatim|quote[ds]?|words|request|message|chose|wants)"
-_QUOTE = re.compile(r'"""(.+?)"""|“([^”]+)”|「([^」]+)」|«([^»]+)»|(?<![\w=])"([^"\n]+(?:\n[^"\n]+)*)"', re.DOTALL)
-_LINK = re.compile(r"!?\[([^\]\n]+)\]\((?:[^()\n]|\([^)\n]*\)|\[[^\]\n]*\])*\)")  # of Markdown
+_QUOTE = re.compile(r'"""(.+?)"""|“([^“”]+)”|「([^「」]+)」|«([^«»]+)»|(?<![\w=])"([^"\n]+(?:\n[^"\n]+)*)"', re.DOTALL)
+_LINK = re.compile(r"!?\[([^\[\]\n]++)\]\((?:[^()\n\[]++|\([^()\n]*+\)|\[[^\[\]\n]*+\])*+\)")  # Markdown
 _LOOPBACK = re.compile(r"^(?:127\.|0\.0\.0\.0)")
 
 
@@ -59,8 +48,6 @@ def hide_credentials(text: str) -> str:
 
 # A separator can join ordinary names, counters, ISO dates and git/run IDs.
 _PLAIN = re.compile(r"[A-Za-z]+|[0-9]+|[0-9]{8}T[0-9]{6}Z?|[a-fA-F0-9]{7,64}")
-# Preserve the extra protections for unstructured, non-recorded prompt summaries.
-_OPAQUE = re.compile(r"\b(?:[a-f0-9]{40}|(?=[A-Za-z0-9]*[A-Z])(?=[A-Za-z0-9]*[a-z])(?=[A-Za-z0-9]*\d)[A-Za-z0-9]{24})\b", re.ASCII)
 
 
 def _random(text: str) -> bool:
@@ -172,13 +159,13 @@ class Redactor:
             return match[0]
 
         text = _QUOTE.sub(one, text)
-        text = re.sub(rf"({names}) \([^)\n]*\)", r"\1", text)  # who somebody is
-        text = re.sub(rf"(?m)^(\W*(?:{names})(?: \([^)\n]*\))?): .+$", r"\1: [words not shown]", text)
-        return re.sub(r"(?m)^\s*>.*(?:\n\s*>.*)*", "[quoted words]", text)
+        text = re.sub(rf"({names}) \([^()\n]*+\)", r"\1", text)  # who somebody is
+        text = re.sub(rf"(?m)^([^\w\n]*+(?:{names})(?: \([^)\n]*\))?): .+$", r"\1: [words not shown]", text)
+        return re.sub(r"(?m)^[ \t]*+>.*(?:\n[ \t]*+>.*)*", "[quoted words]", text)
 
     def _url(self, match: re.Match[str]) -> str:
         scheme, rest = match[1], match[2]
-        tail = re.search(r"[.,;:]+$", rest)
+        tail = re.search(r"(?<![.,;:])[.,;:]++$", rest)
         rest, end = (rest[: tail.start()], tail[0]) if tail else (rest, "")
         if _SIGNED.search(rest):
             return SIGNED + end
@@ -205,22 +192,18 @@ class Redactor:
 
     def __call__(self, text: str, *, recorded: bool = False, verbatim: bool = False, key: bool = False) -> str:
         text = _BLOCKS.sub("", text)
-        text = hide_credentials(_PEM.sub(SECRET, text))
+        text = hide_credentials(scrub(text))
         if self.account.casefold() in _COMMON_ACCOUNTS:
             text = self._account(text)
         text = _SLACK_TIME.sub(r"\1[id]", text)
-        text = _COOKIE.sub(r"\1[secret]", text)
-        text = _NAMED.sub(r"\1\2[secret]\2", text)
         if recorded:
             text = re.sub(r"(?i)(?:/home/|/Users/)[\w.@-]+", "~", text)
-            # Inspect keys even inside quoted JSON, URL paths and local path components.
-            text = _KNOWN.sub(SECRET, text)
             text = _IPV4.sub(ADDRESS, text)
             text = _SLACK.sub(ID, text)
             text = _MAIL.sub(MAIL, text)
             text = re.sub(self._names(), "[name]", text)
         else:
-            text = _OPAQUE.sub(SECRET, self._quotes(text))
+            text = self._quotes(text)
         kept: list[str] = []
 
         def keep(value: str) -> str:
@@ -228,7 +211,6 @@ class Redactor:
             return f"\x00{len(kept) - 1}\x00"
 
         text = _URL.sub(lambda m: keep(self._url(m)), text.replace("\x00", ""))
-        text = _KNOWN.sub(SECRET, text)
         text = _NAMED_ZH.sub(rf"\1{SECRET}", text)
         text = _BEARER.sub(rf"\1 {SECRET}", text)
         text = _MAIL.sub(MAIL, text)

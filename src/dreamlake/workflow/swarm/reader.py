@@ -55,10 +55,10 @@ _SLACK = re.compile(r"^From: (.+?)(?: <[^>\n]*>)? \((U\w+)\)[^\n]*\n(?:Time: [^\
 _NAMES = re.compile(rb"From: ([^<>\\\n]{2,40}?)(?: <[^>\\]*>)? \(U\w+\)")
 
 _DOES = [  # what a shell command is for, from its programs; the command itself is never shown
-    (r"\bgit\b.*\bcommit\b", "Commits its work"), (r"\bgit\b.*\bpush\b", "Pushes a branch"), (r"\bgh pr\b", "Works on a pull request"),
+    (r"\A(?>.*?\bgit\b).*\bcommit\b", "Commits its work"), (r"\A(?>.*?\bgit\b).*\bpush\b", "Pushes a branch"), (r"\bgh pr\b", "Works on a pull request"),
     (r"\b(pytest|vitest|jest|playwright test|(?:pnpm|npm)(?: run)? test|cargo test|go test)\b", "Runs the tests"),
     (r"\b(tsc|typecheck|mypy|pyright|eslint|ruff)\b", "Checks types and style"), (r"\bffmpeg\b|\brecord", "Makes a video"),
-    (r"\bplaywright\b|chromium|shots?/|\.mjs\b", "Looks at it in a browser"), (r"\b(npm|pnpm|uv|pip)\b.*\b(install|add|build)\b", "Builds"),
+    (r"\bplaywright\b|chromium|shots?/|\.mjs\b", "Looks at it in a browser"), (r"\A(?>.*?\b(npm|pnpm|uv|pip)\b).*\b(install|add|build)\b", "Builds"),
     (r"(?<![\w/.-])dl [a-z]", "Uses DreamLake"), (r"\b(git) (log|diff|status|show|merge|rebase)\b", "Works with git"),
     (r"^\s*(cat|cd [^;&]+(&&|;) *(cat|sed -n|ls|grep|rg|head|wc)|ls|sed -n|grep|rg|head|find|wc)\b(?!.*(<<|>))", "Reads code"), (r"<<|\bpython", "Runs a script"),
 ]

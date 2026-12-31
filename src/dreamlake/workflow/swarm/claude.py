@@ -52,7 +52,7 @@ def _text(content: Any) -> str:
 
 
 class ClaudeReader(Reader):
-    kind, program, version = "claude", "Claude Code", 12
+    kind, program, version = "claude", "Claude Code", 13
 
     @staticmethod
     def find(session: str) -> Path:

@@ -9,8 +9,9 @@ import shlex
 from collections.abc import Mapping
 from typing import Any
 
+from .credentials import SECRET, sensitive, verification
 from .reader import Fact, digest, does
-from .redact import SECRET, SENSITIVE_KEY, Redactor, line
+from .redact import Redactor, line
 
 
 def excerpt(text: str) -> str:
@@ -26,10 +27,10 @@ def clean(redact: Redactor, value: Any) -> str:
 
 def inline_title(code: str) -> str:
     """Prefer an output file to the inputs. Only inspect literals, never run the script."""
-    file = r"""([\w.*{}-]+\.[a-zA-Z][a-zA-Z0-9]{0,7})["']"""
+    file = r"""(?<![\w.*{}-])([\w.*{}-]+\.[a-zA-Z][a-zA-Z0-9]{0,7})["']"""
     for row in code.splitlines():
         if re.search(r"\b(savefig|save|imwrite|to_csv|to_json|write_text|write_bytes)\s*\(", row) or re.search(
-                r"""\bopen\(.*?,\s*["'][wax]""", row):
+                r"""^(?>.*?\bopen\().*?,\s*["'][wax]""", row):
             target = re.search(file, row)
             if target:
                 return "Writes " + target[1]
@@ -50,7 +51,7 @@ def inline_title(code: str) -> str:
 
 def command_title(body: str) -> str:
     title = _command_title(body)
-    if re.search(r"[*{}$%]|\[.*\]", title):
+    if re.search(r"[*{}$%]|\[[^\[\]\n]*+\]", title):
         return "Runs inline Python" if "python" in body.lower() else "Runs a command"
     return title
 
@@ -119,10 +120,11 @@ def _command_title(body: str) -> str:
 
 def parameters(redact: Redactor, args: Mapping[str, Any]) -> Fact:
     table = {}
+    verify = verification(args)
     for key, value in args.items():
         if isinstance(value, float) and not math.isfinite(value):
             value = None
-        if SENSITIVE_KEY.search(key) or key in ("thread_ts", "message_ts"):
+        if sensitive(key, value, verification=verify) or key in ("thread_ts", "message_ts"):
             value = SECRET
         if value is not None and not isinstance(value, (int, float)):
             value = excerpt(clean(redact, value))
@@ -143,7 +145,7 @@ class Calls:
 
         key = digest(f"{agent}/{id}")
         if tool == "command" and title == does(body):
-            title = " ".join(safe(command_title(body)).split())[:80]
+            title = " ".join(safe(command_title(clean(self.redact, body))).split())[:80]
         else:
             title = line(safe(title), 80)
         fact: Fact = {"t": "call", "agent": agent, "id": key, "at": at, "start": at, "tool": tool,

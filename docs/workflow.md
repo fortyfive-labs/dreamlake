@@ -117,10 +117,16 @@ python -m dreamlake.workflow.swarm.recover show SESSION --calls --output preview
 ```
 
 Read `preview/events.jsonl` and check the pictures in `preview/blobs`.
-The recorder redacts text locally before sending it. A short secret of
-unknown form without a label is not recognised. Look at a session
-before you share it. Review any text or images your own program sends
-directly through the SDK too.
+The recorder checks text locally before shortening or sending it.
+It hides named credentials in commands, configuration and headers.
+It also recognises some token formats. A short secret of unknown form
+without a label is not recognised. Look at a session before you share it.
+Review any text or images your own program sends directly through the SDK too.
+
+Version 0.76.0 starts a fresh recording when you follow a session again.
+It does not change earlier recordings. In 0.75.0 a value after
+`--key` could appear in a title, request or message. Check earlier
+recordings before sharing them again.
 
 To follow a running session, give the destination namespace and workflow.
 

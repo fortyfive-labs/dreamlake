@@ -310,3 +310,39 @@ def test_more_failures_than_room_still_draws_session():
     nodes, _ = swarm._draw()
     assert len(nodes) == 301 and "main" in nodes and "c-599" in nodes
     assert nodes["main"]["dash"]["charts"][0]["rows"]["Calls left out"] == 300
+
+
+def test_argv_and_output_are_clean_before_shortening(tmp_path):
+    output = "a " * 950 + 'password="FirstFruit' + "x " * 3000 + 'LastFruit"' + " z" * 950
+    item = dict(CMD, command=["mysql", "-p", "SmallFruit"], aggregated_output=output)
+    follower, calls, sink = record(tmp_path, [("item_completed", item)], calls=True)
+    assert calls[0]["input"] == "mysql -p [secret]"
+    assert "[secret]" in calls[0]["output"]
+    assert "Fruit" not in json.dumps([follower.facts, follower.reader.saved(), sink.log])
+
+
+def test_titles_requests_and_messages_even_without_calls(tmp_path):
+    path = tmp_path / "test.jsonl"
+    agents = path.with_suffix("") / "subagents"
+    agents.mkdir(parents=True)
+    (agents / "agent-a0000000000000008.meta.json").write_text(json.dumps({"description": "Check", "toolUseId": "start"}))
+    (agents / "agent-a0000000000000008.jsonl").write_text("")
+
+    def tool(name, id, **args):
+        use = {"type": "tool_use", "name": name, "id": id, "input": args}
+        return {"type": "assistant", "message": {"content": [use]}}
+
+    rows = [
+        {"type": "ai-title", "aiTitle": "Run --key TitleFruit"},
+        {"type": "user", "origin": {"kind": "human"}, "message": {"content": "Run --key RequestFruit"}},
+        tool("Agent", "start", description="Check", prompt="Check files"),
+        tool("SendMessage", "send", to="Check", message="Use --key MessageFruit"),
+    ]
+    path.write_text("".join(json.dumps(dict(row, timestamp=f"2026-01-01T00:00:0{i}Z")) + "\n" for i, row in enumerate(rows)))
+    sink = MemorySink()
+    follower = Follower(ClaudeReader, path, sink, workflow="test", store=None)
+    follower.step()
+    assert any(e.get("title") == "Run --key [secret]" for e in sink.log)
+    assert any(e.get("set", {}).get("text") == "Run --key [secret]" for e in sink.log)
+    assert any(e.get("text") == "Use --key [secret]" for e in sink.log)
+    assert "Fruit" not in json.dumps([follower.facts, follower.reader.saved(), sink.log])
