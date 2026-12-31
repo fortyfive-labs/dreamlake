@@ -23,6 +23,16 @@ Before 0.70.11, a Python login could be stored in the system keyring or in an
 encrypted file, where `dl` does not see it. Python still reads such a login
 until you log in or out again. Log in once more to share it with `dl`.
 
+### Optional session collection
+
+Login alone never authorizes conversation uploads. Initial
+[Session Sync setup](https://cli.dreamlake.ai/session-sync#authorize-a-source)
+uses the personal CLI login and creates a separate scoped credential.
+A Python API token cannot approve collection. If you use a Python-only
+configuration directory, check the active `dl` account before setup.
+Disable and verify the source to revoke background access. Signing out of
+the SDK alone leaves that credential active.
+
 ### Another server
 
 The saved login goes only to the server it was saved for. If `DREAMLAKE_REMOTE`,

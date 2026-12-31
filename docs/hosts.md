@@ -31,14 +31,24 @@ group = client.hosts.status("my-team/lab/*")
 :::{tab-item} CLI
 
 ```shell
-dreamlake hosts enroll -p my-team/lab -n control \
+dl hosts enroll -p my-team/lab -n control \
   --ssh control --request-id my-enrollment-request-1 --wait-seconds 60
-dreamlake hosts status my-team/lab/control
-dreamlake hosts status 'my-team/lab/*'
+dl hosts status my-team/lab/control
+dl hosts status 'my-team/lab/*'
 ```
 
 :::
 ::::
+
+## Compute and local history
+
+Use enrollment for a compute target. To move session collection from an
+existing computer, preserve its configuration and identity. Re-enrolling
+with this bootstrap can rewrite the target service configuration. Follow
+the [migration guide](https://docs.dreamlake.ai/session-sync/migration)
+before making changes. A user who only needs local session sync can
+[authorize a source](https://cli.dreamlake.ai/session-sync#authorize-a-source)
+without enrolling a host.
 
 ## Configuration and side effects
 
@@ -185,11 +195,11 @@ production credential test or nymph enrollment claim.
 
 ```shell
 # Masked password re-entry after successful enrollment; target/jump stay separate.
-dreamlake hosts enroll -n my-team/lab/control --ssh '-J jump control' \
+dl hosts enroll -n my-team/lab/control --ssh '-J jump control' \
   --save-credentials --target-password bob/lab/login \
   --jump-key jump=bob/jump/key=/secure/jump-key
 # Automation: explicit consent, protected descriptor, no password argument.
-dreamlake hosts enroll -n my-team/lab/control --ssh control \
+dl hosts enroll -n my-team/lab/control --ssh control \
   --save-credentials --target-password bob/lab/login \
   --password-fd bob/lab/login=3 --json 3</secure/target-password
 # Use the exact identifiers from a saved_unbound outcome.
