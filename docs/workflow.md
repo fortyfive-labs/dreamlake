@@ -123,6 +123,8 @@ It also recognises some token formats.
 
 A short secret of unknown form without a label can stay visible, and the
 recorder can mistake ordinary words for credentials.
+A password that an `expect` script sends, or a row of values without its
+table header, can stay visible too.
 Review the session before sharing it, including pictures and anything
 your program sends directly through the SDK.
 
