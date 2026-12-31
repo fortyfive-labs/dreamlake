@@ -278,6 +278,9 @@ def tables(text: str) -> str:
 
 # Adjacent arguments can appear inside arbitrary calls, not just known setter names.
 _ARGUMENT = re.compile(r"""(?:^[ \t]*+|[(\[,=][ \t\n]*+)(["'])([\w.-]++(?: [\w.-]++){0,2})\1(?:[ \t]*+,[ \t]*+(?:\r?\n[ \t]*+(?=["']))?|[ \t]++(?=["']))""", re.MULTILINE)
+LOOKUP = re.compile(
+    r"(?i)(?:^|\.)(?:(?:environ|env|config|cfg|settings|headers?)(?:\.(?:get|lookup))?"
+    r"|getenv|lookupenv|getconfig|getheader|header|configget)$")
 _DEFAULT = re.compile(r"\w+[ \t]*+=[ \t]*+")
 _LITERAL = re.compile(r"""(?:"(?:[^"\\]++|\\.)*+"?|'(?:[^'\\]++|\\.)*+'?|[\w$*]+(?=[ \t]*+[,)\]]))""")
 # Read a label, an optional connecting word, then one value. Keep spans local
@@ -386,7 +389,7 @@ def _sentence(line: str) -> str:
         # the surrounding words introduce a password in a sentence.
         if not label["zh"] and join and join[0].strip() in ("=", ":") and (
                 name.lower() == "key" or declared(line, label.start()) or line[label.start() - 1:label.start()] in ("(", ",")
-                or not line[max(0, label.start() - 64):label.start()].strip()):
+                or line[max(0, label.start() - 64):label.start()].strip() in ("", "+", "-")):
             continue
         # A change names two separate values. Keep the connecting words.
         quoted = _QUOTE.match(line, start)
@@ -448,6 +451,11 @@ def neighbours(text: str) -> str:
     for match in _ARGUMENT.finditer(text):
         start = match.end()
         if start < cursor or not sensitive(match[2]):
+            continue
+        # Lookup defaults are expressions. Let the statement lexer inspect
+        # their arguments instead of replacing an entire fallback call.
+        before = text[max(0, match.start() - 128):match.start()].rstrip(" \t")
+        if before and LOOKUP.search(before.rsplit(" ", 1)[-1].lstrip("+-")):
             continue
         named = _DEFAULT.match(text, start)
         if named:

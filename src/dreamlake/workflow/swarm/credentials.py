@@ -27,7 +27,6 @@ from .fields import (
     HELP,
     SECRET,
     SMART_QUOTES,
-    declared,
     field_mask,
     is_pair,
     markup,
@@ -37,6 +36,7 @@ from .fields import (
     sensitive,
     tables,
 )
+from .statements import PARAMETER, STRING_PREFIX, statements
 
 _HEADERS = frozenset({"authorization", "proxy-authorization", "cookie", "set-cookie"})
 
@@ -100,6 +100,7 @@ def _option_value(program: str, option: str, value: str) -> bool:
 # ordinary characters, escapes, and quotes are disjoint. Never evaluate input.
 _LEX = re.compile("(?P<help>" + HELP.pattern + r""") |
     (?P<break>[;|&()\n]) | (?P<space>[ \t\r]++|\\\n)
+  | (?P<diff>^[+-](?=[a-zA-Z_][\w.]*+[ \t]*+[:=(?]))
   | (?i:<your[ _-]\w+>)
   | (?P<comment>(?<!\S)\#[^\n]*+)
   | (?P<single>'(?:[^'\\]++|\\[\s\S])*+'?)
@@ -109,41 +110,12 @@ _LEX = re.compile("(?P<help>" + HELP.pattern + r""") |
 """, re.VERBOSE | re.MULTILINE)
 _ASSIGN = re.compile(r"([a-zA-Z_]\w*)=(?!=)")
 _OPTION = re.compile(r"^--?([\w.-]+)(=)?")
-_PAIR = re.compile(r"""(?ix)
-    (?<![\w.-]) (["']?) (mot[ \t]+de[ \t]+passe|(?:api|access|private|session|signature)[ \t]+key|[\w][\w.-]*+) \1
+_PAIR = re.compile(r"""(?imx)
+    (?:(?<![\w.-])|(?<=^-)) (["']?) (mot[ \t]+de[ \t]+passe|(?:api|access|private|session|signature)[ \t]+key|[\w][\w.-]*+) \1
     [ \t]*+ (?:\])? [ \t]*+ (:=|=>|\|\|=|\?=|= (?![=]) | : (?!//)) [ \t]*+
 """)
-# Accept a small grammar of references, not arbitrary unquoted identifiers.
-# A type annotation may itself have a default that still needs checking.
-_IDENT = r"[A-Za-z_]\w*+"
-_PATH = rf"{_IDENT}(?:\.{_IDENT})*+"
-_ENV = r"""os\.environ\[(?:"[A-Z_]\w*+"|'[A-Z_]\w*+')\]"""
-_CODE_PREFIX = re.compile(rf"(?:{_ENV}|{_PATH})")
-_END_EXPR = r"(?=[ \t]*+(?:[,;)}#\r\n]|$))"
-_TYPE = r"(?:str|bytes|int|bool|float|string|number|boolean)"
-_ANNOTATION = re.compile(
-    rf"(?:(?:typing\.)?Optional\[{_TYPE}\]|{_TYPE}"
-    r"(?:[ \t]*+\|[ \t]*+None)?)[ \t]*+(?:(=)[ \t]*+|(?=[,;)#\r\n]|$))")
-_DEFAULT_VALUE = re.compile(r"(?:0|None)" + _END_EXPR)
-_ARG = rf"""(?:{_PATH}|\.\.\.|\[secret\]|"\[secret\]"|'\[secret\]')"""
-_ARGS = rf"{_ARG}(?:[ \t]*+,[ \t]*+{_ARG})*+"
-_CALL = rf"\([ \t]*+(?:{_ARGS}[ \t]*+)?\)"
-_REFERENCE_EXPR = re.compile(
-    rf"(?:await[ \t]++)?(?P<ref>{_ENV}|{_PATH})(?P<call>{_CALL}(?:\.{_PATH}(?:{_CALL})?)*+)?"
-    + _END_EXPR)
+_CODE_PREFIX = re.compile(r"""(?:[\w.]+|[\w.]+\[["'][\w.-]+["']\]|'[^']*+'\.\w++|"[^"]*+"\.\w++)""")
 _COMPREHENSION = re.compile(r"[a-zA-Z_]++[ \t]++for[ \t]++[a-zA-Z_]++[ \t]++in\b")
-_EXPRESSION_START = re.compile(rf"(?:await[ \t]++|{_PATH}[ \t]*+\()")
-_SMART_LITERAL = re.compile(SMART_QUOTES)
-_COMMA = re.compile(r"[ \t]*+,[ \t]*+")
-_CALL_START = re.compile(rf"""(?<![\w.])({_PATH})\([ \t]*+""")
-
-
-def _code_reference(text: str, start: int, name: str) -> bool:
-    ref = _REFERENCE_EXPR.match(text, start)
-    return bool(ref and not any(c.isdigit() for c in ref[0]) and (ref["call"] or "." in ref["ref"] or ref["ref"] == name))
-
-
-_REFERENCE = re.compile(r"\{[ \t]*+[a-zA-Z_$]++(?:\.[a-zA-Z_$]++)*+[ \t]*+\}")
 _BARE = re.compile(r"""(?:\\[^\n]|[^\s,;'"&|)\]}\\])++""")
 _QUOTED = re.compile(r"""(?:"(?:[^"\\]++|\\.)*+"?|'(?:[^'\\]++|\\.)*+'?)""", re.DOTALL)
 _PEM = re.compile(r"-----(BEGIN|END) [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----")
@@ -189,7 +161,7 @@ def _words(text: str) -> Iterator[tuple[str, str]]:
     parts: list[str] = []
     for token in _LEX.finditer(text):
         raw = token[0]
-        if token.lastgroup in ("space", "break", "help"):
+        if token.lastgroup in ("space", "break", "help", "diff"):
             if parts:
                 yield "".join(parts), text[start:token.start()]
                 parts.clear()
@@ -341,6 +313,8 @@ def _shell(words: Iterator[tuple[str, str]], depth: int) -> list[str]:
                 pending = ""
                 continue
             if word in ("=", ":", "=>", "->", ":="):
+                if previous == pending and not previous.startswith("-"):
+                    pending = ""
                 out.append(raw)
                 continue
             if pending == "send" and word in ("--", "-s", "-h"):
@@ -369,8 +343,10 @@ def _shell(words: Iterator[tuple[str, str]], depth: int) -> list[str]:
             private = sensitive(name, word.partition("=")[2], option=env)
             # The shell lexer splits calls at "(". Defer possible references
             # to the assignment parser, which can see the entire expression.
-            code = previous in ("const", "let", "var") or not env and not name.isupper()
-            if private and code and _CODE_PREFIX.fullmatch(raw, assignment.end()):
+            start = assignment.end()
+            if private and (_CODE_PREFIX.fullmatch(raw, start) or _QUOTED.fullmatch(raw, start)
+                            or STRING_PREFIX.match(raw, start)
+                            or PARAMETER.fullmatch(raw, start) or raw[start:] == "$"):
                 private = False
             if program == "vault write" and not placeholder(word.partition("=")[2]):
                 private = True
@@ -427,7 +403,7 @@ def _shell(words: Iterator[tuple[str, str]], depth: int) -> list[str]:
         elif word.startswith("-"):
             raw, pending = _option(program, word, raw)
             substitution = word.endswith(("=$", "=<")) and SECRET in raw
-        elif (program in _SETTERS or word.isupper() and "_" in word) and previous not in ("const", "let", "var"):
+        elif (program in _SETTERS or word.isupper() and "_" in word) and previous.lstrip("+-") not in ("const", "let", "var"):
             # Package managers can prefix a setting with a registry URL.
             setting = word.rsplit(":", 1)[-1]
             if re.fullmatch(r"[\w.-]+", setting) and sensitive(setting):
@@ -509,31 +485,14 @@ def _stdin(text: str, depth: int) -> str:
     return "".join(lines)
 
 
-def _call_literals(text: str) -> str:
-    """Inspect literal arguments of credential functions, even outside assignments."""
-    pieces: list[str] = []
+def _expressions(text: str) -> str:
+    """Only send the gaps between code expressions to the config parser."""
+    out: list[str] = []
     cursor = 0
-    for call in _CALL_START.finditer(text):
-        if call.start() < cursor or not (sensitive(call[1]) or call[1].split(".")[-1] == "getpass"):
-            continue
-        start = call.end()
-        while True:
-            arg = _QUOTED.match(text, start) or _SMART_LITERAL.match(text, start) or _CODE_PREFIX.match(text, start)
-            if not arg:
-                break
-            if arg.re == _CODE_PREFIX and any(c.isdigit() for c in arg[0]):
-                pieces.extend((text[cursor:start], SECRET))
-                cursor = arg.end()
-            elif arg.re != _CODE_PREFIX and not placeholder(arg[0].strip("\"'“”‘’「」『』")):
-                opening = arg[0][0]
-                closing = {"“": "”", "‘": "’", "「": "」", "『": "』"}.get(opening, opening)
-                pieces.extend((text[cursor:start], opening, SECRET, closing))
-                cursor = arg.end()
-            comma = _COMMA.match(text, arg.end())
-            if not comma:
-                break
-            start = comma.end()
-    return "".join(pieces) + text[cursor:]
+    for start, end, masked in statements(text):
+        out.extend((_pairs(text[cursor:start]), masked))
+        cursor = end
+    return "".join(out) + _pairs(text[cursor:])
 
 
 def _pairs(text: str) -> str:
@@ -571,42 +530,10 @@ def _pairs(text: str) -> str:
         option = separator == "=" and not match[1] and (
             name == "KEY" or (match[0] == "key=" and not text.startswith("lambda", start)
                               and text[max(0, match.start() - 1):match.start()] != "("))
-        # A subscript or a JSX attribute has a code expression on its
-        # right, even for the otherwise ambiguous single word "key".
-        indexed = "]" in match[0]
-        jsx = False
-        if separator == "=" and text.startswith("{", start):
-            before = text[max(0, match.start() - 512):match.start()]
-            jsx = before.rfind("<") > before.rfind(">")
-            if jsx and _REFERENCE.match(text, start):
-                continue
-        declaration = declared(text, match.start())
-        if name.lower() == "key" and (indexed or jsx or declaration):
-            # A subscript can also produce the key of a comprehension.
-            if indexed and separator == ":" and _COMPREHENSION.match(text, start):
+        if name.lower() == "key" and "]" in match[0]:
+            if separator == ":" and _COMPREHENSION.match(text, start):
                 continue
             option = True
-        typed = separator == ":" and not (multiline or match[1] or option or name.lower() in _HEADERS)
-        if typed and (annotation := _ANNOTATION.match(text, start)):
-            if not annotation[1]:
-                continue
-            start = annotation.end()
-            if start >= len(text) or _DEFAULT_VALUE.match(text, start):
-                continue
-            separator = "="
-        # Unknown calls may contain literals after commas, nested calls
-        # or await. Never expose part of an unrecognized expression.
-        expression = _EXPRESSION_START.match(text, start)
-        sql = name.lower() == "password" and text[start:start + 9].lower() == "password("
-        code = declaration or indexed or sql or not option and not name.isupper()
-        if (code and name.lower() not in _HEADERS and (separator == "=" and not match[1] or expression)
-                and _code_reference(text, start, name)):
-            continue
-        if expression and (option or name.lower() != "key"):
-            end = text.find("\n", start)
-            pieces.extend((text[cursor:start], SECRET))
-            cursor = len(text) if end < 0 else end
-            continue
         if text.startswith(('f"', "f'", 'r"', "r'", '$"', "$'"), start) and name.lower() != "key":
             start += 1
         if text.startswith("$", start) and re.match(r"\$\{\w+\}", text[start:start+128]):
@@ -682,7 +609,7 @@ def _pairs(text: str) -> str:
         value = text[start:end].strip("\"'")
         if name.lower() == "credential.helper" and value in GIT_HELPERS:
             continue
-        if name == "key" and quoted and sensitive(value) and not (indexed or jsx or declaration):
+        if name == "key" and quoted and sensitive(value):
             continue
         if not sensitive(name, value, option=option, verification=nearby):
             continue
@@ -743,8 +670,6 @@ def scrub(text: str, depth: int = 5) -> str:
     if "\n" in text or "," in text or "\t" in text or "|" in text:
         text = tables(text)
     text = neighbours(text)
-    if "(" in text:
-        text = _call_literals(text)
     if depth and ("|" in text or "<<" in text):
         text = _stdin(text, depth)
     if depth and "\\\n" in text:
@@ -757,7 +682,7 @@ def scrub(text: str, depth: int = 5) -> str:
             return spaced if spaced.replace("\\\n", "") == cleaned else cleaned
     if any(c in text for c in "-= \t"):
         text = "".join(_shell(_words(text), depth))
-    text = _pairs(text)
+    text = _expressions(text)
     if depth and r'\"' in text:
         # A fragment in a log or a shell argument may have no outer JSON
         # string delimiters. Inspect one layer without changing innocent text.
