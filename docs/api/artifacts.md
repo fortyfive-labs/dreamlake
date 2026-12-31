@@ -98,7 +98,13 @@ client.artifacts.revoke_bundle_access("my-team", "pile-viewer", access["grants"]
 
 `bundles` maps the alias a page uses to entry names, or to `None` for all entries it
 lists. Without `bundles`, the grant covers every private bundle of the page. Granting
-again replaces the entries of that bundle for that person or team.
+again replaces the entries of that bundle for that person or team. Pass `version=2` to
+`grant_bundle_access` or `bundle_access` to use the bundles version 2 lists instead of the
+latest.
+
+An entry that declares no `uses` opens every file of its bundle; `wholeBundle` in each
+listed bundle names those entries. A grant also works in older versions that list the same
+entries: `active` is true while any version gives access, `inVersion` while this one does.
 
 A grant works only through that artifact, and the reader still needs access to the
 artifact itself. You must administer the artifact and be a member of the namespace that

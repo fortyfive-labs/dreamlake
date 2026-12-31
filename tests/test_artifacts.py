@@ -237,3 +237,20 @@ def test_bundle_access_error_has_a_stable_code_and_a_sentence():
         artifacts.grant_bundle_access("team", "report", user="x")
     assert (caught.value.status, caught.value.code, str(caught.value)) == (
         404, "USER_NOT_FOUND", "No DreamLake user 'x'")
+
+
+def test_bundle_access_can_name_a_version():
+    calls = []
+
+    def serve(request):
+        calls.append(request)
+        return httpx.Response(200, json={"bundles": [], "grants": []})
+
+    artifacts = api(serve)
+    artifacts.bundle_access("team", "report", version=2)
+    artifacts.grant_bundle_access("team", "report", user="alice", version=2)
+    assert calls[0].url.params["version"] == "2"
+    assert json.loads(calls[1].content) == {"user": "alice", "version": 2}
+    for bad in (0, True, "2"):
+        with pytest.raises(ValueError):
+            artifacts.bundle_access("team", "report", version=bad)

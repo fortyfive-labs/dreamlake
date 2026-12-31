@@ -209,24 +209,35 @@ class Artifacts:
             raise ArtifactError(502, "INVALID_ARTIFACT_RESPONSE")
         return result
 
-    def bundle_access(self, namespace: str, artifact: str) -> dict[str, Any]:
-        """The private bundles the latest version lists, and who may read them.
+    def bundle_access(self, namespace: str, artifact: str, *, version: int | None = None) -> dict[str, Any]:
+        """The private bundles one version lists (the latest by default), and who may read them.
 
         Returns ``{"bundles": [...], "grants": [...]}``. Sharing an artifact
         does not share its private bundles: a reader needs their own access to
-        the bundle, or one of these grants.
+        the bundle, or one of these grants. A bundle's ``wholeBundle`` names the
+        entries that open every file of it. A grant is ``active`` while any version
+        gives access through it, and ``inVersion`` while this version does.
         """
-        return self._request(namespace, artifact, suffix="/bundle-grants")
+        query = "" if version is None else f"?version={self._version(version)}"
+        return self._request(namespace, artifact, suffix=f"/bundle-grants{query}")
+
+    @staticmethod
+    def _version(version: int) -> int:
+        if isinstance(version, bool) or not isinstance(version, int) or version < 1:
+            raise ValueError("version must be a positive number")
+        return version
 
     def grant_bundle_access(self, namespace: str, artifact: str, *,
                             user: str | None = None, team: str | None = None,
-                            bundles: dict[str, list[str] | None] | None = None) -> list[dict[str, Any]]:
+                            bundles: dict[str, list[str] | None] | None = None,
+                            version: int | None = None) -> list[dict[str, Any]]:
         """Let one person or one team read private bundles, only through this artifact.
 
         Name exactly one of ``user`` (a username) and ``team``
         (``"organization/team"``). ``bundles`` maps a listed alias to entry
         names, or to None for all entries listed under it; omitted, it covers
-        every private bundle the artifact lists. Granting again replaces the
+        every private bundle the artifact lists. ``version`` chooses from the bundles
+        that version lists instead of the latest. Granting again replaces the
         entries of that bundle. Returns the saved grants.
         """
         if (user is None) == (team is None):
@@ -239,6 +250,8 @@ class Artifacts:
         if bundles is not None:
             body["bundles"] = [{"alias": alias} if entries is None else {"alias": alias, "entries": list(entries)}
                                for alias, entries in bundles.items()]
+        if version is not None:
+            body["version"] = self._version(version)
         grants = self._request(namespace, artifact, method="POST", suffix="/bundle-grants", body=body).get("grants")
         if not isinstance(grants, list):
             raise ArtifactError(502, "INVALID_ARTIFACT_RESPONSE")
