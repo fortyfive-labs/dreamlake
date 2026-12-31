@@ -17,6 +17,7 @@ _HEAD = re.compile(rf"""(?mx)
     | (?:(?<![\w.-])|(?<=^-))(?P<name>{_PATH})(?P<index>["']?\])?(?:["'](?=:))?[ \t]*+
     (?=[(:=?\[\|&!-]|or\b|[a-zA-Z_]\w*+[ \t]++=)
 """)
+_PADDED = re.compile(r":[ \t]*+([A-Za-z0-9+/_-]++={1,2})(?=[ \t]*+(?:#|[\r\n]|\Z))")
 _TYPE = r"(?:str|bytes|int|bool|float|string|number|boolean)"
 _TYPED = re.compile(
     rf":[ \t]*+(?:(?:typing\.)?Optional\[{_TYPE}\]|{_TYPE}(?:[ \t]*+\|[ \t]*+None)?)"
@@ -209,6 +210,11 @@ def statements(text: str) -> Iterator[tuple[int, int, str]]:
                 pos = end
                 yield prefix, end, _parameter(parameter)
                 continue
+        # A padded YAML scalar can look like a type followed by '=' or an addition.
+        if (padded := _PADDED.match(text, pos)) and sensitive(head["name"], option=True):
+            pos = end = padded.end()
+            yield head.start(), end, text[head.start():padded.start(1)] + SECRET
+            continue
         start = _start(text, head)
         if start is None:
             continue
