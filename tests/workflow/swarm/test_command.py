@@ -151,3 +151,14 @@ def test_only_approved_picture_bytes(tmp_path):
     assert len(pictures.blobs) == 1
     Image.new("RGB", (4, 4), color="blue").save(image)
     assert Pictures(listing)(str(image)) == []
+
+
+def test_nested_program_result(tmp_path):
+    config = tmp_path / "programs.json"
+    config.write_text(json.dumps({"udfs": [{"name": "sizes", "pattern": "sizes.py", "results": "sizes.json"}]}))
+    (tmp_path / "sizes.json").write_text('{"small": {"finished": 4, "trials": 5}}')
+    sink = MemorySink()
+    f = Follower(CodexReader, transcript(tmp_path), sink, store=None, workflow="sizes", calls=True, **cli.config(config))
+    f.step()
+    udf, = [node for node in f.swarm._sent_nodes.values() if node["kind"] == "udf"]
+    assert udf["data"] == {"small finished": 4, "small trials": 5}

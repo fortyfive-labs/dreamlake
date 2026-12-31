@@ -27,7 +27,7 @@ _DECL_TYPE = re.compile(
 _ASSIGN = re.compile(r"(?:=(?![=>])|:=|\?\?=|\|\|=|\?=)[ \t]*+")
 _FALLBACK = re.compile(r"(?:\?\??|\|\||&&|[!=]==?|or\b)")
 _NEXT_ASSIGN = re.compile(r"[a-zA-Z_]\w*+[ \t]*+=(?![=>])")
-_REFERENCE = re.compile(rf"(?:await[ \t]++)?({_PATH})[ \t]*+")
+_REFERENCE = re.compile(rf"(?:await[ \t]++)?(?:new[ \t]++)?({_PATH})[ \t]*+")
 STRING_PREFIX = re.compile(r"""(?i)(?:[rubf]|br|rb|fr|rf)(?=["'])""")
 _NAME = re.compile(r"[a-zA-Z]++(?:[-_][a-zA-Z]++)++")
 _INDEX_NAME = re.compile(r"[a-zA-Z_]++(?:[-.][a-zA-Z_]++)*+")
@@ -110,7 +110,7 @@ def _start(text: str, head: re.Match[str]) -> int | None:
     if ref:
         if text.startswith(("(", "[", "+", "and ", "if ", "else "), ref.end()) or _FALLBACK.match(text, ref.end()):
             return pos
-        if assign and not name.isupper() and (ref[1] == name or "." in ref[1]) and (
+        if assign and not name.isupper() and (ref[1] == name.rsplit(".", 1)[-1] or "." in ref[1]) and (
                 ref.end() == len(text) or text[ref.end()] in ",;)}#\r\n"):
             return pos
     if text.startswith("await ", pos):
@@ -186,7 +186,8 @@ def _scan(text: str, start: int, name: str) -> tuple[str, int]:
                         raw = quote + SECRET
                     elif not label and not placeholder(value):
                         raw = raw[0] + SECRET + quote
-                elif token["word"] and _mixed(raw):
+                elif (token["word"] and _mixed(raw)
+                      and not (previous == "new" and text.startswith("(", token.end()))):
                     raw = SECRET
                 first = False
             previous = token[0] if token["word"] else ""

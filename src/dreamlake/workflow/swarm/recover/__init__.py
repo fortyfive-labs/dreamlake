@@ -42,7 +42,8 @@ def recover(program, path, sink, listing, *, workflow=None, calls=False, **optio
     workflow = workflow or f"{program.kind}-{digest(path.stem)}"
     follower = Follower(program, path, sink, store=None, workflow=workflow, raw=False, pictures=listing, calls=calls, **options)
     reader = follower.reader
-    facts = follower.read()
+    # Recovery has no live previews, including at a truncated wrapper.
+    facts = [f for f in follower.read() if f["t"] not in ("preview", "discard")]
     clean = reader.redact
     for fact in facts:
         fact.pop("media", None)

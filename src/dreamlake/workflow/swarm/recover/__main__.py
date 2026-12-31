@@ -66,6 +66,7 @@ def main(argv=None):
     show = commands.add_parser("show")
     follow = commands.add_parser("follow")
     follow.add_argument("--idle-exit", type=float, metavar="SECONDS")
+    follow.add_argument("--complete", action="store_true", help="end the session on idle exit")
     preview = show.add_mutually_exclusive_group()
     preview.add_argument("--dry-run", action="store_true")
     preview.add_argument("--output", type=Path, help="record locally in a new folder")
@@ -124,7 +125,7 @@ def main(argv=None):
                                     raw=False, calls=args.calls, **options)
                 recorder.step()
                 print(json.dumps({"url": sink.url}) if args.json else sink.url, flush=True)
-                recorder.follow(idle_exit=args.idle_exit)
+                recorder.follow(idle_exit=args.idle_exit, complete=args.complete)
             return 0
         stats = recover(program, session, sink, pictures, workflow=workflow, calls=args.calls, **options)
         if not local:

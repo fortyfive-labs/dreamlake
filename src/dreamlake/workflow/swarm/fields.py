@@ -393,6 +393,11 @@ def _sentence(line: str) -> str:
             continue
         # A change names two separate values. Keep the connecting words.
         quoted = _QUOTE.match(line, start)
+        # The closing quote of an expect prompt can look like the start
+        # of a quoted password. Leave the send command for the shell lexer.
+        if join and join["account"] and quoted and "expect" in line[max(0, label.start()-128):label.start()] and re.match(
+                r"""["'][ \t;{]*+send\b""", line[start:start+64]):
+            continue
         if join and join["change"]:
             old = quoted or _WORD.match(line, start)
             if not old:

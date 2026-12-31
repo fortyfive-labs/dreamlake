@@ -10,6 +10,9 @@ particular agent program, so `graph.py` can draw a swarm of any of them. All tex
     send     id from to text uses task?    one agent writes to another; `task` false: it does not start work again
     run      agent                         a transcript of an agent has its first line
     step     agent text                    what it does now
+    preview  agent id tool title start     provisional until an item arrives or the wrapper closes
+    discard  id                            a preview without an item
+    answer   text                          redacted final reply of the main agent
     call     agent id tool title args input? output? exit? status reason? start end? runs? udf?
     commit   agent id title branch
     link     agent kind ref label
@@ -28,7 +31,7 @@ import contextlib
 import hashlib
 import json
 import re
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from datetime import datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -110,6 +113,7 @@ class Reader:
         self.session, self.redact, self.raw = session, redact, raw
         self.state: dict[str, Any] = state or {"offsets": {}, "seen": [], "calls": {}, "agents": {}, "waiting": {}, "threads": [],
                                                "own": [], "people": [], "late": [], "begun": 0, "title": ""}
+        self.capture: Callable[[Fact, int], Iterator[Fact]] | None = None
         self.calls: Calls | None = None
         if calls:
             from .calls import Calls
@@ -159,6 +163,9 @@ class Reader:
         facts = [*self._news(), *self._slack()]
         return sorted(facts, key=lambda f: f.get("seen", f["at"]))
 
+    def _seen(self, *key: Any) -> bool:
+        return digest(repr(key)) in self.seen
+
     def _new(self, *key: Any) -> bool:
         name = digest(repr(key))
         if name in self.seen:
@@ -199,6 +206,8 @@ class Reader:
         from .calls import clean, excerpt
 
         if self.calls:
+            if agent == MAIN:
+                self.state.pop("answer", None)
             # A later retry of the same command must not match this pending call.
             for key, call in list(self.calls.pending.items()):
                 if call["agent"] == agent:
@@ -212,6 +221,14 @@ class Reader:
         counts = self.state.setdefault("request_counts", {})
         counts[key] = counts.get(key, 0) + 1
         return key if counts[key] == 1 else digest(f"{key}/{counts[key]}")
+
+    def _answer(self, at: int, text: str = "") -> Iterator[Fact]:
+        """Keep only the redacted draft across reads. Publish it at the turn boundary."""
+        draft = self.state.pop("answer", "")
+        if self.calls:
+            answer = self.redact(text, recorded=True, verbatim=True) if text else draft
+            if answer.strip():
+                yield {"t": "answer", "at": at, "text": answer}
 
     def _typed(self, text: str) -> str:
         """Keep the request's Markdown, including indentation and line breaks."""

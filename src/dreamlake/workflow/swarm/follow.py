@@ -9,7 +9,7 @@ import os
 import signal
 import threading
 import time
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator
 from pathlib import Path
 from typing import Any
 
@@ -330,8 +330,19 @@ class Follower:
             agent = next((key for key in self.reader.state["agents"] if actor(key) == agent), agent)
         return self.reader.file(agent)
 
+    def _capture(self, row: dict[str, Any], at: int) -> Iterator[dict[str, Any]]:
+        """Live equivalent of the approved file check in recovery. Never save raw paths."""
+        from .recover.pictures import paths
+
+        for path, _ in paths(row, row.get("cwd") or ""):
+            if os.path.isabs(path):
+                for image in self.pictures(path):
+                    yield {"t": "approved", "at": at, "image": image}
+
     def step(self) -> int:
         """One look at the files. Returns the number of new facts."""
+        if self.reader.calls and self.pictures.allowed:
+            self.reader.capture = self._capture
         facts = self.read()
         facts += self._quiet([*self.facts, *facts] if not self.connected else [])
         if facts:
@@ -378,7 +389,7 @@ class Follower:
         """Seconds since the last line of any transcript."""
         return time.time() - max((f.stat().st_mtime for f in self.reader.files() if f.exists()), default=0.0)
 
-    def follow(self, *, every: float = 1.0, idle_exit: float | None = None) -> None:
+    def follow(self, *, every: float = 1.0, idle_exit: float | None = None, complete: bool = False) -> None:
         beat = 0.0
         signal.signal(signal.SIGUSR1, lambda *_: self.wake.set())
 
@@ -400,8 +411,12 @@ class Follower:
             except WorkflowError:
                 log.warning("The canvas is behind. Trying again.")
                 self.connected = False
-            if idle_exit and age > idle_exit:
-                break
+            if idle_exit and age > idle_exit and not self.stopping:
+                if not complete:
+                    break
+                if self.connected:
+                    self.finish()
+                    break
             # A quiet session is looked at less often. A hook wakes it at once.
             self.wake.wait(every if age < 30 else max(every, 3.0) if age < 600 else max(every, 10.0))
             self.wake.clear()

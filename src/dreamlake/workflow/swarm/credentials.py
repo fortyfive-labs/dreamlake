@@ -102,6 +102,7 @@ _LEX = re.compile("(?P<help>" + HELP.pattern + r""") |
     (?P<break>[;|&()\n]) | (?P<space>[ \t\r]++|\\\n)
   | (?P<diff>^[+-](?=[a-zA-Z_][\w.]*+[ \t]*+[:=(?]))
   | (?i:<your[ _-]\w+>)
+  | (?P<pattern>\{\(\?i\)[^{}\r\n]*+\})  # a braced expect pattern is one word
   | (?P<comment>(?<!\S)\#[^\n]*+)
   | (?P<single>'(?:[^'\\]++|\\[\s\S])*+'?)
   | (?P<double>"(?:[^"\\]++|\\[\s\S])*+"?)
@@ -258,6 +259,10 @@ def _shell(words: Iterator[tuple[str, str]], depth: int) -> list[str]:
             out.append(raw)
             continue
         previous, last_word = last_word, word
+        if not pending and word == "private" and _OPTION.fullmatch(previous):
+            last_word = ""  # An option value cannot introduce the next switch.
+            out.append(raw)
+            continue
         if depth and not pending and raw.startswith("#"):
             # Quotes in a shell comment cannot absorb the next command.
             out.append("#" + scrub(raw[1:], depth - 1))
@@ -299,6 +304,10 @@ def _shell(words: Iterator[tuple[str, str]], depth: int) -> list[str]:
                     pending = ""
                 out.append(raw)
                 continue
+            if program == "set" and pending.lower() == "password" and raw == "field":
+                pending = ""
+                out.append(raw)
+                continue
             if program == "set" and pending.lower() == "token" and word in ("limit", "count", "limits", "counts"):
                 pending = ""
                 out.append(raw)
@@ -331,10 +340,10 @@ def _shell(words: Iterator[tuple[str, str]], depth: int) -> list[str]:
             continue
         if prompt and word.lstrip("{") not in ("send", "send_user", ""):
             prompt = False
-        if word.endswith((":", "：")) and sensitive(word[:-1]):
+        if word.rstrip("}").endswith((":", "：")) and sensitive(word.rstrip("}")[:-1]):
             prompt = True
         if expect and not word.startswith("-"):
-            prompt = sensitive(word) or "assword" in word
+            prompt = sensitive(word) or "assword" in word.lower()
             expect = False
         assignment = _ASSIGN.match(raw)
         if assignment and assignment.end() < len(raw) and raw[assignment.end()] not in "{[<":

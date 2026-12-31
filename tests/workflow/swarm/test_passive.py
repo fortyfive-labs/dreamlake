@@ -94,6 +94,7 @@ def test_terminal_uses_origin_and_turn_duration(tmp_path):
     assert ClaudeReader(path, Redactor(), calls=True).read() == [
         {"t": "turn", "at": at, "state": "begin"},
         {"t": "person", "at": at, "id": digest(f"{at}Print sample"), "who": "User", "place": "typed", "text": "Print sample"},
+        {"t": "answer", "at": at+3000, "text": "Done"},
         {"t": "turn", "at": at+4000, "state": "end"},
     ]
 

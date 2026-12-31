@@ -123,12 +123,11 @@ It also recognises some token formats.
 
 A short secret of unknown form without a label can stay visible, and the
 recorder can mistake ordinary words for credentials.
-A password that an `expect` script sends, or a row of values without its
-table header, can stay visible too.
+A table row without its header can also leave a value visible.
 Review the session before sharing it, including pictures and anything
 your program sends directly through the SDK.
 
-Version 0.76.0 starts a fresh recording when you follow a session again.
+Version 0.76.1 starts a fresh recording when you follow a session again.
 It does not change earlier recordings. In 0.75.0 a value after
 `--key` could appear in a title, request or message. Check earlier
 recordings before sharing them again.
@@ -145,9 +144,22 @@ ends. The canvas keeps up to 300 calls, with failures first. If a server
 refuses the new events, the recorder warns once and continues without
 calls or UDFs.
 
+Codex can show a preview while a wrapper runs. Only the recorded tool
+items count as calls. A skipped command disappears when the wrapper ends.
+Parallel commands can arrive in a different order from their previews.
+
+With `--calls`, the main agent’s last answer appears under **Answer**.
+The recorder keeps the redacted text and takes up to three summary lines
+from it. The last approved picture from that turn appears with the answer.
+A later answer updates the same card. A final output from a program takes
+precedence.
+
 Use `--idle-exit 3600` to stop following after an hour without new lines.
-Run `show` with the same destination and options when the session ends.
-This closes unfinished calls. Use `show --dry-run` for local counts.
+A long program can be quiet for minutes. Set the timeout longer than the
+longest step. Add `--complete` to close unfinished calls and end the
+session on idle exit. Otherwise the session stays open. You can also run
+`show` with the same destination and options to end it.
+Use `show --dry-run` for local counts.
 
 ### Add details
 
@@ -176,6 +188,12 @@ the recorder reads `counts-7.json` beside the configuration after a
 successful call. Use a small JSON object such as `{"small": 1}` (up to
 64 KiB). Placeholders in the filename accept letters, digits, underscores
 and hyphens. Only list files you intend to share.
+
+The recorder joins two levels of result names with a space.
+For example, `{"small": {"finished": 4, "trials": 5}}` gives two rows,
+`small finished` and `small trials`. Deeper values stay as JSON strings.
+If the names would collide or exceed the size limit, the recorder keeps
+the group as a JSON string.
 
 To allow a picture, inspect it first. Run `sha256sum chart.png > pictures.txt`
 and pass `--pictures pictures.txt`. The recorder checks the bytes against

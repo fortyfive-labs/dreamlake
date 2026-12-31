@@ -12,7 +12,7 @@ from typing import TYPE_CHECKING, Any, Iterable, Iterator, Literal, Mapping, Seq
 
 from .images import Blob, encode, video
 from .people import Act, Handler, People, Stopped
-from .swarm.calls import clean, excerpt, parameters
+from .swarm.calls import clean, excerpt, parameters, result_data
 from .swarm.redact import Redactor
 from .transport import HttpSink, Outbox, Sink, WorkflowError
 
@@ -230,7 +230,7 @@ class _Invocation(Node):
             if status == "denied" or any(v is not None for v in (output, exit, reason)):
                 raise ValueError("only a tool can be denied or have output, exit or reason")
             if data is not None:
-                fields["data"] = parameters(self._redact, data)
+                fields["data"] = result_data(self._redact, data)
         else:
             if data is not None:
                 raise ValueError("give data to the program that returned it")
