@@ -684,6 +684,18 @@ def _json_value(value: Any, depth: int) -> Any:
     return value
 
 
+# A bare credential label can annotate an Expect reply. A comment
+# describing a prompt, or an ordinary send without Return, is not a label.
+_SEND_COMMENT = re.compile(
+    r"""(?im)^([ \t]*+send[ \t]++(?:(?:--|-s|-h)[ \t]++)?)"""
+    r"""(?:"((?:[^"\r\n\\]++|\\[^\r\n])*?)\\r"|'((?:[^'\r\n\\]++|\\[^\r\n])*?)\\r')"""
+    r"""(?=(?:[ \t]*+;)?[ \t]++\#[ \t]*+(?:password|passwd|passphrase|passwort|contraseña|密码|密碼|口令)[ \t]*+\r?$)""")
+
+
+def _send_comment(match: re.Match[str]) -> str:
+    return match[0] if placeholder(match[2] or match[3]) else match[1] + SECRET
+
+
 def scrub(text: str, depth: int = 5) -> str:
     """Parse nested strings with bounded depth. Keep unmodified text byte for byte."""
     if depth and text.lstrip().startswith(("{", "[", '"')) and text.rstrip().endswith(("}", "]", '"')):
@@ -694,6 +706,8 @@ def scrub(text: str, depth: int = 5) -> str:
         except (ValueError, RecursionError):
             pass
     text = _blocks(text)
+    if "#" in text:
+        text = _SEND_COMMENT.sub(_send_comment, text)
     if depth and "\n" in text and ("{" in text or "[" in text):
         # A tool can interleave complete JSON records with ordinary log lines.
         lines = []

@@ -242,3 +242,67 @@ def test_glob_in_recorded_commands(tmp_path, mode):
     assert "*forest*guide*" in json.dumps(sink.log)
     assert "*word*word*" not in json.dumps(sink.log)
     assert all("*word*word*" not in f.read_text() for f in (tmp_path / "cursor").iterdir())
+
+
+@pytest.mark.parametrize("mode", ["lines", "cuts", "restarts"])
+@pytest.mark.parametrize("late", [False, True])
+def test_two_helpers_report_one_picture(tmp_path, mode, late):
+    listing, image, path = tmp_path / "allowed", tmp_path / "lake.png", tmp_path / "main.jsonl"
+    Image.new("RGB", (15, 9), "navy").save(image)
+    if not late:
+        allow([str(image)], listing)
+    path.write_text(line(0, {"id": "parent", "source": "cli"}) + line(1, {"type": "task_started"}))
+    sink = Canvas()
+    follower = start(path, listing, sink)
+    follower.step()
+    for i, name in enumerate(("Artist", "Reviewer")):
+        child = tmp_path / f"{name}.jsonl"
+        source = {"subagent": {"thread_spawn": {"parent_thread_id": "parent", "agent_path": "/root/" + name}}}
+        data = line(2+i, {"source": source, "id": name})
+        if not i:
+            data += line(4, command("python -c \"fig.save('lake.png')\"", tmp_path))
+        data += line(5+i, {"type": "task_complete", "last_agent_message": f"See {image}"})
+        cuts = [i+1 for i, c in enumerate(data) if c == "\n"]
+        if mode != "lines":
+            cuts = sorted({cuts[0], len(data), *random.Random(42).sample(range(cuts[0], len(data)), 6)})
+        for end in cuts:
+            child.write_text(data[:end])
+            if mode == "restarts":
+                follower = start(path, listing, sink)
+            follower.step()
+    if late:
+        allow([str(image)], listing)
+        follower.step()
+    follower.finish()
+    nodes = sink.snapshot()["nodes"]
+    (key, picture), = [(k, n) for k, n in nodes.items() if n.get("images")]
+    assert sink.uploads == 1
+    writer = nodes[picture["madeBy"]]
+    assert writer["title"] == "Writes lake.png" and nodes[writer["of"]]["title"] == "Artist"
+    sources = [nodes[e["from"]]["title"] for e in sink.snapshot()["edges"].values() if e["to"] == key and e["rel"] == "output"]
+    assert sorted(sources) == ["Artist", "Reviewer"]
+
+
+def test_second_report_matches_existing_digest_on_recheck(tmp_path):
+    listing, path = tmp_path / "allowed", tmp_path / "main.jsonl"
+    image, alias = tmp_path / "chart.png", tmp_path / "other.png"
+    Image.new("RGB", (11, 12), "orange").save(image)
+    allow([str(image)], listing)
+    path.write_text(line(0, {"id": "parent", "source": "cli"}) + line(1, {"type": "task_started"}))
+    for i, file in enumerate([image, alias]):
+        name = f"helper{i}"
+        source = {"subagent": {"thread_spawn": {"parent_thread_id": "parent", "agent_path": "/root/" + name}}}
+        (tmp_path / f"{name}.jsonl").write_text(line(2, {"source": source, "id": name}) +
+                                               line(3+i, {"type": "task_complete", "last_agent_message": f"See {file}"}))
+    sink = Canvas()
+    start(path, listing, sink).step()
+    alias.write_bytes(image.read_bytes())
+    allow([str(alias)], listing)
+    follower = start(path, listing, sink)
+    follower.step()
+    follower.finish()
+    assert sink.uploads == 1
+    nodes, edges = follower.swarm._draw()
+    key, = [k for k, n in nodes.items() if n.get("images")]
+    assert "madeBy" not in nodes[key]
+    assert sorted(nodes[e["from"]]["title"] for e in edges.values() if e["to"] == key) == ["Helper0", "Helper1"]

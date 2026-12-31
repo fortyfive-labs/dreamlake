@@ -127,7 +127,7 @@ A table row without its header can also leave a value visible.
 Review the session before sharing it, including pictures and anything
 your program sends directly through the SDK.
 
-Version 0.76.2 starts a fresh recording when you follow a Codex session again.
+Version 0.76.3 starts a fresh recording when you follow a session again.
 It does not change earlier recordings. In 0.75.0 a value after
 `--key` could appear in a title, request or message. Check earlier
 recordings before sharing them again.
@@ -152,7 +152,8 @@ running cell adds no call. A wait for agents still appears.
 
 With `--calls`, the main agent’s last answer appears under **Answer**.
 The recorder keeps the redacted text and takes up to three summary lines
-from it. The last approved picture from that turn appears with the answer.
+from it. The summary skips Markdown tables. The full text keeps them.
+The last approved picture from that turn appears with the answer.
 A later answer updates the same card. A final output from a program takes
 precedence.
 
@@ -184,6 +185,11 @@ Both commands accept `--config recorder.json`. Every entry is optional.
 ```
 
 Match tasks by agent name. Stage times are epoch milliseconds.
+Each request links to the stage active at its arrival. A request before
+the first stage goes to that stage. After a recorded end, a request waits
+for the next stage. If none starts, it links to the last stage reached.
+Without stages, only the latest request links to the main session.
+
 With `--calls`, the first matching Python regular expression names the
 program. Named groups supply its arguments. For `python sizes.py 7`,
 the recorder reads `counts-7.json` beside the configuration after a
@@ -205,7 +211,8 @@ redact the contents of pictures.
 With `--calls`, both `follow` and `show` include each approved Codex
 picture once. Local paths and `file:///` or `file://localhost/` URLs
 are accepted. When the recorder can identify the command that wrote
-the picture, it links the picture to that command.
+the picture, it links the picture to that command. Each helper that
+reports the same picture has a link to the shared output.
 
 A report can name a picture even when the command only names a script.
 You can approve a picture while following the session. Append its hash

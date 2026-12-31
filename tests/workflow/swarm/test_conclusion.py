@@ -148,3 +148,20 @@ def test_ordinary_text(text):
 ])
 def test_passwords(text):
     assert "Moss7" not in Redactor(local=False)(text, recorded=True)
+
+
+@pytest.mark.parametrize("table", [
+    "| Batch | Size |\n| --- | ---: |\n| West | 42 |",
+    "Batch | Size\n:--- | ---:\nWest | 42",
+    "> | Batch | Size |\n> | :-: | -: |\n> | West | 42 |",
+    "| Note |\n| --- |\n| It worked. |",
+])
+def test_answer_summary_uses_sentences_around_tables(table):
+    text = f"**Done.**\n\n{table}\n\nThe check passed. We used `A | B`."
+    graph = Swarm()
+    graph.apply({"t": "answer", "at": 100, "text": text})
+    answer = graph._draw()[0]["o-answer"]
+    assert answer["text"] == text
+    assert answer["summary"] == ["Done.", "The check passed.", "We used A | B."]
+    graph.apply({"t": "answer", "at": 200, "text": table})
+    assert all("|" not in sentence for sentence in graph._draw()[0]["o-answer"]["summary"])
