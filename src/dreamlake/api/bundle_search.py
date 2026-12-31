@@ -13,6 +13,7 @@ from urllib.parse import quote, urlsplit
 
 if TYPE_CHECKING:
     from ._client import DreamLakeClient
+    from .bundle_methods import BundleEntry
 
 SEARCH_MODES = ("hybrid", "keyword", "keyword-native")
 ASSET_KINDS = ("robot", "part", "object", "scene")
@@ -253,10 +254,15 @@ class AssetSearchPage:
 
 
 class Bundles:
-    """Bundle reads under the caller's current access."""
+    """Bundle reads and method calls under the caller's current access."""
 
     def __init__(self, client: DreamLakeClient):
         self.client = client
+
+    def entry(self, ref: str) -> "BundleEntry":
+        """One entry, ``namespace/bundle@N#entry``, to call the methods that were granted to you."""
+        from .bundle_methods import BundleEntry
+        return BundleEntry(self.client, ref)
 
     def search(self, namespace: str, bundle: str, q: str = "", *, kind: str | None = None,
                mode: str | None = None, limit: int | None = None, cursor: str | None = None,

@@ -112,7 +112,7 @@ class DreamLakeClient:
 
     @property
     def bundles(self):
-        """Read-only search inside one bundle's published index, pinned to a version."""
+        """Search inside one bundle's published index, and calls of methods granted to you."""
         from .bundle_search import Bundles
         return Bundles(self)
 
