@@ -36,7 +36,8 @@ The more open of the bundle's and the entry's setting applies. For example, set 
 - The bundle's own value, or `None`, removes an entry's setting. `access.own` lists the
   entries that have one, also those that are left only in older versions.
 - An open entry gives out every file in its `uses` list, also files that other entries
-  use, such as a towel that 100 piles share.
+  use, such as a towel that 100 piles share. This API does not ask first: check the list
+  before you call it. The command `dl bundle visibility` shows the files and asks.
 
 ## Errors
 
