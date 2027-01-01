@@ -3,7 +3,30 @@
 ## Unreleased
 
 - `client.bundles.visibility`, `set_visibility` and `set_entry_visibility` read and set
-  [who can open a bundle or single entries of it](bundle-visibility.md).
+  [who can open a bundle or single entries of it](bundle-visibility.md). `entry_files` names
+  the files that would open.
+
+## 0.77.0 — Bundle methods and result pictures
+
+[Record a function call](workflow.md#record-a-function-result) with
+`agent.udf`. You can now include a bundle, its exact version and the
+method name. Each call gets its own node. With or without a bundle,
+`finish(result=picture)` adds one picture alongside the returned data.
+Review the pixels before sharing. Older servers that reject the new
+fields still receive the call without those details.
+
+When you [follow Claude Code or Codex](workflow.md#record-claude-code-or-codex),
+the recorder checks bundle pins before starting. If an approved picture
+temporarily fails to upload, the recorder retries in the background and
+attaches it when the upload succeeds. Oversized or unsupported pictures
+are skipped with a warning. The recorder waits up to 30 seconds in total
+for pending uploads at shutdown.
+
+Recording a picture larger than 1280 pixels no longer shrinks the
+picture in your program.
+
+Large bursts of calls now send each program before the tool that names it.
+A rejected event no longer hides later calls in the session.
 
 ## 0.76.3 — Requests and stages
 

@@ -36,8 +36,20 @@ The more open of the bundle's and the entry's setting applies. For example, set 
 - The bundle's own value, or `None`, removes an entry's setting. `access.own` lists the
   entries that have one, also those that are left only in older versions.
 - An open entry gives out every file in its `uses` list, also files that other entries
-  use, such as a towel that 100 piles share. This API does not ask first: check the list
-  before you call it. The command `dl bundle visibility` shows the files and asks.
+  use, such as a towel that 100 piles share. Older versions of the entry open too.
+  This API does not ask first, so look at the files before you open an entry:
+
+```python
+opens = bundles.entry_files("example", "piles", ["pile-1"])
+print(opens.files)        # in the latest version
+print(opens.older_files)  # only in older versions
+```
+
+Without names, `entry_files` covers every entry that is still private and lists files. The
+command `dl bundle visibility` shows the same files and asks.
+
+A limited API token does not get the settings of the entries. `access.entries` then says
+`"unknown"` for entries that may be more open than their bundle.
 
 ## Errors
 
@@ -46,7 +58,7 @@ The more open of the bundle's and the entry's setting applies. For example, set 
 | Code | Meaning |
 |---|---|
 | `entry_less_open_than_bundle` | The bundle is already more open than the value you chose |
-| `entry_lists_no_files` | The entry has no `uses` list, so others would get none of its files |
+| `entry_lists_no_files` | The entries that the message names have no `uses` list, so others would get none of their files |
 | `bundle_changed` | Someone changed the bundle at the same time. Call again |
 | `entry_settings_not_saved` | The server does not support entry settings yet |
 | `not_found` | The bundle does not exist, or you cannot read it |

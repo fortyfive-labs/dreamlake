@@ -21,7 +21,11 @@ class Server:
                                        transport=httpx.MockTransport(self.handle)).bundles
 
     def handle(self, request):
-        assert request.url.path == PATH and request.headers['Authorization'] == 'Bearer caller'
+        assert request.headers['Authorization'] == 'Bearer caller'
+        if request.url.path == PATH + '/entry-files':
+            self.asked = json.loads(request.content)
+            return httpx.Response(200, json={'files': ['towels/t.usdc'], 'olderFiles': ['keys/secret.txt'], 'truncated': False})
+        assert request.url.path == PATH
         if request.method == 'PATCH':
             body = json.loads(request.content)
             if self.fail_after is not None and len(self.patches) >= self.fail_after:
@@ -91,3 +95,21 @@ def test_older_server_and_a_failure_halfway():
     with pytest.raises(BundleVisibilityError) as error:
         s.bundles.set_entry_visibility('example', 'piles', dict.fromkeys(s.names, 'public'))
     assert error.value.status == 500 and len(error.value.changed) == 500
+
+
+def test_names_the_files_that_would_open():
+    s = Server(2)
+    opens = s.bundles.entry_files('example', 'piles', ['pile-1'])
+    assert s.asked == {'entries': ['pile-1']} and s.patches == []
+    assert (opens.files, opens.older_files, opens.truncated) == (('towels/t.usdc',), ('keys/secret.txt',), False)
+    s.bundles.entry_files('example', 'piles')
+    assert s.asked == {}
+    with pytest.raises(ValueError):
+        s.bundles.entry_files('example', 'piles', 'pile-1')
+
+
+def test_settings_that_the_server_leaves_out_are_unknown():
+    s = Server(1, old=True)
+    assert s.bundles.visibility('example', 'piles').entries == {'pile-0': 'unknown'}
+    s.visibility = 'public'
+    assert s.bundles.visibility('example', 'piles').entries == {'pile-0': 'public'}

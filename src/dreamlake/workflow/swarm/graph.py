@@ -638,11 +638,27 @@ class Swarm:
         for id in kept:
             if id not in edges:
                 events.append({"op": "remove", "id": id, "at": self.at})
-        for id, node in nodes.items():
+        # The server validates after each batch, including byte-limited cuts.
+        # Declare agents and programs before calls, and successful writers
+        # before outputs. Keep the order of unrelated declarations stable.
+        emitted: set[str] = set()
+
+        def declare(id: str) -> None:
+            if id in emitted:
+                return
+            emitted.add(id)
+            node = nodes[id]
+            for field in ("of", "agent", "runs", "madeBy"):
+                target = node.get(field)
+                if isinstance(target, str) and target in nodes:
+                    declare(target)
             old = self._sent_nodes.get(id)
             change = {k: v for k, v in node.items() if old is None or old.get(k) != v} | {k: None for k in old or () if k not in node}
             if change:
                 events.append({"op": "node", "id": id, "at": self.at, "set": change})
+
+        for id in nodes:
+            declare(id)
         for id, edge in edges.items():
             if kept.get(id) != edge:
                 events.append({"op": "edge", "id": id, "at": self.at, "set": {**edge, "at": self.at}})
@@ -751,6 +767,7 @@ class Swarm:
                 nodes[run] = {k: call[k] for k in ("start", "end", "phase", "status") if k in call}
                 nodes[run].update(kind="udf", title=udf["name"], text=udf.get("text"), source=udf.get("source"),
                                   args=udf.get("args"), data=udf.get("data"), about=udf.get("about"))
+                nodes[run].update({key: udf[key] for key in ("bundle", "version", "method") if key in udf})
                 edge(owner, run, "input")
                 # A return value feeds the caller unless it named a result that uses it.
                 results = [key for key, inputs in self.inputs.items() if run in inputs]
@@ -783,6 +800,11 @@ class Swarm:
                     owner = nodes[result["madeBy"]]["of"]
             source = self.sources.get(key, "")
             e["from"] = source if nodes.get(source, {}).get("kind") == "udf" else owner
+            # Reuse only the reviewed output. Never open a path supplied by the program.
+            if len(images) == 1 and images[0].get("src") in self.approved:
+                producer = source or nodes.get(result.get("madeBy", ""), {}).get("runs")
+                if producer and nodes.get(producer, {}).get("kind") == "udf":
+                    nodes[producer].setdefault("result", images[0])
             if phases:
                 result["phase"] = phases[phase(at)][1]
             helpers = self.picture_helpers.get(images[0].get("src")) if len(images) == 1 else None

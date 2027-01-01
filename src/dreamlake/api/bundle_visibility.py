@@ -42,12 +42,26 @@ class BundleAccess:
 
     ``entries`` maps each entry of the latest version to who can open it.
     ``own`` has only the entries with their own setting, also those that are
-    left only in older versions.
+    left only in older versions. An entry is ``"unknown"`` when the server leaves
+    these settings out, as it does for a limited API token.
     """
 
     visibility: str
     entries: dict[str, str]
     own: dict[str, str]
+
+
+@dataclass(frozen=True)
+class EntryFiles:
+    """The files that others get when entries are opened.
+
+    ``files`` are in the latest version; ``older_files`` are only in older versions,
+    which open too. With ``truncated`` there are more than the server lists.
+    """
+
+    files: tuple[str, ...]
+    older_files: tuple[str, ...]
+    truncated: bool
 
 
 def _choice(visibility: str) -> str:
@@ -62,13 +76,12 @@ def _segment(value: Any, what: str) -> str:
     return quote(value, safe="")
 
 
-def _request(client: DreamLakeClient, namespace: str, bundle: str, body: dict[str, Any] | None = None,
-             changed: Iterable[str] = ()) -> dict[str, Any]:
+def _send(client: DreamLakeClient, method: str, namespace: str, bundle: str, body: dict[str, Any] | None = None,
+          changed: Iterable[str] = (), suffix: str = "") -> Any:
     slug = namespace.lstrip("@") if isinstance(namespace, str) else namespace
-    path = f"/namespaces/{_segment(slug, 'namespace')}/bundles/{_segment(bundle, 'bundle name')}"
+    path = f"/namespaces/{_segment(slug, 'namespace')}/bundles/{_segment(bundle, 'bundle name')}{suffix}"
     with client.http() as http:
-        response = http.get(path, follow_redirects=False) if body is None \
-            else http.patch(path, json=body, follow_redirects=False)
+        response = http.request(method, path, json=body, follow_redirects=False)
     try:
         raw = response.json()
     except ValueError:
@@ -78,6 +91,12 @@ def _request(client: DreamLakeClient, namespace: str, bundle: str, body: dict[st
         raise BundleVisibilityError(code if isinstance(code, str) and code else "bundle_request_failed",
                                     response.status_code, changed,
                                     raw.get("message") if isinstance(raw, dict) and isinstance(raw.get("message"), str) else None)
+    return raw
+
+
+def _request(client: DreamLakeClient, namespace: str, bundle: str, body: dict[str, Any] | None = None,
+             changed: Iterable[str] = ()) -> dict[str, Any]:
+    raw = _send(client, "GET" if body is None else "PATCH", namespace, bundle, body, changed)
     if not isinstance(raw, dict) or raw.get("visibility") not in VISIBILITIES or not isinstance(raw.get("entries"), list):
         raise BundleVisibilityError("invalid_bundle_response", 502, changed)
     return raw
@@ -85,15 +104,27 @@ def _request(client: DreamLakeClient, namespace: str, bundle: str, body: dict[st
 
 def _parse(raw: dict[str, Any]) -> BundleAccess:
     bundle = raw["visibility"]
-    own = raw.get("entryVisibility") if isinstance(raw.get("entryVisibility"), dict) else {}
+    known = isinstance(raw.get("entryVisibility"), dict)
+    own = raw["entryVisibility"] if known else {}
     names = [e["name"] for e in raw["entries"] if isinstance(e, dict) and isinstance(e.get("name"), str)]
     # VISIBILITIES goes from most to least open.
     return BundleAccess(visibility=bundle, own=dict(own),
-                        entries={n: next((v for v in VISIBILITIES if v in (bundle, own.get(n))), "private") for n in names})
+                        entries={n: "unknown" if not known and bundle != "public" else next((v for v in VISIBILITIES if v in (bundle, own.get(n))), "private") for n in names})
 
 
 def read(client: DreamLakeClient, namespace: str, bundle: str) -> BundleAccess:
     return _parse(_request(client, namespace, bundle))
+
+
+def entry_files(client: DreamLakeClient, namespace: str, bundle: str, entries: Iterable[str] | None = None) -> EntryFiles:
+    if isinstance(entries, str):
+        raise ValueError("entries must be a list of entry names")
+    raw = _send(client, "POST", namespace, bundle, {} if entries is None else {"entries": list(entries)},
+                suffix="/entry-files")
+    if not isinstance(raw, dict) or not all(
+            isinstance(raw.get(k), list) and all(isinstance(p, str) for p in raw[k]) for k in ("files", "olderFiles")):
+        raise BundleVisibilityError("invalid_bundle_response", 502)
+    return EntryFiles(tuple(raw["files"]), tuple(raw["olderFiles"]), raw.get("truncated") is True)
 
 
 def set_bundle(client: DreamLakeClient, namespace: str, bundle: str, visibility: str) -> BundleAccess:
