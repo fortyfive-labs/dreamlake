@@ -48,6 +48,7 @@ def test_ordinary_comment(command):
     r'send "$env(PW)Moss7\r" # password',
     r'send "Moss7$pw\n" # password',
     'key = "Moss7"  # sort key',
+    'key = "MossFern"  # sort key',
     'password = "Moss"  # sort key',
 ])
 def test_labeled_literal(command):
@@ -62,7 +63,6 @@ def test_labeled_literal(command):
     r'send "$pw\r" # password',
     r'send "go\n" # change password',
     r'exp_send "go\r" # ssh password prompt',
-    'key = "column"  # sort key',
 ])
 def test_comment_with_variable_or_ordinary_label(command):
     for recorded in (False, True):

@@ -38,7 +38,6 @@ _NEXT_ASSIGN = re.compile(r"[a-zA-Z_]\w*+[ \t]*+=(?![=>])")
 _REFERENCE = re.compile(rf"(?:await[ \t]++)?(?:new[ \t]++)?({_PATH})[ \t]*+")
 STRING_PREFIX = re.compile(r"""(?i)(?:[rubf]|br|rb|fr|rf)(?=["'])""")
 _NAME = re.compile(r"[a-zA-Z]++(?:[-_][a-zA-Z]++)++")
-_SORT_FIELD = re.compile(r"""(?m)key[ \t]++=[ \t]*+(["'])[a-zA-Z_]++\1[ \t]++#[ \t]*+sort key[ \t]*+\r?$""")
 _INDEX_NAME = re.compile(r"[a-zA-Z_]++(?:[-.][a-zA-Z_]++)*+")
 _FIRST = re.compile(r"""[(\[]\s*+["']([\w.-]++)["']""")
 # A template made entirely of references is computed code. A literal
@@ -101,9 +100,6 @@ def _start(text: str, head: re.Match[str]) -> int | None:
     if pos >= len(text) or text[pos] in "\r\n":
         return None
     if name == "key" and not head["index"] and not declaration and text[pos] in ("'", '"'):
-        # An explicit sort label identifies a column name, never a mixed value.
-        if _SORT_FIELD.match(text, head.start()):
-            return None
         # A property named "Password" may name a sibling value attribute.
         label = _TOKEN.match(text, pos)
         if label and sensitive(label[0][1:-1]) and re.search(
