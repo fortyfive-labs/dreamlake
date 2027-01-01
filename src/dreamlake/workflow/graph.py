@@ -5,6 +5,7 @@ from __future__ import annotations
 import math
 import re
 import secrets
+import sys
 import threading
 import time
 from contextlib import contextmanager
@@ -14,7 +15,7 @@ from .images import Blob, encode, video
 from .people import Act, Handler, People, Stopped
 from .swarm.calls import bundle_fields, clean, excerpt, parameters, result_data
 from .swarm.redact import Redactor
-from .transport import HttpSink, Outbox, Sink, WorkflowError
+from .transport import HttpSink, Outbox, ReadInterrupted, Sink, WorkflowError
 
 if TYPE_CHECKING:
     from .source import Source
@@ -151,9 +152,12 @@ class Review:
         sink = self.session.sink
         if not isinstance(sink, HttpSink):
             raise WorkflowError("reading a review requires a live DreamLake connection")
-        output = sink.review_output(self.node)
+        return self._apply(sink.review_output(self.node))
+
+    def _apply(self, output: dict[str, Any]) -> Review:
         if output.get("kind") != "output" or not output.get("question"):
             raise WorkflowError("no review for this output")
+        self.session._submitted.add(self.node)
         review = output.get("review") or {}
         self.status = review.get("status", "withdrawn")
         self.comment = review.get("comment")
@@ -161,15 +165,37 @@ class Review:
         return self
 
     def wait(self, timeout: float | None = None) -> Review:
-        """Poll until answered or withdrawn. Timeout is in seconds after submission."""
+        """Wait on session news with a slow fallback read. Timeout is in seconds."""
         _check_timeout(timeout)
-        deadline = None if timeout is None else time.monotonic() + timeout
+        sink = self.session.sink
+        if not isinstance(sink, HttpSink):
+            raise WorkflowError("waiting for a review requires a live connection")
+        if timeout is None:
+            print(f"Waiting for review at {self.session.url}", file=sys.stderr, flush=True)
+        deadline = None if not timeout else time.monotonic() + timeout
+        backoff = 0.25
+        people = self.session._people
         while not self.session._closed.is_set():
-            self.session._people._raise_if_stopped()
-            if self.read().status != "waiting":
+            output = people.review_change(self.node, 0)
+            if output is not None:
+                return self._apply(output)
+            try:
+                self._apply(sink.review_output(self.node, deadline=deadline, share=timeout != 0))
+                if self.status != "waiting":
+                    break
+                delay, backoff = 20.0, 0.25
+            except ReadInterrupted:
+                delay, backoff = backoff, min(10.0, backoff * 2)
+            if timeout == 0:
                 break
-            delay = 1.0 if deadline is None else min(1.0, deadline - time.monotonic())
-            if delay <= 0 or self.session._closed.wait(delay):
+            if deadline is not None:
+                delay = min(delay, deadline - time.monotonic())
+            if delay <= 0:
+                break
+            output = people.review_change(self.node, delay)
+            if output is not None:
+                return self._apply(output)
+            if deadline is not None and time.monotonic() >= deadline:
                 break
         return self
 
@@ -434,7 +460,14 @@ class Agent(Node):
         else:
             node = self.image(result)
         review = Review(self.session, node.id)
-        review._write({"question": question, "review": {"status": "waiting"}})
+        if node.id in self.session._submitted:
+            raise ValueError("Output already submitted")
+        self.session._submitted.add(node.id)
+        try:
+            review._write({"question": question, "review": {"status": "waiting"}})
+        except Exception:
+            self.session._submitted.discard(node.id)
+            raise
         return review.wait(timeout) if wait else review
 
     def ask(self, question: str, *, timeout: float | None = None) -> Act | None:
@@ -618,6 +651,7 @@ class Session:
         self._links: list[dict[str, str]] = []
         self._blobs: set[str] = set()
         self._closed = threading.Event()
+        self._submitted: set[str] = set()
         self._outputs: dict[str, set[str]] = {}
         self._things: dict[str, Node] = {}
         self._people = People(self)
@@ -655,6 +689,11 @@ class Session:
     def _emit(self, op: str, **fields: Any) -> None:
         if self._closed.is_set():
             raise WorkflowError("this session is closed")
+        targets = ([fields.get("id")] if op in ("node", "log", "frame", "residual", "text", "remove")
+                   else [fields.get("from"), fields.get("to")] if op == "message"
+                   else [fields["set"].get("from"), fields["set"].get("to")] if op == "edge" else [])
+        if any(key in self._submitted for key in targets):
+            raise ValueError("Cannot change a submitted output. Create a new output for the next version")
         self._outbox.put({"op": op, "at": _now(), **fields})
 
     def _find(self, id: str) -> Node:

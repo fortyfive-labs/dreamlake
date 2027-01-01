@@ -306,3 +306,10 @@ leaves the review open. Call `check.withdraw()` while waiting to cancel it.
 Each revision needs a new output. A failed submission raises `WorkflowError`
 without retrying it as an ordinary question. File recordings support submission
 with `wait=False` only. A live answer requires a canvas with output review controls.
+
+Unlimited waits print the run address once to stderr. Review waiters use the
+session connection and a shared snapshot fallback. Temporary read failures
+back off and retry until the timeout. Sign in again on 401, check access on
+403, and verify the session on 404. Only a browser login can answer.
+Finish the output and its connections before submitting it. Later changes
+raise `ValueError` locally so the remaining recording can still be sent.

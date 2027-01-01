@@ -76,6 +76,7 @@ class People:
         self.stop: Act | None = None
         self._change = threading.Condition()
         self._closed = False
+        self._reviews: dict[str, dict[str, Any]] = {}
         self._known: set[str] = set()
         self._fields: dict[str, dict[str, Any]] = {}
         self._typed: deque[dict[str, Any]] = deque(maxlen=100)   # the newest edits of texts
@@ -111,6 +112,23 @@ class People:
                 elif e["op"] == "remove":
                     self._fields.pop(e["id"], None)
             acts = [e for e in message["events"] if e["op"] == "act"]
+        # Wake every waiter on the existing session connection, including on
+        # a replacement snapshot after the socket or event stream reconnects.
+        snapshot_read = message["type"] == "snapshot"
+        changed = self._fields.keys() if snapshot_read else {
+            e["id"] for e in message["events"] if e["op"] in ("node", "remove")
+        }
+        with self._change:
+            if snapshot_read:
+                self._reviews.clear()
+            for key in changed:
+                fields = self._fields.get(key, {})
+                if fields.get("kind") == "output" and fields.get("question"):
+                    self._reviews[key] = fields
+                    self.session._submitted.add(key)
+                elif key in self._reviews:
+                    self._reviews[key] = {}
+            self._change.notify_all()
         for act in acts:
             if act["id"] not in self._known:
                 self._known.add(act["id"])
@@ -182,6 +200,15 @@ class People:
         done = self._change.wait_for(lambda: self.stop or self._closed or ready(), timeout)
         self._raise_if_stopped()
         return bool(done)
+
+    def review_change(self, node: str, timeout: float) -> dict[str, Any] | None:
+        with self._change:
+            def settled() -> bool:
+                output = self._reviews.get(node)
+                return output is not None and (output.get("review") or {}).get("status") != "waiting"
+
+            self._wait(settled, timeout)
+            return self._reviews.get(node) if settled() else None
 
     def checkpoint(self) -> None:
         with self._change:
