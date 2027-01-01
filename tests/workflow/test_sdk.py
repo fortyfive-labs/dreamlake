@@ -409,3 +409,154 @@ def test_denial_and_interruption():
     assert all(nodes[n.id]["status"] == "stopped" for n in (agent, call, program))
     assert nodes[agent.id]["plan"][0]["status"] == "stopped"
     assert sink.log[-1]["status"] == "killed"
+
+
+def test_invocations_record_pins_images_and_distinct_ids():
+    def render():
+        raise AssertionError("recording cannot run the function")
+
+    with wf.Session("demo", sink := wf.MemorySink()) as session:
+        agent = session.agent("Check")
+        agent.udf(render).finish(data={"count": 1})
+        agent.udf(render, bundle="lab/vision@7#scene").finish(
+            result=np.zeros((12, 20, 3), np.uint8), caption="token=" + "x" * 40)
+        agent.udf("Preview", bundle="lab/vision", version="v1.4.2", method="render").finish("error")
+        for bad in [dict(bundle="lab/vision"), dict(method="render"), dict(bundle="lab/vision@latest"),
+                    dict(bundle="lab/vision@3", version="2"), dict(bundle="lab/vision@3", method="bad name")]:
+            with pytest.raises(ValueError):
+                agent.udf(render, **bad)
+        with pytest.raises(ValueError):
+            agent.call("tool").finish(result="unread")
+    nodes = fold(sink.log)[0]
+    bare, pinned, failed = [n for n in nodes.values() if n["kind"] == "udf"]
+    assert not bare.keys() & {"bundle", "version", "method", "result"}
+    assert bare["title"] == pinned["title"] == "render"
+    assert (pinned["bundle"], pinned["version"], pinned["method"]) == ("lab/vision", "7", "render")
+    assert pinned["result"]["src"] in sink.blobs and pinned["result"]["height"] == 12
+    assert "x" * 40 not in json.dumps(sink.log)
+    assert failed["status"] == "error" and failed["version"] == "v1.4.2"
+
+
+@pytest.mark.parametrize("socket", [True, False])
+def test_legacy_udf_delivery(socket, monkeypatch):
+    from dreamlake.workflow.transport import HttpSink, BatchRefused
+    import httpx
+
+    sink = HttpSink("lab", token="test", remote="https://example.invalid")
+    sink.prepare(dict(session="live_12345678", workflow="demo"))
+    batches = []
+    message = "set.bundle is not a known field"
+
+    def send(ref, events):
+        batches.append((ref, events))
+        if socket:
+            return {"type": "refused", "message": message} if "bundle" in events[0]["set"] else {"type": "ok"}
+
+    def post(*args, **kw):
+        bad = "bundle" in kw["json"]["events"][0]["set"]
+        return httpx.Response(422 if bad else 200, json={"message": message} if bad else {"seq": 2})
+
+    monkeypatch.setattr(sink, "_send", send)
+    monkeypatch.setattr(sink._client, "post", post)
+    start = dict(op="node", id="u", at=1, set=dict(kind="udf", status="working", bundle="lab/vision", version="7", method="render"))
+    end = dict(op="node", id="u", at=2, set=dict(status="done", result=dict(src="blob:" + "a"*64, width=1, height=1)))
+    sink.events([start, end])
+    assert batches[0][0] != batches[1][0]
+    assert batches[0][1][0]["set"]["bundle"] == "lab/vision"
+    assert [e["set"] for e in batches[1][1]] == [{"kind": "udf", "status": "working"}, {"status": "done"}]
+    message = "set.result.src must be blob:<sha256>"
+    with pytest.raises(BatchRefused):
+        sink.events([start, end])
+    assert len(batches) == 3
+    sink.close()
+
+
+def test_bundle_versions_and_backend_selectors():
+    from pathlib import Path
+
+    versions = json.loads(Path(__file__).with_name("live-udf-versions.json").read_text())
+
+    def render():
+        raise AssertionError("never called")
+
+    with wf.Session("demo", sink := wf.MemorySink()) as session:
+        agent = session.agent("Check")
+        for version in versions["valid"]:
+            agent.udf(render, bundle="lab/vision", version=version).finish()
+        for version in versions["invalid"]:
+            with pytest.raises(ValueError, match="version"):
+                agent.udf(render, bundle="lab/vision", version=version)
+        for suffix in ("entry:", ":mjlab", "entry:a:b", "a/b"):
+            with pytest.raises(ValueError, match="backend"):
+                agent.udf(render, bundle=f"lab/vision@1#{suffix}")
+        agent.udf(render, bundle="your-team/tabletop@1#pick-block:mjlab").finish()
+        agent.udf("Preview", bundle="your-team/tabletop@v1.0.0#pick-block:mjlab", method="draw").finish()
+    nodes = [n for n in fold(sink.log)[0].values() if n["kind"] == "udf"]
+    assert [n["version"] for n in nodes] == versions["valid"] + ["1", "v1.0.0"]
+    assert [(n["bundle"], n["method"]) for n in nodes[-2:]] == [
+        ("your-team/tabletop", "render"), ("your-team/tabletop", "draw")]
+
+
+@pytest.mark.parametrize("oversized", [True, False])
+def test_image_failure_keeps_call_and_omits_later_references(oversized, caplog):
+    class Reject(wf.MemorySink):
+        attempts = 0
+
+        def blob(self, blob):
+            self.attempts += 1
+            raise RuntimeError("transport details")
+
+    size = 1280 if oversized else 12
+    picture = np.random.default_rng(1).integers(256, size=(size, size, 4), dtype=np.uint8)
+    with wf.Session("demo", sink := Reject()) as session:
+        agent = session.agent("Check")
+        agent.udf("render").finish(result=picture, data={"score": 9})
+        session.flush()
+        agent.udf("render").finish(result=picture)
+        agent.image(picture)
+        agent.done()
+        session.flush()
+    assert sink.attempts == (0 if oversized else 1)
+    assert len(caplog.records) == 1
+    assert ("4 MiB" if oversized else "upload failed") in caplog.text
+    assert "transport details" not in caplog.text
+    assert "blob:" not in json.dumps(sink.log)
+    first, second = [n for n in fold(sink.log)[0].values() if n["kind"] == "udf"]
+    assert first["data"] == {"score": 9}
+    assert first["status"] == second["status"] == "done"
+    assert "result" not in first and "result" not in second
+    assert sink.log[-1]["status"] == "completed"
+
+
+def test_one_failed_picture_does_not_affect_another(caplog):
+    class RejectSmall(wf.MemorySink):
+        def blob(self, blob):
+            if blob.width == 4:
+                raise RuntimeError("unavailable")
+            super().blob(blob)
+
+    small = np.zeros((4, 4), np.uint8)
+    large = np.zeros((8, 8), np.uint8)
+    with wf.Session("demo", sink := RejectSmall()) as session:
+        session.input("Input", images=[small, large])
+        agent = session.agent("Check")
+        agent.udf("render").finish(result=small)
+        agent.udf("render").finish(result=large)
+        session.flush()
+    nodes = list(fold(sink.log)[0].values())
+    first, second = [n for n in nodes if n["kind"] == "udf"]
+    assert "result" not in first
+    assert second["result"]["src"] in sink.blobs
+    assert nodes[0]["images"] == [second["result"]]
+    assert len(caplog.records) == 1
+
+
+def test_recording_a_large_picture_leaves_the_callers_picture_unchanged():
+    from PIL import Image
+
+    from dreamlake.workflow.images import encode
+
+    picture = Image.new("RGB", (1600, 1200), "red")
+    blob = encode(picture)
+    assert (blob.width, blob.height) == (1280, 960)
+    assert picture.size == (1600, 1200)

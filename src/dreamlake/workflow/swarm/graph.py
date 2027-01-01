@@ -26,10 +26,24 @@ PREFIXES = ("main", "a-", "r-", "o-", "e-", "p-", "c-", "u-")
 LIVE = ("working", "waiting")
 
 
+def _table_rule(row: str) -> bool:
+    """Markdown alignment row, with or without the outer pipes."""
+    if "|" not in row:
+        return False
+    cells = row.strip().strip("|").split("|")
+    return all(re.fullmatch(r":?-+:?", cell.strip()) for cell in cells)
+
+
 def _summary(text: str) -> list[str]:
     """Use the first three sentences or list items, without Markdown decoration."""
     lines: list[str] = []
-    for row in text.splitlines():
+    rows = [row.lstrip(" \t>") for row in text.splitlines()]
+    table = False
+    for i, row in enumerate(rows):
+        # Look ahead so the header never becomes the first sentence.
+        table = "|" in row and (table or i + 1 < len(rows) and _table_rule(rows[i + 1]))
+        if table or row.startswith("|") and row.rstrip().endswith("|"):
+            continue
         row = re.sub(r"^\s*(?:[>#*+-]+|\d+[.)])\s+", "", row)
         row = re.sub(r"!?\[([^\[\]\n]++)\]\([^)\n]*+\)", r"\1", row)
         row = re.sub(r"[*\x60]|~~|(?<!\w)_++|(?<!_)_++(?!\w)", "", row)
@@ -108,6 +122,7 @@ class Swarm:
         self.output_at: dict[str, int] = {}
         self.turn_image: Event | None = None
         self.approved: dict[str, Event] = {}
+        self.picture_helpers: dict[str, set[str]] = {}
         self.program_final = False
         self.outputs: dict[str, tuple[str, Event]] = {}
         self.frames: dict[tuple[str, int], Event] = {}
@@ -421,6 +436,8 @@ class Swarm:
         if f.get("agent"):
             ref = f["image"]["src"]
             self._agent(f["agent"])["shown"] = True
+            if f["agent"] != MAIN:
+                self.picture_helpers.setdefault(ref, set()).add(self.key(f["agent"]))
             if f.get("report"):
                 # A report supplies a fallback, never a second copy or a
                 # replacement for the last tool image on the answer.
@@ -580,7 +597,7 @@ class Swarm:
             edge(self.key(maker), key, "output")
         for before, after in zip(self.rounds, self.rounds[1:]):
             edge(before["id"], after["id"], "depends")
-        if self.rounds:
+        if self.rounds and not self.phases:
             edge(self.rounds[-1]["id"], MAIN, "input")
         for id, agent in self.agents.items():
             key = self.key(id)
@@ -596,7 +613,7 @@ class Swarm:
                 elif not any(self.agents[s]["round"] == index for s in shown):  # else its round shows through the other agent
                     edge(self.rounds[index]["id"], key, "input")
             edge(key, f"o-{id}", "output")
-        if self.begun and (self.phases or self.calls):
+        if self.begun and (self.phases or self.calls or self.picture_helpers):
             self._details(nodes, edges, edge)
         return {id: {k: v for k, v in n.items() if v is not None} for id, n in nodes.items()}, edges
 
@@ -621,11 +638,27 @@ class Swarm:
         for id in kept:
             if id not in edges:
                 events.append({"op": "remove", "id": id, "at": self.at})
-        for id, node in nodes.items():
+        # The server validates after each batch, including byte-limited cuts.
+        # Declare agents and programs before calls, and successful writers
+        # before outputs. Keep the order of unrelated declarations stable.
+        emitted: set[str] = set()
+
+        def declare(id: str) -> None:
+            if id in emitted:
+                return
+            emitted.add(id)
+            node = nodes[id]
+            for field in ("of", "agent", "runs", "madeBy"):
+                target = node.get(field)
+                if isinstance(target, str) and target in nodes:
+                    declare(target)
             old = self._sent_nodes.get(id)
             change = {k: v for k, v in node.items() if old is None or old.get(k) != v} | {k: None for k in old or () if k not in node}
             if change:
                 events.append({"op": "node", "id": id, "at": self.at, "set": change})
+
+        for id in nodes:
+            declare(id)
         for id, edge in edges.items():
             if kept.get(id) != edge:
                 events.append({"op": "edge", "id": id, "at": self.at, "set": {**edge, "at": self.at}})
@@ -692,6 +725,13 @@ class Swarm:
                     if e["from"] == MAIN and e["rel"] == "spawned":
                         e["from"] = stage(phase(nodes[e["to"]].get("start") or self.at))
 
+            # A late message can extend an existing request. Preserve the
+            # original destination, including edges restored from a snapshot.
+            sent = {e["from"]: e["to"] for e in self._sent_edges.values() if e["rel"] == "input" and e["to"] in nodes}
+            for request in self.rounds:
+                key = request["id"]
+                edge(key, sent.get(key) or stage(phase(nodes[key]["start"])), "input")
+
         calls = sorted(self.calls.values(), key=lambda f: f["start"])
         # Reserve space for every failure first. An invocation and its UDF stay together.
         room = 500 - len(nodes)
@@ -727,6 +767,7 @@ class Swarm:
                 nodes[run] = {k: call[k] for k in ("start", "end", "phase", "status") if k in call}
                 nodes[run].update(kind="udf", title=udf["name"], text=udf.get("text"), source=udf.get("source"),
                                   args=udf.get("args"), data=udf.get("data"), about=udf.get("about"))
+                nodes[run].update({key: udf[key] for key in ("bundle", "version", "method") if key in udf})
                 edge(owner, run, "input")
                 # A return value feeds the caller unless it named a result that uses it.
                 results = [key for key, inputs in self.inputs.items() if run in inputs]
@@ -739,7 +780,7 @@ class Swarm:
             if omitted:
                 rows["Calls left out"] = omitted
             node["dash"] = {"charts": [{"ctype": "table", "rows": rows}, *node["dash"]["charts"][1:]]}
-        for e in edges.values():
+        for edge_id, e in list(edges.items()):
             if e["rel"] != "output" or nodes[e["to"]]["kind"] != "output":
                 continue
             at = self.output_at.get(e["to"], self.at)
@@ -759,5 +800,18 @@ class Swarm:
                     owner = nodes[result["madeBy"]]["of"]
             source = self.sources.get(key, "")
             e["from"] = source if nodes.get(source, {}).get("kind") == "udf" else owner
+            # Reuse only the reviewed output. Never open a path supplied by the program.
+            if len(images) == 1 and images[0].get("src") in self.approved:
+                producer = source or nodes.get(result.get("madeBy", ""), {}).get("runs")
+                if producer and nodes.get(producer, {}).get("kind") == "udf":
+                    nodes[producer].setdefault("result", images[0])
             if phases:
                 result["phase"] = phases[phase(at)][1]
+            helpers = self.picture_helpers.get(images[0].get("src")) if len(images) == 1 else None
+            if helpers and not source:
+                # The primary edge may have moved from viewer to writer.
+                # Key each edge by its actual endpoints, keeping madeBy intact.
+                del edges[edge_id]
+                edge(e["from"], key, "output")
+                for helper in sorted(helpers):
+                    edge(helper, key, "output")

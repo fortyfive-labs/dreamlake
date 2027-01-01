@@ -22,6 +22,7 @@ log = logging.getLogger("dreamlake.workflow")
 Event = dict[str, Any]
 MAX_BATCH = 200
 MAX_BYTES = 900_000
+MAX_IMAGE_BYTES = 4 * 1024 * 1024
 SILENCE = 40.0  # the server says something every 15 s
 News = Callable[[Event], None]
 
@@ -30,8 +31,16 @@ class WorkflowError(RuntimeError):
     pass
 
 
+class UploadRejected(WorkflowError):
+    """Retrying the same bytes cannot fix this upload."""
+
+
 class BatchRefused(WorkflowError):
     """The server rejected every event in the batch. It is safe to send a subset."""
+
+    def __init__(self, message: str, index: int | None = None):
+        super().__init__(message)
+        self.index = index
 
 
 class Sink(Protocol):
@@ -119,7 +128,7 @@ class HttpSink:
         self._news: News | None = None
         self._client = httpx.Client(headers={"Authorization": f"Bearer {token}"}, timeout=20)
 
-    def _post(self, path: str, *, base: str | None = None, **kwargs: Any) -> httpx.Response:
+    def _post(self, path: str, *, base: str | None = None, retry: bool = True, **kwargs: Any) -> httpx.Response:
         """Retry what a retry can fix. Every call of the protocol is safe to repeat."""
         deadline, wait = time.monotonic() + self.patience, 0.25
         while True:
@@ -128,12 +137,19 @@ class HttpSink:
                 if reply.is_success:
                     return reply
                 if reply.status_code == 422 and path.endswith("/events"):
-                    raise BatchRefused(f"DreamLake refused an update (422: {reply.text[:300]})")
+                    try:
+                        refusal = reply.json()
+                    except ValueError:
+                        refusal = {}
+                    index = refusal.get("index") if isinstance(refusal, dict) else None
+                    raise BatchRefused(f"DreamLake refused an update (422: {reply.text[:300]})", index)
                 problem = f"{reply.status_code}: {reply.text[:300]}"
                 again = reply.status_code in self.RETRY
+                if path == "/blobs" and not again and reply.status_code < 500:
+                    raise UploadRejected(f"DreamLake refused the upload ({reply.status_code})")
             except httpx.TransportError as error:
                 problem, again = f"{type(error).__name__}: {error}", True
-            if not again or time.monotonic() + wait > deadline:
+            if not retry or not again or time.monotonic() + wait > deadline:
                 raise WorkflowError(f"DreamLake refused {(base or '') + path or '/'} ({problem})")
             time.sleep(wait)
             wait = min(wait * 2, 5)
@@ -168,21 +184,36 @@ class HttpSink:
         projects = f"{self.remote}/namespaces/{quote(self.namespace, safe='')}/projects/{quote(slug, safe='')}"
         self._post("/resources", base=projects, json={"resourceType": "workflow", "resourceId": reply.json()["id"]})
 
-    def blob(self, blob: Blob) -> None:
+    def blob(self, blob: Blob, *, retry: bool = True) -> None:
         if blob.ref in self._sent:
             return
-        reply = self._post("/blobs", content=blob.data, headers={"Content-Type": blob.mime})
+        reply = self._post("/blobs", retry=retry, content=blob.data, headers={"Content-Type": blob.mime})
         if reply.json().get("ref") != blob.ref:
-            raise WorkflowError("DreamLake stored a different image than the one sent")
+            raise UploadRejected("DreamLake stored a different image than the one sent")
         self._sent.add(blob.ref)
 
     def events(self, events: list[Event]) -> None:
+        try:
+            self._batch(events)
+        except BatchRefused as error:
+            # Both transports reject the entire batch before writing any events.
+            fields = {"bundle", "version", "method", "result"}
+            if not any(f"set.{key} is not a known field" in str(error) for key in fields):
+                raise
+            legacy = [{**e, "set": {k: v for k, v in e["set"].items() if k not in fields}}
+                      if e.get("op") == "node" and e["set"].get("kind") in (None, "udf") else e for e in events]
+            if legacy == events:
+                raise
+            log.warning("Older server, recording without UDF bundle details or result pictures")
+            self._batch(legacy)
+
+    def _batch(self, events: list[Event]) -> None:
         ref = secrets.token_hex(12)
         reply = self._send(ref, events)
         if reply is None:
             reply = self._post(f"/{self.session}/events", json={"ref": ref, "events": events}).json()
         elif reply["type"] == "refused":
-            raise BatchRefused(f"DreamLake refused an update ({reply['message']})")
+            raise BatchRefused(f"DreamLake refused an update ({reply['message']})", reply.get("index"))
         if self._news and (last := reply.get("seq")):  # a program does not get its own events, but a person may type in its texts
             self._news({"type": "events", "events": [{**e, "seq": last - len(events) + i} for i, e in enumerate(events, 1)]})
 
@@ -263,11 +294,82 @@ class HttpSink:
         self._client.close()
 
 
+class ImageDelivery:
+    """Remember failed uploads so later events cannot point to missing pictures."""
+
+    def __init__(self, sink: Sink) -> None:
+        self.sink = sink
+        self.failed: set[str] = set()
+
+    def upload(self, blob: Blob) -> None:
+        if not blob.mime.startswith("image/"):
+            self.sink.blob(blob)
+            return
+        ref = blob.ref
+        if ref in self.failed:
+            return
+        if len(blob.data) > MAX_IMAGE_BYTES:
+            reason = "encoded image exceeds 4 MiB"
+        else:
+            try:
+                self.sink.blob(blob)
+                return
+            except Exception as error:
+                # Transport errors may include credentials or file paths.
+                reason = f"upload failed ({type(error).__name__})"
+        self.omit(ref, reason)
+
+    def omit(self, ref: str, reason: str) -> None:
+        self.failed.add(ref)
+        log.warning("Live workflow omitted a picture because %s. Recording continues.", reason)
+
+    def events(self, batch: Iterable[Event], *, pending: Iterable[str] = ()) -> Iterable[Event]:
+        unavailable = self.failed.union(pending)
+
+        def missing(image: Any) -> bool:
+            return isinstance(image, dict) and image.get("src") in unavailable
+
+        for event in batch:
+            if not unavailable:
+                yield event
+                continue
+            if event["op"] == "frame" and missing(event.get("image")):
+                if event.get("values") or event.get("text"):
+                    yield {k: v for k, v in event.items() if k != "image"}
+                continue
+            if event["op"] == "node":
+                fields = event["set"].copy()
+                if missing(fields.get("result")):
+                    del fields["result"]
+                images = fields.get("images") or []
+                kept = [image for image in images if not missing(image)]
+                if kept and len(kept) != len(images) and fields.get("kind") in ("input", "request"):
+                    fields["images"] = kept
+                elif len(kept) != len(images):
+                    # Marks, selections and cameras index the original list. Never shift an index.
+                    for key in ("images", "marks", "selected"):
+                        fields.pop(key, None)
+                    if fields.get("space"):
+                        space = fields["space"].copy()
+                        if "cameras" in space:
+                            space["cameras"] = [{k: v for k, v in camera.items() if k != "image"}
+                                                for camera in space["cameras"]]
+                        fields["space"] = space
+                    elif fields.get("view") in ("image", "compare", "marks", "segments", "selection"):
+                        fields["view"] = "data"
+                given = fields.get("input")
+                if isinstance(given, dict) and given.get("images"):
+                    fields["input"] = {**given, "images": [im for im in given["images"] if not missing(im)]}
+                event = {**event, "set": fields}
+            yield event
+
+
 class Outbox:
     """One sender thread: keeps order, batches, and reports trouble instead of raising it."""
 
     def __init__(self, sink: Sink, interval: float = 0.05, *, start: Callable[[], None] | None = None) -> None:
         self.sink, self.interval = sink, interval
+        self._images = ImageDelivery(sink)
         self.error: Exception | None = None
         self._queue: queue.Queue[Any] = queue.Queue()
         self._thread = threading.Thread(target=self._run, args=(start,), name="dreamlake-workflow", daemon=True)
@@ -289,6 +391,8 @@ class Outbox:
             log.warning("The live canvas is still sending. Call flush() before close() to wait for delivery.")
 
     def _send(self, events: list[Event]) -> None:
+        if self._images.failed:
+            events = list(self._images.events(events))
         start = size = 0
         for i, event in enumerate(events):
             n = len(json.dumps(event).encode())
@@ -329,7 +433,7 @@ class Outbox:
                     continue
                 if isinstance(item, Blob):
                     # An image goes ahead of the events that show it.
-                    self._try(self.sink.blob, item)
+                    self._try(self._images.upload, item)
                     continue
                 self._try(self._send, pending)
                 pending = []
@@ -348,12 +452,13 @@ def replay(folder: str | os.PathLike, sink: Sink, *, speed: float = 1.0,
     info = json.loads((root / "session.json").read_text())
     info.update({k: v for k, v in (("workflow", workflow), ("session", session)) if v})
     sink.open(info)
+    images = ImageDelivery(sink)
     for file in sorted((root / "blobs").iterdir()):
         kind = {".mp4": "video/mp4", ".gltf-binary": "model/gltf-binary"}.get(file.suffix, f"image/{file.suffix[1:]}")
-        sink.blob(Blob(file.read_bytes(), kind, 0, 0))
+        images.upload(Blob(file.read_bytes(), kind, 0, 0))
     events: Iterable[Event] = map(json.loads, (root / "events.jsonl").read_text().splitlines())
     last, batch = None, []
-    for event in events:
+    for event in images.events(events):
         if speed and last is not None and event["at"] - last > 20:
             sink.events(batch)
             batch = []

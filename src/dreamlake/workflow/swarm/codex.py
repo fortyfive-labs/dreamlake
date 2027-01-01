@@ -105,7 +105,7 @@ def _root(session: Path) -> Path:
 
 
 class CodexReader(Reader):
-    kind, program, version = "codex", "Codex", 13
+    kind, program, version = "codex", "Codex", 14
 
     def __init__(self, session: Path, redact: Any, **more: Any) -> None:
         super().__init__(session, redact, **more)

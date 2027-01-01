@@ -106,6 +106,44 @@ Use `text` for the full conclusion. The output belongs to the agent
 unless you pass `producer=program`. Use `made_by` for the successful
 call that wrote it. These fields need a server that supports them.
 
+## Record a function result
+
+In 0.77.0, record each invocation with a new `agent.udf` call.
+The recorder never invokes the function. Finish
+the handle before finishing any tool call that runs it.
+
+```python
+import dreamlake.workflow as wf
+from PIL import Image
+
+with wf.session("preview", sink=wf.MemorySink()) as run:
+    with run.agent("Check") as agent:
+        agent.udf("score").finish(data={"score": 9})
+        picture = Image.new("RGB", (80, 60), "blue")
+        agent.udf("Preview", bundle="lab/vision", version="7", method="render").finish(
+            result=picture, caption="Blue sample")
+```
+
+If you already have a named function `render` and its resolved bundle
+reference, `agent.udf(render, bundle="lab/vision@7")` takes the method
+from the function name and the version from the pin. Pass a positive
+snapshot number as text or an immutable release tag such as `v1.0.0`.
+Moving aliases and unprefixed tags such as `1.0.0` are invalid.
+
+For `agent.udf(render, bundle="your-team/tabletop@1#pick-block:mjlab")`
+the node stores `your-team/tabletop`, `"1"` and `render`. The entry and
+backend select the implementation in the caller and are omitted from
+the node. Supply `method` explicitly for aliases. A title alone never
+implies a bundle.
+
+Both forms accept one `result` alongside `data`. Use the same image
+inputs as `agent.image`. Review the pixels first. The recorder redacts
+the caption but cannot redact pixels. An encoded picture over 4 MiB
+or a failed upload produces a warning. The call still arrives without
+the picture. On an explicit unknown-field
+refusal from an older server, delivery retries without the details and
+picture. An uploaded blob can remain in the workflow.
+
 ## Record Claude Code or Codex
 
 Find a session on this machine. Pass its ID, a unique prefix or the
@@ -127,8 +165,9 @@ A table row without its header can also leave a value visible.
 Review the session before sharing it, including pictures and anything
 your program sends directly through the SDK.
 
-Version 0.76.2 starts a fresh recording when you follow a Codex session again.
-It does not change earlier recordings. In 0.75.0 a value after
+Version 0.77.0 keeps the recording IDs from 0.76.3 for the same session
+and `--calls` setting. Version 0.76.3 started a fresh recording and left
+earlier recordings unchanged. In 0.75.0 a value after
 `--key` could appear in a title, request or message. Check earlier
 recordings before sharing them again.
 
@@ -152,7 +191,8 @@ running cell adds no call. A wait for agents still appears.
 
 With `--calls`, the main agent’s last answer appears under **Answer**.
 The recorder keeps the redacted text and takes up to three summary lines
-from it. The last approved picture from that turn appears with the answer.
+from it. The summary skips Markdown tables. The full text keeps them.
+The last approved picture from that turn appears with the answer.
 A later answer updates the same card. A final output from a program takes
 precedence.
 
@@ -184,12 +224,22 @@ Both commands accept `--config recorder.json`. Every entry is optional.
 ```
 
 Match tasks by agent name. Stage times are epoch milliseconds.
+Each request links to the latest stage that started at or before its
+arrival. Earlier requests link to the first stage. A turn ending or a
+pause in the session does not change the stage.
+Without stages, only the latest request links to the main session.
+
 With `--calls`, the first matching Python regular expression names the
 program. Named groups supply its arguments. For `python sizes.py 7`,
 the recorder reads `counts-7.json` beside the configuration after a
 successful call. Use a small JSON object such as `{"small": 1}` (up to
 64 KiB). Placeholders in the filename accept letters, digits, underscores
 and hyphens. Only list files you intend to share.
+
+For a known bundle method, add `"bundle": "lab/vision", "version": "7",
+"method": "render"` to its entry in `udfs`. The recorder can reuse an
+approved output picture attributed to the matching invocation. A path
+in the results file does not approve or upload an image.
 
 The recorder joins two levels of result names with a space.
 For example, `{"small": {"finished": 4, "trials": 5}}` gives two rows,
@@ -202,10 +252,22 @@ and pass `--pictures pictures.txt`. The recorder checks the bytes against
 the list before including a picture from the session. It does not
 redact the contents of pictures.
 
+While following Claude Code or Codex, the recorder sends text and calls
+even during a picture upload. It retries network failures, timeouts,
+rate limits and server errors up to five times, waiting 1, 2, 4, 8 and
+16 seconds between attempts. It keeps the approved bytes in memory while
+following the session. Once the upload succeeds, it adds the picture to
+the existing call or output. An oversized or unsupported picture is
+omitted immediately. If all attempts fail, the recording continues
+without that picture. At shutdown, all pending uploads share a single
+30-second wait. If the server rejects an event, the follower warns once,
+isolates the rejected details and keeps recording later calls.
+
 With `--calls`, both `follow` and `show` include each approved Codex
 picture once. Local paths and `file:///` or `file://localhost/` URLs
 are accepted. When the recorder can identify the command that wrote
-the picture, it links the picture to that command.
+the picture, it links the picture to that command. Each helper that
+reports the same picture has a link to the shared output.
 
 A report can name a picture even when the command only names a script.
 You can approve a picture while following the session. Append its hash
