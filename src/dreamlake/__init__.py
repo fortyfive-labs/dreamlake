@@ -908,5 +908,5 @@ __all__ += ["encode_link_file", "parse_link_file"]
 
 from .api.bundle_search import Bundles, BundleSearchError, AssetSearchPage, AssetHit, PhysicalEvidence, IndexedVersion
 __all__ += ["Bundles", "BundleSearchError", "AssetSearchPage", "AssetHit", "PhysicalEvidence", "IndexedVersion"]
-from .api.bundle_methods import BundleEntry, BundleMethodError, MethodCall
-__all__ += ["BundleEntry", "BundleMethodError", "MethodCall"]
+from .api.pairings import Pairing, PairingCall, PairingError
+__all__ += ["Pairing", "PairingCall", "PairingError"]

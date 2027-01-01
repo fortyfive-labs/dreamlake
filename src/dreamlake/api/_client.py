@@ -112,9 +112,14 @@ class DreamLakeClient:
 
     @property
     def bundles(self):
-        """Search inside one bundle's published index, and calls of methods granted to you."""
+        """Read-only search inside one bundle's published index, pinned to a version."""
         from .bundle_search import Bundles
         return Bundles(self)
+
+    def pairing(self, ref: str):
+        """One version of a pairing, ``namespace/name@N``, to run it if it was granted to you."""
+        from .pairings import Pairing
+        return Pairing(self, ref)
 
     @property
     def folders(self):
