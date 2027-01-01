@@ -38,6 +38,10 @@ class UploadRejected(WorkflowError):
 class BatchRefused(WorkflowError):
     """The server rejected every event in the batch. It is safe to send a subset."""
 
+    def __init__(self, message: str, index: int | None = None):
+        super().__init__(message)
+        self.index = index
+
 
 class Sink(Protocol):
     url: str | None
@@ -133,7 +137,12 @@ class HttpSink:
                 if reply.is_success:
                     return reply
                 if reply.status_code == 422 and path.endswith("/events"):
-                    raise BatchRefused(f"DreamLake refused an update (422: {reply.text[:300]})")
+                    try:
+                        refusal = reply.json()
+                    except ValueError:
+                        refusal = {}
+                    index = refusal.get("index") if isinstance(refusal, dict) else None
+                    raise BatchRefused(f"DreamLake refused an update (422: {reply.text[:300]})", index)
                 problem = f"{reply.status_code}: {reply.text[:300]}"
                 again = reply.status_code in self.RETRY
                 if path == "/blobs" and not again and reply.status_code < 500:
@@ -204,7 +213,7 @@ class HttpSink:
         if reply is None:
             reply = self._post(f"/{self.session}/events", json={"ref": ref, "events": events}).json()
         elif reply["type"] == "refused":
-            raise BatchRefused(f"DreamLake refused an update ({reply['message']})")
+            raise BatchRefused(f"DreamLake refused an update ({reply['message']})", reply.get("index"))
         if self._news and (last := reply.get("seq")):  # a program does not get its own events, but a person may type in its texts
             self._news({"type": "events", "events": [{**e, "seq": last - len(events) + i} for i, e in enumerate(events, 1)]})
 

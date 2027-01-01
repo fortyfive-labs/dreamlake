@@ -164,3 +164,41 @@ def test_one_rejected_picture_does_not_hide_a_retried_sibling(tmp_path, clock):
     follower.send([])
     assert sink.log[-1]["set"]["images"] == [good.image()]
     assert bad.ref not in json.dumps(sink.log)
+
+
+@pytest.mark.parametrize("complete", [True, False])
+def test_hanging_store_has_one_shutdown_budget(tmp_path, monkeypatch, clock, complete, caplog):
+    import signal
+
+    monkeypatch.setattr(signal, "signal", lambda *_: None)
+    release = threading.Event()
+    started = []
+    session = tmp_path / "sample.jsonl"
+    session.touch()
+    sink = HttpSink("lab", remote="https://example.invalid", token="test")
+    monkeypatch.setattr(sink, "open", sink.prepare)
+    delivered = []
+
+    def block(blob, **kwargs):
+        started.append(threading.current_thread())
+        release.wait(5)
+
+    monkeypatch.setattr(sink, "blob", block)
+    monkeypatch.setattr(sink, "events", delivered.extend)
+    follower = Follower(CodexReader, session, sink, store=None, workflow="test")
+    monkeypatch.setattr(follower, "age", lambda: 10)
+    monkeypatch.setattr(follower.wake, "wait", lambda delay: setattr(clock, "now", clock.now + delay))
+    try:
+        for width in range(3, 23):
+            blob = encode(Image.new("RGB", (width, 4)))
+            follower.pictures.blobs[blob.ref] = blob
+        follower.step()
+        follower.follow(every=7, idle_exit=1, complete=complete)
+        assert clock.now == 30
+        assert len(started) <= 2 and all(thread.daemon for thread in started)
+        assert not follower._uploads.pending
+        assert caplog.text.count("deadline reached") == 1
+        assert any(e.get("status") == "completed" for e in delivered) == complete
+    finally:
+        release.set()
+        sink.close()

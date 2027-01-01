@@ -247,11 +247,13 @@ class Follower:
         self.stopping = False
         self.connected = False
         self.sent = 0
-        self._legacy = False
-        self._omit_links = False
+        self._warned_refusal = False
+        self._missing: set[str] = set()
 
     def send(self, events: list[dict[str, Any]]) -> None:
         self._uploads.poll(self.pictures.blobs)
+        if not self._uploads.live:
+            self._uploads.drain()
         batch: list[dict[str, Any]] = []
         size = 0
         for event in self._uploads.ready(events):
@@ -268,28 +270,63 @@ class Follower:
         self.sent += len(events)
 
     def _post(self, batch: list[dict[str, Any]]) -> None:
-        if self._legacy:
-            batch = _legacy(batch)
-        while batch:
-            if self._omit_links:
-                batch = [{**e, "set": {k: v for k, v in e["set"].items() if k != "links"}}
-                         if "set" in e else e for e in batch]
-            try:
-                self.sink.events(batch)
-                return
-            except WorkflowError as error:
-                if not self._omit_links and "links" in str(error) and any("links" in e.get("set", ()) for e in batch):
-                    self._omit_links = True
+        if self._missing:
+            # A rejected declaration can leave dangling edges even on servers
+            # that do not check endpoints. A new declaration restores the ID.
+            kept = []
+            for event in batch:
+                fields = event.get("set", {})
+                if event["op"] == "node" and "kind" in fields:
+                    self._missing.discard(event["id"])
+                if event.get("id") in self._missing or fields.get("of") in self._missing:
                     continue
-                # Never resend after a timeout. Only a validation refusal guarantees atomicity.
-                if self._legacy or not isinstance(error, BatchRefused):
-                    raise
-                reduced = _legacy(batch)
-                if reduced == batch:
-                    raise
-                self._legacy = True
-                log.warning("The server refused the new workflow events. Continuing without tool calls or programs.")
-                batch = reduced
+                if event["op"] == "edge" and (fields.get("from") in self._missing or fields.get("to") in self._missing):
+                    continue
+                if event["op"] == "node":
+                    fields = {k: v for k, v in fields.items() if k not in ("madeBy", "runs", "agent") or v not in self._missing}
+                    if not fields:
+                        continue
+                    event = {**event, "set": fields}
+                kept.append(event)
+            batch = kept
+            if not batch:
+                return
+        # Only an atomic validation refusal is safe to retry. Propagate
+        # timeouts to the snapshot reconciliation path without resending.
+        try:
+            self.sink.events(batch)
+            return
+        except BatchRefused as error:
+            index = error.index
+            reason = str(error)
+        if not self._warned_refusal:
+            log.warning("The server refused part of a recording. Continuing without the rejected details.")
+            self._warned_refusal = True
+        if type(index) is not int or not 0 <= index < len(batch):
+            if len(batch) > 1:
+                middle = len(batch) // 2
+                self._post(batch[:middle])
+                self._post(batch[middle:])
+                return
+            index = 0
+        if index:
+            self._post(batch[:index])
+        event = batch[index]
+        fields = event.get("set", {})
+        # Keep the rest of a node when just its optional reference was refused.
+        field = next((k for k in ("links", "madeBy", "runs", "agent")
+                      if k in fields and f"set.{k}" in reason), None)
+        if field:
+            kept = {k: v for k, v in fields.items() if k != field}
+            reduced = [{**event, "set": kept}] if kept else []
+        else:
+            reduced = _legacy([event])
+        if reduced and reduced != [event]:
+            self._post(reduced)
+        elif event["op"] == "node" and "kind" in fields:
+            self._missing.add(event["id"])
+        if index + 1 < len(batch):
+            self._post(batch[index + 1:])
 
     def connect(self, *, restart: bool = True) -> None:
         """Brings the canvas to the state of the known facts. A canvas without any gets the whole course."""
@@ -297,6 +334,7 @@ class Follower:
                         "description": f"A {self.reader.program} session and its agents"})
         snapshot = self.sink.snapshot() if hasattr(self.sink, "snapshot") else {"nodes": {}, "edges": {}, "messages": []}
         self.swarm = Swarm(self.pictures, phases=self.phases, tasks=self.tasks, question=self.question, about=self.about)
+        self._missing.clear()
         self._uploads.live = restart
         self._uploads.deferred.clear()  # resume rebuilds the difference from the server
         if snapshot["nodes"]:
@@ -521,14 +559,18 @@ class Follower:
             except WorkflowError:
                 log.warning("The canvas is behind. Trying again.")
                 self.connected = False
-            if idle_exit and age > idle_exit and not self.stopping and not (self.connected and self._uploads.pending):
-                if not complete:
-                    break
-                if self.connected:
-                    self.finish()
-                    break
             # A quiet session is looked at less often. A hook wakes it at once.
             interval = every if age < 30 else max(every, 3.0) if age < 600 else max(every, 10.0)
+            if idle_exit and age > idle_exit and not self.stopping:
+                if self.connected and self._uploads.pending:
+                    interval = min(interval, self._uploads.remaining())
+                elif not complete:
+                    break
+                elif self.connected:
+                    self.finish()
+                    break
+            else:
+                self._uploads.deadline = None
             self.wake.wait(self._uploads.delay(interval) if self.connected else interval)
             self.wake.clear()
 
@@ -543,6 +585,7 @@ class Follower:
                              key=lambda f: f["seen"] if "seen" in f else f["at"])
             if ordered != self.facts:
                 self.swarm = self.swarm.chronological(ordered)
+        self._uploads.live = False
         self.send(self.swarm.finish())
 
 

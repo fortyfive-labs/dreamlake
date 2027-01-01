@@ -13,7 +13,11 @@ When you [follow Claude Code or Codex](workflow.md#record-claude-code-or-codex),
 the recorder checks bundle pins before starting. If an approved picture
 temporarily fails to upload, the recorder retries in the background and
 attaches it when the upload succeeds. Oversized or unsupported pictures
-are skipped with a warning. The rest of the recording continues.
+are skipped with a warning. The recorder waits up to 30 seconds in total
+for pending uploads at shutdown.
+
+Large bursts of calls now send each program before the tool that names it.
+A rejected event no longer hides later calls in the session.
 
 ## 0.76.3 — Requests and stages
 

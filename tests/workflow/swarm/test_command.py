@@ -76,16 +76,17 @@ def test_result_path_is_not_a_command_or_a_directory(tmp_path):
 
 
 @pytest.mark.parametrize("socket", [False, True])
-def test_refusal_retries_mixed_batch_once_and_keeps_following(tmp_path, caplog, monkeypatch, socket):
+def test_refusal_isolates_unsupported_calls_and_keeps_following(tmp_path, caplog, monkeypatch, socket):
     sink = HttpSink("sample", remote="https://example.invalid", token="sample")
     sink.prepare({"workflow": "sample", "session": "live_12345678"})
     monkeypatch.setattr(sink, "open", sink.prepare)
     batches = []
 
     def receive(events):
+        for index, event in enumerate(events):
+            if event.get("id", "").startswith(("c-", "u-")) or "madeBy" in event.get("set", {}):
+                return {"type": "refused", "message": "Unknown kind", "index": index}
         batches.append(events)
-        if any(e.get("set", {}).get("kind") in ("tool", "udf") for e in events):
-            return {"type": "refused", "message": "Unknown kind"}
         return {"type": "ok", "seq": len(events)}
 
     def post(request):
@@ -104,7 +105,7 @@ def test_refusal_retries_mixed_batch_once_and_keeps_following(tmp_path, caplog, 
     recorder.finish()
     sink.close()
     assert caplog.text.count("Continuing without") == 1
-    accepted = [e for batch in batches[1:] for e in batch]
+    accepted = [e for batch in batches for e in batch]
     assert sum(e.get("set", {}).get("kind") == "request" for e in accepted) == 1
     assert accepted[-1]["status"] == "completed"
     assert any(e.get("id") == "p-result" for e in accepted)

@@ -638,11 +638,27 @@ class Swarm:
         for id in kept:
             if id not in edges:
                 events.append({"op": "remove", "id": id, "at": self.at})
-        for id, node in nodes.items():
+        # The server validates after each batch, including byte-limited cuts.
+        # Declare agents and programs before calls, and successful writers
+        # before outputs. Keep the order of unrelated declarations stable.
+        emitted: set[str] = set()
+
+        def declare(id: str) -> None:
+            if id in emitted:
+                return
+            emitted.add(id)
+            node = nodes[id]
+            for field in ("of", "agent", "runs", "madeBy"):
+                target = node.get(field)
+                if isinstance(target, str) and target in nodes:
+                    declare(target)
             old = self._sent_nodes.get(id)
             change = {k: v for k, v in node.items() if old is None or old.get(k) != v} | {k: None for k in old or () if k not in node}
             if change:
                 events.append({"op": "node", "id": id, "at": self.at, "set": change})
+
+        for id in nodes:
+            declare(id)
         for id, edge in edges.items():
             if kept.get(id) != edge:
                 events.append({"op": "edge", "id": id, "at": self.at, "set": {**edge, "at": self.at}})

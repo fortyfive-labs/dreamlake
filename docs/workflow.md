@@ -259,7 +259,9 @@ rate limits and server errors up to five times, waiting 1, 2, 4, 8 and
 following the session. Once the upload succeeds, it adds the picture to
 the existing call or output. An oversized or unsupported picture is
 omitted immediately. If all attempts fail, the recording continues
-without that picture.
+without that picture. At shutdown, all pending uploads share a single
+30-second wait. If the server rejects an event, the follower warns once,
+isolates the rejected details and keeps recording later calls.
 
 With `--calls`, both `follow` and `show` include each approved Codex
 picture once. Local paths and `file:///` or `file://localhost/` URLs

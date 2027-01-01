@@ -6,7 +6,7 @@ import logging
 import threading
 import time
 from collections.abc import Iterable
-from concurrent.futures import Future, ThreadPoolExecutor
+from concurrent.futures import Future
 from dataclasses import dataclass
 
 import httpx
@@ -16,6 +16,7 @@ from ..transport import MAX_IMAGE_BYTES, Event, HttpSink, ImageDelivery, Sink, U
 
 log = logging.getLogger("dreamlake.workflow.swarm")
 BACKOFF = (1, 2, 4, 8, 16)
+DRAIN_SECONDS = 30.0
 
 
 @dataclass
@@ -36,15 +37,49 @@ class FollowUploads(ImageDelivery):
         self.sent: set[str] = set()
         self.pending: dict[str, _Upload] = {}
         self.deferred: dict[tuple[str, str | int], tuple[set[str], Event]] = {}
-        self._pool = ThreadPoolExecutor(max_workers=2, thread_name_prefix="workflow-picture")
+        self.deadline: float | None = None
 
     def close(self) -> None:
-        self._pool.shutdown(wait=False, cancel_futures=True)
+        self.pending.clear()
+        self.deferred.clear()
+
+    def remaining(self) -> float:
+        if self.deadline is None:
+            self.deadline = time.monotonic() + DRAIN_SECONDS
+        return max(0, self.deadline - time.monotonic())
+
+    def drain(self) -> None:
+        """All final batches share one deadline, including one-shot recovery."""
+        while self.pending:
+            self.wake.wait(self.delay(self.remaining()))
+            self.wake.clear()
+            self.poll({})
+
+    def _start(self, sink: HttpSink, blob: Blob) -> Future[None]:
+        # Executor threads are joined at interpreter shutdown, even with
+        # shutdown(wait=False). A stuck HTTP request must not extend the deadline.
+        request: Future[None] = Future()
+        wake = self.wake
+
+        def post() -> None:
+            try:
+                sink.blob(blob, retry=False)
+            except Exception as error:
+                request.set_exception(error)
+            else:
+                request.set_result(None)
+            finally:
+                wake.set()
+
+        threading.Thread(target=post, daemon=True, name="workflow-picture").start()
+        return request
 
     def delay(self, interval: float) -> float:
         now = time.monotonic()
+        if sum(u.request is not None and not u.request.done() for u in self.pending.values()) >= 2:
+            return interval
         for upload in self.pending.values():
-            if upload.request is None and upload.due:
+            if upload.request is None:
                 interval = min(interval, max(0, upload.due - now))
         return interval
 
@@ -52,8 +87,7 @@ class FollowUploads(ImageDelivery):
         for ref, blob in blobs.items():
             if ref in self.sent or ref in self.failed or ref in self.pending:
                 continue
-            if not self.live or len(blob.data) > MAX_IMAGE_BYTES:
-                # One-shot recovery has no subsequent poll.
+            if len(blob.data) > MAX_IMAGE_BYTES or (not self.live and not isinstance(self.sink, HttpSink)):
                 self.upload(blob)
                 if ref not in self.failed:
                     self.sent.add(ref)
@@ -61,6 +95,12 @@ class FollowUploads(ImageDelivery):
                 self.pending[ref] = _Upload(blob)
         blobs.clear()
         now = time.monotonic()
+        if self.deadline is not None and now >= self.deadline and self.pending:
+            self.failed.update(self.pending)
+            self.pending.clear()
+            log.warning("Picture upload deadline reached. Finishing without pending pictures.")
+            return
+        active = sum(item.request is not None and not item.request.done() for item in self.pending.values())
         for ref, upload in list(self.pending.items()):
             if upload.due > now:
                 continue
@@ -68,8 +108,10 @@ class FollowUploads(ImageDelivery):
                 if isinstance(self.sink, HttpSink):
                     if upload.request is None:
                         # The normal HTTP retry loop sleeps. Schedule each attempt here instead.
-                        upload.request = self._pool.submit(self.sink.blob, upload.blob, retry=False)
-                        upload.request.add_done_callback(lambda _: self.wake.set())
+                        if active >= 2:
+                            continue
+                        upload.request = self._start(self.sink, upload.blob)
+                        active += 1
                     if not upload.request.done():
                         continue
                     upload.request.result()
