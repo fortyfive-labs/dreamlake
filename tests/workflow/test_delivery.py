@@ -49,3 +49,27 @@ def test_local_preview(tmp_path, monkeypatch, capsys):
     session = json.loads(output)[0]["id"]
     recover.main([*args, "show", session, "--namespace", "acme", "--dry-run"])
     assert json.loads(capsys.readouterr().out)["redactions"] > 0
+
+
+def test_replay_omits_failed_upload_from_nodes_and_frames(tmp_path, caplog):
+    from PIL import Image
+
+    class Reject(wf.MemorySink):
+        def blob(self, blob):
+            raise httpx.ConnectError("unavailable")
+
+    picture = Image.new("RGB", (40, 20))
+    with wf.Session("demo", wf.FileSink(tmp_path)) as session:
+        agent = session.agent("Check", input=picture)
+        agent.udf("render").finish(result=picture)
+        agent.image(picture)
+        live = agent.live("Progress")
+        live.push(picture)
+        live.push(picture, score=2)
+        agent.done()
+    wf.replay(tmp_path, sink := Reject(), speed=0)
+    assert "blob:" not in json.dumps(sink.log)
+    assert len(caplog.records) == 1
+    frame, = [e for e in sink.log if e["op"] == "frame"]
+    assert frame["values"] == {"score": 2}
+    assert sink.log[-1]["status"] == "completed"

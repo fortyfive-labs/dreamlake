@@ -76,16 +76,17 @@ def test_result_path_is_not_a_command_or_a_directory(tmp_path):
 
 
 @pytest.mark.parametrize("socket", [False, True])
-def test_refusal_retries_mixed_batch_once_and_keeps_following(tmp_path, caplog, monkeypatch, socket):
+def test_refusal_isolates_unsupported_calls_and_keeps_following(tmp_path, caplog, monkeypatch, socket):
     sink = HttpSink("sample", remote="https://example.invalid", token="sample")
     sink.prepare({"workflow": "sample", "session": "live_12345678"})
     monkeypatch.setattr(sink, "open", sink.prepare)
     batches = []
 
     def receive(events):
+        for index, event in enumerate(events):
+            if event.get("id", "").startswith(("c-", "u-")) or "madeBy" in event.get("set", {}):
+                return {"type": "refused", "message": "Unknown kind", "index": index}
         batches.append(events)
-        if any(e.get("set", {}).get("kind") in ("tool", "udf") for e in events):
-            return {"type": "refused", "message": "Unknown kind"}
         return {"type": "ok", "seq": len(events)}
 
     def post(request):
@@ -104,7 +105,7 @@ def test_refusal_retries_mixed_batch_once_and_keeps_following(tmp_path, caplog, 
     recorder.finish()
     sink.close()
     assert caplog.text.count("Continuing without") == 1
-    accepted = [e for batch in batches[1:] for e in batch]
+    accepted = [e for batch in batches for e in batch]
     assert sum(e.get("set", {}).get("kind") == "request" for e in accepted) == 1
     assert accepted[-1]["status"] == "completed"
     assert any(e.get("id") == "p-result" for e in accepted)
@@ -162,3 +163,36 @@ def test_nested_program_result(tmp_path):
     f.step()
     udf, = [node for node in f.swarm._sent_nodes.values() if node["kind"] == "udf"]
     assert udf["data"] == {"small finished": 4, "small trials": 5}
+
+
+def test_bad_pin_fails_during_config_with_reason(tmp_path, capsys):
+    config = tmp_path / "programs.json"
+    program = {"name": "sizes", "pattern": "sizes.py", "method": "render", "bundle": "lab/vision"}
+    for version in ["latest", "1.0.0", 7]:
+        config.write_text(json.dumps({"udfs": [{**program, "version": version}]}))
+        with pytest.raises(ValueError, match="invalid version"):
+            cli.config(config)
+        with pytest.raises(SystemExit) as error:
+            cli.main(["show", str(CLAUDE), "--dry-run", "--calls", "--config", str(config)])
+        assert error.value.code == 2
+        assert "udfs[0]: invalid version" in capsys.readouterr().err
+    program["bundle"] = "your-team/tabletop@v1.0.0#pick-block:mjlab"
+    config.write_text(json.dumps({"udfs": [program]}))
+    assert cli.config(config)["udfs"][0]["method"] == "render"
+
+
+def test_follow_omits_failed_result_when_a_later_batch_reuses_it(tmp_path, caplog):
+    from PIL import Image
+    from dreamlake.workflow.images import encode
+
+    class Reject(MemorySink):
+        def blob(self, blob):
+            raise WorkflowError("upload unavailable")
+
+    follower = Follower(CodexReader, transcript(tmp_path), sink := Reject(), store=None, workflow="sizes", calls=True)
+    blob = encode(Image.new("RGB", (4, 4)))
+    follower.pictures.blobs[blob.ref] = blob
+    follower.send([dict(op="node", id="u", at=1, set=dict(kind="udf", status="working"))])
+    follower.send([dict(op="node", id="u", at=2, set=dict(status="done", result=blob.image()))])
+    assert sink.log[-1]["set"] == {"status": "done"}
+    assert len(caplog.records) == 1
