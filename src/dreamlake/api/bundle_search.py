@@ -8,8 +8,11 @@ from __future__ import annotations
 import math
 import re
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Any, Iterator
+from typing import TYPE_CHECKING, Any, Iterable, Iterator
 from urllib.parse import quote, urlsplit
+
+from . import bundle_visibility
+from .bundle_visibility import BundleAccess, EntryFiles
 
 if TYPE_CHECKING:
     from ._client import DreamLakeClient
@@ -253,7 +256,7 @@ class AssetSearchPage:
 
 
 class Bundles:
-    """Bundle reads under the caller's current access."""
+    """Bundle search, and who can open a bundle, under the caller's current access."""
 
     def __init__(self, client: DreamLakeClient):
         self.client = client
@@ -325,6 +328,40 @@ class Bundles:
             if cursor in seen or not page.hits:
                 raise BundleSearchError("invalid_bundle_search_cursor", 502)
             seen.add(cursor)
+
+    def visibility(self, namespace: str, bundle: str) -> BundleAccess:
+        """Who can open the bundle and each entry of its latest version."""
+        return bundle_visibility.read(self.client, namespace, bundle)
+
+    def entry_files(self, namespace: str, bundle: str, entries: Iterable[str] | None = None) -> EntryFiles:
+        """The files that others get when you open these entries. Changes nothing.
+
+        ``files`` are in the latest version and ``older_files`` only in older ones,
+        which open too. Without ``entries``, it covers every entry that is still
+        private and lists files.
+        """
+        return bundle_visibility.entry_files(self.client, namespace, bundle, entries)
+
+    def set_visibility(self, namespace: str, bundle: str, visibility: str) -> BundleAccess:
+        """Make the bundle ``"public"``, ``"unlisted"`` or ``"private"``.
+
+        Opening a bundle opens everything in it, in every version.
+        """
+        return bundle_visibility.set_bundle(self.client, namespace, bundle, visibility)
+
+    def set_entry_visibility(self, namespace: str, bundle: str, entries: dict[str, str | None]) -> BundleAccess:
+        """Open single entries further than the bundle, such as ``{"pile-1": "public"}``.
+
+        The more open of the two settings applies, so an entry cannot be hidden
+        in an open bundle. The bundle's own value, or ``None``, removes an
+        entry's setting; entries you do not name keep theirs. Settings apply to
+        every version. An open entry gives out every file in its ``uses`` list,
+        also files that other entries use. ``entry_files`` names them first.
+
+        Large settings are sent in parts of 500. After an error, ``changed`` of
+        ``BundleVisibilityError`` names the entries already saved.
+        """
+        return bundle_visibility.set_entries(self.client, namespace, bundle, entries)
 
     @staticmethod
     def _page(raw: Any, namespace: str, bundle: str, version: int | None) -> AssetSearchPage:

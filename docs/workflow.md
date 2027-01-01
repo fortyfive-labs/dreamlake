@@ -289,6 +289,9 @@ to follow the run from a terminal.
 
 ## Ask a person to review an output
 
+Added in 0.80.0. Use a server with output review support. Older servers report
+“This server does not support reviews yet” and keep the original output.
+
 ```python
 out = agent.image(picture)
 while True:

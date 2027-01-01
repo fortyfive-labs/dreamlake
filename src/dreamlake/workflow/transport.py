@@ -46,6 +46,13 @@ class BatchRefused(WorkflowError):
         super().__init__(message)
         self.index = index
 
+    @classmethod
+    def from_reply(cls, reply: Any, detail: str) -> BatchRefused:
+        refusal = reply if isinstance(reply, dict) else {}
+        if refusal.get("message") in ("set.question is not a known field", "set.review is not a known field"):
+            return cls("This server does not support reviews yet", refusal.get("index"))
+        return cls(f"DreamLake refused an update ({detail})", refusal.get("index"))
+
 
 class Sink(Protocol):
     url: str | None
@@ -148,8 +155,7 @@ class HttpSink:
                         refusal = reply.json()
                     except ValueError:
                         refusal = {}
-                    index = refusal.get("index") if isinstance(refusal, dict) else None
-                    raise BatchRefused(f"DreamLake refused an update (422: {reply.text[:300]})", index)
+                    raise BatchRefused.from_reply(refusal, f"422: {reply.text[:300]}")
                 problem = f"{reply.status_code}: {reply.text[:300]}"
                 again = reply.status_code in self.RETRY
                 if path == "/blobs" and not again and reply.status_code < 500:
@@ -251,7 +257,7 @@ class HttpSink:
         if reply is None:
             reply = self._post(f"/{self.session}/events", json={"ref": ref, "events": events}).json()
         elif reply["type"] == "refused":
-            raise BatchRefused(f"DreamLake refused an update ({reply['message']})", reply.get("index"))
+            raise BatchRefused.from_reply(reply, reply["message"])
         if self._news and (last := reply.get("seq")):  # a program does not get its own events, but a person may type in its texts
             self._news({"type": "events", "events": [{**e, "seq": last - len(events) + i} for i, e in enumerate(events, 1)]})
 

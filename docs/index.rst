@@ -54,6 +54,7 @@ line run ``curl -fsSL https://dl.dreamlake.ai/install.sh | bash``. To log in, se
    memos
    links
    asset-search
+   bundle-visibility
    notes-diffs
    note-archive
    release-notes

@@ -36,7 +36,8 @@ def test_failed_upload_never_requests_review():
     assert not any("review" in e.get("set", {}) for e in sink.log)
 
 
-def test_timeout_resume_and_unsupported_server(monkeypatch):
+@pytest.mark.parametrize("field", ["question", "review"])
+def test_timeout_resume_and_unsupported_server(monkeypatch, field):
     output = {"kind": "output", "question": "Keep?", "review": {"status": "waiting"}}
     writes = []
     def respond(request):
@@ -44,7 +45,7 @@ def test_timeout_resume_and_unsupported_server(monkeypatch):
             return httpx.Response(200, json={"nodes": {node.id: output}})
         events = json.loads(request.content).get("events", [])
         if any(e.get("set", {}).get("question") == "Old?" for e in events):
-            return httpx.Response(422, json={"message": "set.review is not a known field"})
+            return httpx.Response(422, json={"message": f"set.{field} is not a known field"})
         writes.extend(events)
         return httpx.Response(200, json={"seq": len(writes)})
 
@@ -55,7 +56,7 @@ def test_timeout_resume_and_unsupported_server(monkeypatch):
     with wf.session("demo", sink=sink) as run:
         agent = run.agent("Render")
         node = agent.output("data", data={"score": 3})
-        with pytest.raises(wf.WorkflowError, match="not a known field"):
+        with pytest.raises(wf.WorkflowError, match="^This server does not support reviews yet$"):
             agent.review(node, question="Old?")
         pending = agent.review(node, question="Keep?", timeout=0)
         assert pending.status == "waiting"
@@ -63,6 +64,22 @@ def test_timeout_resume_and_unsupported_server(monkeypatch):
         assert pending.wait().comment == "Crop"
         assert run.review(node.id).answer == {"at": 4}
         run.flush()
+
+
+def test_old_server_socket_refusal_preserves_index(monkeypatch):
+    from dreamlake.workflow.transport import BatchRefused
+
+    sink = wf.HttpSink("team", remote="https://example.invalid", token="fixture")
+    monkeypatch.setattr(sink, "_send", lambda ref, events: {
+        "type": "refused", "index": 1, "message": "set.question is not a known field",
+    })
+    try:
+        with pytest.raises(BatchRefused, match="^This server does not support reviews yet$") as error:
+            sink.events([{"op": "node", "id": "out", "set": {"kind": "output"}},
+                         {"op": "node", "id": "out", "set": {"question": "Keep?", "review": {"status": "waiting"}}}])
+        assert error.value.index == 1
+    finally:
+        sink.close()
 
 
 def test_server_decision_is_not_a_second_program_question():
