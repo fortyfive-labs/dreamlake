@@ -16,6 +16,9 @@ attaches it when the upload succeeds. Oversized or unsupported pictures
 are skipped with a warning. The recorder waits up to 30 seconds in total
 for pending uploads at shutdown.
 
+Recording a picture larger than 1280 pixels no longer shrinks the
+picture in your program.
+
 Large bursts of calls now send each program before the tool that names it.
 A rejected event no longer hides later calls in the session.
 

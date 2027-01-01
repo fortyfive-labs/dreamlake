@@ -549,3 +549,14 @@ def test_one_failed_picture_does_not_affect_another(caplog):
     assert second["result"]["src"] in sink.blobs
     assert nodes[0]["images"] == [second["result"]]
     assert len(caplog.records) == 1
+
+
+def test_recording_a_large_picture_leaves_the_callers_picture_unchanged():
+    from PIL import Image
+
+    from dreamlake.workflow.images import encode
+
+    picture = Image.new("RGB", (1600, 1200), "red")
+    blob = encode(picture)
+    assert (blob.width, blob.height) == (1280, 960)
+    assert picture.size == (1600, 1200)

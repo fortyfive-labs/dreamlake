@@ -113,7 +113,9 @@ def to_pil(source: Any) -> Image.Image:
 
 def encode(source: Any) -> Blob:
     im = to_pil(source)
-    im.thumbnail((MAX_SIDE, MAX_SIDE)) if max(im.size) > MAX_SIDE else None
+    if max(im.size) > MAX_SIDE:
+        im = im.copy()  # thumbnail works in place, and the picture can belong to the caller
+        im.thumbnail((MAX_SIDE, MAX_SIDE))
     out = io.BytesIO()
     if im.mode in ("RGBA", "LA", "P"):
         im.convert("RGBA").save(out, "PNG", optimize=True)
