@@ -466,6 +466,7 @@ class Agent(Node):
         review = Review(self.session, node.id)
         if node.id in self.session._submitted:
             raise ValueError("Output already submitted")
+        self.session._check_paths(submission=node.id)
         self.session._submitted.add(node.id)
         try:
             review._write({"question": question, "review": {"status": "waiting"}})
@@ -498,6 +499,7 @@ class Agent(Node):
     def spawn(self, name: str, *, intent: str | None = None, input: Any = None, inherits: bool = False,
               **fields: Any) -> Agent:
         """Start a child agent. `inherits` says that it also takes over this agent's context."""
+        self.session._check_stage(fields.get("stage_of"), [self])
         child = self.session.agent(name, intent=intent, input=input, **fields)
         self.session.connect(self, child, "inherits" if inherits else "spawned")
         return child
@@ -659,14 +661,15 @@ class Session:
         self.workflow = workflow
         self.id = id or "live_" + secrets.token_hex(8)
         self.sink = sink
-        self._lock = threading.Lock()
+        self._lock = threading.RLock()
         self._count = 0
         self._agents: list[Agent] = []
         self._links: list[dict[str, str]] = []
         self._blobs: set[str] = set()
         self._closed = threading.Event()
         self._submitted: set[str] = set()
-        self._edges: dict[str, tuple[str, str]] = {}
+        self._edges: dict[str, tuple[str, str, str]] = {}
+        self._stages: dict[str, str] = {}
         self._outputs: dict[str, set[str]] = {}
         self._things: dict[str, Node] = {}
         self._people = People(self)
@@ -707,6 +710,54 @@ class Session:
         if any(key in self._submitted for key in ids):
             raise ValueError("Cannot change a submitted output or its existing connections. Create a new output for the next version")
 
+    def _check_stage(self, stage: str | None, sources: list[Any]) -> None:
+        # A new agent has no outgoing wires, unless it shares a block with
+        # another stage. Check the entire input list before creating anything.
+        if isinstance(stage, str) and stage and self._submitted:
+            self._check_paths(extra=[(src.id, "", "input") for src in sources if isinstance(src, Node)],
+                              stage=("", stage))
+
+    def _check_paths(self, *, extra: Sequence[tuple[str, str, str]] = (),
+                     stage: tuple[str, str | None] | None = None, submission: str | None = None) -> None:
+        with self._lock:
+            outputs = self._submitted.copy()
+            if submission:
+                outputs.add(submission)
+            if not outputs:
+                return
+            stages = self._stages.copy()
+            if stage:
+                key, name = stage
+                if name:
+                    stages[key] = name.strip()
+                else:
+                    stages.pop(key, None)
+            wires = [*self._edges.values(), *extra]
+        # Review arrows are reversed for layout. Check the logical graph
+        # and the drawn graph, collapsing stages into their common block.
+        for visual in (False, True):
+            if visual and not any(rel == "reviews" for _, _, rel in wires):
+                break
+            graph: dict[str, set[str]] = {}
+            for source, target, rel in wires:
+                if rel == "reviews" and source in outputs:
+                    raise ValueError("A submitted output cannot start a reviews connection")
+                if visual and rel == "reviews":
+                    source, target = target, source
+                a = "stage:" + stages[source] if source in stages else source
+                b = "stage:" + stages[target] if target in stages else target
+                graph.setdefault(a, set()).add(b)
+            for output in outputs:
+                todo = list(graph.get(output, ()))
+                seen: set[str] = set()
+                while todo:
+                    node = todo.pop()
+                    if node == output:
+                        raise ValueError("A connection cannot loop back through a submitted output")
+                    if node not in seen:
+                        seen.add(node)
+                        todo.extend(graph.get(node, ()))
+
     def _emit(self, op: str, **fields: Any) -> None:
         if self._closed.is_set():
             raise WorkflowError("this session is closed")
@@ -718,22 +769,34 @@ class Session:
                 self._check_mutable(key)
             if op == "message":
                 self._check_mutable(fields["from"], fields["to"])
+            opening = op == "node" and key in self._outputs and fields["set"].get("review") == {"status": "waiting"}
+            stage = (key, fields["set"]["stageOf"]) if op == "node" and "stageOf" in fields["set"] else None
+            if opening or stage:
+                self._check_paths(stage=stage, submission=key if opening else None)
             if op == "edge":
                 if key in self._edges:
-                    self._check_mutable(*self._edges[key])
+                    self._check_mutable(*self._edges[key][:2])
                 elif "to" in fields["set"]:
                     self._check_mutable(fields["set"]["to"])
+                    wire = (fields["set"]["from"], fields["set"]["to"], fields["set"]["rel"])
+                    self._check_paths(extra=[wire])
                 else:
                     raise ValueError("This connection was removed")
             if op == "remove":
-                gone = [edge for edge, pair in self._edges.items() if key == edge or key in pair]
+                gone = [edge for edge, pair in self._edges.items() if key == edge or key in pair[:2]]
                 for edge in gone:
-                    self._check_mutable(*self._edges[edge])
+                    source, target, _ = self._edges[edge]
+                    if key != target or not isinstance(self._things.get(key), Agent):
+                        self._check_mutable(source, target)
             self._outbox.put({"op": op, "at": _now(), **fields})
-            if op == "node" and key in self._outputs and fields["set"].get("review") == {"status": "waiting"}:
+            if opening:
                 self._submitted.add(key)
             if op == "edge" and key not in self._edges:
-                self._edges[key] = (fields["set"]["from"], fields["set"]["to"])
+                self._edges[key] = wire
+            if stage and stage[1]:
+                self._stages[key] = stage[1].strip()
+            elif stage or op == "remove":
+                self._stages.pop(key, None)
             if op == "remove":
                 for edge in gone:
                     del self._edges[edge]
@@ -867,6 +930,7 @@ class Session:
         for source in sources:
             if isinstance(source, Node):
                 self._check_source(source)
+        self._check_stage(stage_of, sources)
         images = [self._image(i) for i in sources if not isinstance(i, Node)]
         given = {k: v for k, v in (("text", text and _text(text)), ("images", images)) if v}
         fields = {"intent": intent and _text(intent), "input": given or None, "model": model, "phase": phase,
@@ -893,11 +957,18 @@ class Session:
         self._check_source(source)
         self._check_source(target)
         self._check_mutable(target.id)
-        edge = Edge(self, self._id("edge"))
         extra = {k: v for k, v in (("label", label), ("cable", cable), ("state", state)) if v}
-        self._emit("edge", id=edge.id, set={
-            "from": source.id, "to": target.id, "rel": relation, "at": _now(), **extra})
-        return edge
+        with self._lock:
+            # Reserve the ID only after the entire connection has passed validation.
+            previous = self._count
+            try:
+                edge = Edge(self, self._id("edge"))
+                self._emit("edge", id=edge.id, set={
+                    "from": source.id, "to": target.id, "rel": relation, "at": _now(), **extra})
+            except ValueError:
+                self._count = previous
+                raise
+            return edge
 
     def _beat(self) -> None:
         while not self._closed.wait(BEAT):

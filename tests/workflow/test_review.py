@@ -157,7 +157,7 @@ def test_review_edges_are_directional_and_refusals_are_atomic():
         before = list(run.sink.log)
         ids = set(run._things)
         for attempt in [
-            agent.remove, consumer.remove, wire.remove, downstream.remove, lambda: wire.state("ok"),
+            agent.remove, wire.remove, downstream.remove, lambda: wire.state("ok"),
             lambda: downstream.state("ok"), lambda: run.connect(consumer, out),
             lambda: out.link("url", "https://example.invalid"), lambda: out.push(np.zeros((8, 8, 3), dtype=np.uint8)),
             lambda: agent.space(into=out, cameras=[{"image": np.zeros((8, 8, 3), dtype=np.uint8)}]),
@@ -170,6 +170,8 @@ def test_review_edges_are_directional_and_refusals_are_atomic():
         assert run.sink.log == before
         assert set(run._things) == ids and run._agents == [agent, consumer]
         assert not out._links and out._frame == -1 and not run.sink.blobs
+        reader = run.agent("Disposable", input=out)
+        reader.remove()
         review.withdraw()
         inline = consumer.data({}, sources=[out], question="Keep?", review={"status": "waiting"})
         with pytest.raises(ValueError, match="submitted"):
@@ -178,6 +180,35 @@ def test_review_edges_are_directional_and_refusals_are_atomic():
         run.flush()
         assert any(e["op"] == "edge" and e["set"]["from"] == out.id and e["set"]["to"] == conclusion.id
                    for e in run.sink.log)
+
+
+def test_no_review_returns_or_partial_stages():
+    with wf.session("demo", sink=wf.MemorySink()) as run:
+        maker = run.agent("Maker", stage_of="Build")
+        sibling = run.agent("Sibling", stage_of="Build")
+        out = maker.data({"version": 1})
+        maker.review(out, question="Keep?", wait=False)
+        reader = run.agent("Reader", input=out)
+        later = run.agent("Later", input=reader)
+        run.flush()
+        before = list(run.sink.log)
+        ids = set(run._things)
+        counter = run._count
+        for attempt in [
+            lambda: run.connect(out, reader, "reviews"), lambda: run.connect(out, maker),
+            lambda: run.connect(out, sibling), lambda: run.connect(later, maker),
+            lambda: run.connect(maker, later, "reviews"), lambda: later.update(stageOf="Build"),
+            lambda: run.agent("Bad", stage_of="Build", input=[sibling, out]),
+            lambda: later.spawn("Bad", stage_of="Build"),
+        ]:
+            with pytest.raises(ValueError, match="submitted"):
+                attempt()
+        run.flush()
+        assert run.sink.log == before
+        assert set(run._things) == ids and run._agents == [maker, sibling, reader, later]
+        assert run._count == counter
+        reader.remove()
+        assert not any(reader.id in wire[:2] for wire in run._edges.values())
 
 
 def test_review_revision_to_publication_on_local_server():
@@ -196,9 +227,19 @@ def test_review_revision_to_publication_on_local_server():
         url = f"{remote}/namespaces/{ns}/workflows/{name}/live/{session}"
 
         def decide(review, verb, text=""):
-            browser.post(url + "/events", json={"events": [
-                {"op": "act", "verb": verb, "node": review.node, "text": text, "at": 1, "id": uuid.uuid4().hex}
-            ]}).raise_for_status()
+            from websockets.sync.client import connect
+
+            ticket = browser.post(url + "/socket/ticket").raise_for_status().json()["ticket"]
+            with connect(url.replace("http://", "ws://") + "/socket") as canvas:
+                canvas.send(json.dumps({"type": "hello", "as": "canvas", "ticket": ticket}))
+                canvas.send(json.dumps({"type": "events", "ref": uuid.uuid4().hex, "events": [
+                    {"op": "act", "verb": verb, "node": review.node, "text": text, "at": 1, "id": uuid.uuid4().hex}
+                ]}))
+                while True:
+                    reply = json.loads(canvas.recv(timeout=5))
+                    if reply["type"] in ("ok", "refused"):
+                        assert reply["type"] == "ok"
+                        break
             return review.wait(timeout=5)
 
         with wf.session(name, id=session, sink=sink) as run:
@@ -210,6 +251,9 @@ def test_review_revision_to_publication_on_local_server():
             approved = decide(maker.review(revised, question="Keep?", wait=False), "approve")
             assert approved.status == "approved"
             maker.done()
+            with pytest.raises(ValueError, match="submitted"):
+                run.connect(revised, maker)
+            run.agent("Disposable", input=revised).remove()
             publisher = run.agent("Publish", input=revised)
             with pytest.raises(ValueError, match="submitted"):
                 maker.remove()

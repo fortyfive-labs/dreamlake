@@ -318,7 +318,9 @@ with `wait=False` only. A live answer requires a canvas with output review contr
 Unlimited waits print the run address once to stderr. Review waiters use the
 session connection and a shared snapshot fallback. Temporary read failures
 back off and retry until the timeout. Sign in again on 401, check access on
-403, and verify the session on 404. Only a browser login can answer.
-Finish the output and incoming connections before submitting it. New outgoing
-connections can use it in any review state. Editing existing connections or
-removing a connected agent raises `ValueError` locally and preserves other work.
+403, and verify the session on 404. Only a browser writer on the canvas
+socket can answer or remove a submission.
+New outgoing connections are allowed in any state except `reviews` and loops
+back through the submitted output. This includes paths through other agents
+and stages of its maker. You can remove a downstream agent. Editing a protected
+connection or removing the maker fails locally without dropping other work.
