@@ -1,5 +1,17 @@
 # Release notes
 
+## 0.78.0 — Readers of a page's private bundles
+
+A page can list entries of private bundles. Sharing the page does not
+share those bundles. You can now
+[choose who may read them](api/artifacts.md#let-readers-use-private-bundles):
+
+- `client.artifacts.grant_bundle_access` lets one person or team read
+  them through that page only. Name bundles and entries to open fewer files.
+- `client.artifacts.bundle_access` lists the bundles and who can read them.
+- `client.artifacts.revoke_bundle_access` ends one grant. Links already
+  given out work for up to 15 minutes.
+
 ## 0.77.0 — Bundle methods and result pictures
 
 [Record a function call](workflow.md#record-a-function-result) with
