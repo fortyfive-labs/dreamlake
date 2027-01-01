@@ -365,8 +365,11 @@ class Follower:
             self._restore_paths = False
         candidates = (f for (agent, path), (at, report) in self._paths.items()
                       for f in self._images(agent, path, at, report))
-        known = {(f["image"]["src"], bool(f.get("report"))) for f in self.facts if f["t"] == "approved"}
-        return [f for f in candidates if (f["image"]["src"], bool(f.get("report"))) not in known]
+        # Two helpers may have reported different paths to the same bytes.
+        # Earlier facts already use public agent IDs, candidates still use local IDs.
+        known = {(f["image"]["src"], f["agent"], bool(f.get("report"))) for f in self.facts if f["t"] == "approved"}
+        return [f for f in candidates if (f["image"]["src"], f["agent"] if self.reader.raw else actor(f["agent"]),
+                                          bool(f.get("report"))) not in known]
 
     def _images(self, agent: str, path: str, at: int, report: bool) -> Iterator[dict[str, Any]]:
         if not self.pictures._listed():

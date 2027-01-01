@@ -1,13 +1,16 @@
 """Synthetic transcripts only. The recorder stores the redacted request, never injected context."""
 
 import json
+import random
 
 import pytest
 
 from dreamlake.workflow.swarm.claude import ClaudeReader
 from dreamlake.workflow.swarm.codex import CodexReader
+from dreamlake.workflow.swarm.follow import Follower, Store
 from dreamlake.workflow.swarm.graph import Swarm
 from dreamlake.workflow.swarm.redact import Redactor
+from dreamlake.workflow.transport import MemorySink
 
 QUESTION = "Which route is shorter?"
 ASK = '# Compare the routes\n\nRead **CLAUDE.md** and AGENTS.md. Keep "both paths".\n\n\n    print(42)\n\n' + '- Take a turn.\n' * 320
@@ -150,3 +153,75 @@ def test_two_messages_in_one_turn(tmp_path, program, script, repeat):
     for fact in program(path, Redactor(), calls=True).read():
         swarm.apply(fact)
     assert [n["text"] for n in swarm._draw()[0].values() if n["kind"] == "request"] == expected
+
+
+@pytest.mark.parametrize("program", [CodexReader, ClaudeReader])
+@pytest.mark.parametrize("mode", ["lines", "cuts", "restarts"])
+@pytest.mark.parametrize("count", [0, 1, 4])
+def test_request_stage_edges(tmp_path, program, mode, count):
+    path = transcript(tmp_path, program, False, [[f"Review panel {i}"] for i in range(11)])
+    data = path.read_bytes()
+    cuts = [i + 1 for i, c in enumerate(data) if c == 10]
+    if mode != "lines":
+        cuts = sorted({cuts[0], len(data), *random.Random(57).sample(range(cuts[0], len(data)), 15)})
+    base = 1767225600000
+    phases = [{"at": base + i * 1000, "phase": name}
+              for i, name in [(2, "Plan"), (4, "Draw"), (6, "Review"), (9, "Save")]][:count]
+    sink = MemorySink()
+    follower = None
+    for end in cuts:
+        path.write_bytes(data[:end])
+        if not follower or mode == "restarts":
+            if follower:
+                snapshot = {"nodes": follower.swarm._sent_nodes, "edges": follower.swarm._sent_edges, "messages": []}
+                sink.snapshot = lambda current=snapshot: current
+            follower = Follower(program, path, sink, store=Store(tmp_path / "state", 1), workflow="test",
+                                raw=False, calls=True, phases=phases)
+        follower.step()
+    follower.finish()
+    nodes, edges = follower.swarm._draw()
+    requests = [k for k, n in nodes.items() if n["kind"] == "request"]
+    assert len(requests) == 11 and all("phase" not in nodes[k] for k in requests)
+    links = [(e["from"], e["to"]) for e in edges.values() if e["rel"] == "input"]
+    if not phases:
+        assert links == [(requests[-1], "main")]
+        assert len([e for e in edges.values() if e["rel"] == "depends"]) == 10
+        return
+    expected = []
+    for key in requests:
+        at = nodes[key]["start"]
+        index = sum(p["at"] <= at for p in phases[1:])
+        expected.append((key, f"main-{index}" if index else "main"))
+    assert sorted(links) == sorted(expected)
+    emitted = [e for e in sink.log if e["op"] == "edge" and e["set"]["rel"] == "input"]
+    assert sorted((e["set"]["from"], e["set"]["to"]) for e in emitted) == sorted(expected)
+    assert not {e["id"] for e in emitted} & {e["id"] for e in sink.log if e["op"] == "remove"}
+
+
+@pytest.mark.parametrize("boundary", [
+    {"t": "turn", "state": "end", "sdk": True},
+    {"t": "stop", "agent": "main", "status": "stopped", "text": "Interrupted"},
+    {"t": "quiet", "agent": "main"},
+])
+def test_turn_boundary_does_not_advance_stage(boundary):
+    delay = 900_000 if boundary["t"] == "quiet" else 0
+    phases = [(0, "Plan"), (5000 + delay, "Draw")]
+    graph = Swarm(phases=phases)
+    facts = []
+    for i, at in enumerate([100, 1000 + delay, 2000 + delay, 6000 + delay]):
+        request = {"t": "person", "id": str(i), "who": "User", "place": "typed", "at": at, "text": "Plan.", "sdk": True}
+        graph.apply(request)
+        edges = [e["set"] for e in graph.flush() if e["op"] == "edge" and e["set"]["rel"] == "input"]
+        assert [(e["from"], e["to"]) for e in edges] == [(f"r-{i}", "main" if i < 3 else "main-1")]
+        end = dict(boundary, at=at + 10)
+        graph.apply(end)
+        graph.flush()
+        facts.extend([request, end])
+        if i == 0 and delay:
+            snapshot = {"nodes": graph._sent_nodes, "edges": graph._sent_edges, "messages": []}
+            graph = Swarm(phases=phases)
+            for fact in facts:
+                graph.apply(fact)
+            graph.resume(snapshot)
+    graph.finish()
+    assert [e["to"] for e in graph._sent_edges.values() if e["rel"] == "input"] == ["main"] * 3 + ["main-1"]

@@ -122,7 +122,7 @@ def files():
 
 
 def inventory(state, only=None):
-    cache = state / "index-v10.json" if state else None
+    cache = state / "index-v11.json" if state else None
     old, new = {}, {}
     if cache and cache.exists():
         try:
