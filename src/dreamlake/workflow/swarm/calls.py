@@ -160,11 +160,39 @@ def result_data(redact: Redactor, data: Mapping[str, Any]) -> Fact:
     return table
 
 
+def bundle_fields(redact: Redactor, bundle: str | None = None, version: str | None = None,
+                  method: str | None = None) -> dict[str, str]:
+    """Use a resolved bundle ref when supplied. An entry is not a method."""
+    if bundle is None and version is None and method is None:
+        return {}
+    if isinstance(bundle, str) and "@" in bundle:
+        bundle, pin = bundle.split("@", 1)
+        match = re.fullmatch(r"([^#]+)(?:#[a-z0-9][a-z0-9._-]*)?", pin)
+        if not match or (version is not None and version != match[1]):
+            raise ValueError("expected a single pinned bundle version")
+        version = match[1]
+    fields = {"bundle": bundle, "version": version, "method": method}
+    patterns = {"bundle": r"[a-z0-9][a-z0-9-]*/[a-z0-9][a-z0-9._-]*",
+                "version": r"(?:[1-9]\d*|\d+\.\d+\.\d+(?:-[\w.-]+)?(?:\+[\w.-]+)?)",
+                "method": r"[A-Za-z_][\w.-]*"}
+    pin_fields: dict[str, str] = {}
+    for key, value in fields.items():
+        if not isinstance(value, str) or len(value) > 4000 or not re.fullmatch(patterns[key], value, re.ASCII):
+            raise ValueError(f"invalid {key}, supply bundle, exact version and method together")
+        if clean(redact, value) != value:
+            raise ValueError(f"cannot record redacted {key}")
+        pin_fields[key] = value
+    return pin_fields
+
+
 class Calls:
     def __init__(self, redact: Redactor, state: Fact, udfs: list[Fact]) -> None:
         self.redact = redact
         self.pending = state.setdefault("pending", {})
-        self.udfs = [(re.compile(u["pattern"]), u) for u in udfs]
+        self.udfs = [
+            (re.compile(u["pattern"]), u, bundle_fields(redact, u.get("bundle"), u.get("version"), u.get("method")))
+            for u in udfs
+        ]
 
     def begin(self, agent: str, id: str, at: int, tool: str, title: str, args: Fact,
               body: str = "", name: str = "", *, key: str = "") -> Fact:
@@ -183,14 +211,14 @@ class Calls:
         if body:
             fact["input"] = safe(body)
         if tool == "command":
-            for index, (pattern, udf) in enumerate(self.udfs):
+            for index, (pattern, udf, pin) in enumerate(self.udfs):
                 match = pattern.search(body)
                 if match:
                     fact["runs"] = "u-" + key
                     fact["udf"] = {k: safe(udf[k]) for k in ("name", "text", "source", "about") if udf.get(k)}
                     fact["title"] = line(f"Runs {fact['udf']['name']}", 80)
                     params = parameters(self.redact, match.groupdict())
-                    fact["udf"].update(args=params, index=index)
+                    fact["udf"].update(args=params, index=index, **pin)
                     fact["args"].update(params)
                     break
         self.pending[key] = fact

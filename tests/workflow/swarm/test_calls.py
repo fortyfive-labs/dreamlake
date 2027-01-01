@@ -346,3 +346,26 @@ def test_titles_requests_and_messages_even_without_calls(tmp_path):
     assert any(e.get("set", {}).get("text") == "Run --key [secret]" for e in sink.log)
     assert any(e.get("text") == "Use --key [secret]" for e in sink.log)
     assert "Fruit" not in json.dumps([follower.facts, follower.reader.saved(), sink.log])
+
+
+def test_matched_bundle_call_uses_only_approved_picture(tmp_path):
+    from PIL import Image
+    from dreamlake.workflow.swarm.follow import allow
+
+    listing = tmp_path / "approved"
+    command = dict(CMD, command=["python -c \"fig.savefig('rules.png')\""], exit_code=0)
+    f, tools, _ = record(tmp_path, [("item_completed", command)], calls=True, pictures=listing, udfs=[
+        {"name": "Plot", "pattern": "savefig", "bundle": "lab/vision@7", "method": "render"}])
+    run = tools[0]["runs"]
+    node = f.swarm._sent_nodes[run]
+    assert (node["bundle"], node["version"], node["method"]) == ("lab/vision", "7", "render")
+    assert "result" not in node
+    path = tmp_path / "rules.png"
+    Image.new("RGB", (5, 6)).save(path)
+    assert not f.pictures(str(path))
+    allow([str(path)], listing)
+    picture, = f.pictures(str(path))
+    f.swarm.apply(dict(t="approved", at=f.swarm.at, agent="main", image=picture))
+    nodes, _ = f.swarm._draw()
+    assert nodes[run]["result"] == picture
+    assert picture["src"] in f.pictures.blobs

@@ -751,6 +751,7 @@ class Swarm:
                 nodes[run] = {k: call[k] for k in ("start", "end", "phase", "status") if k in call}
                 nodes[run].update(kind="udf", title=udf["name"], text=udf.get("text"), source=udf.get("source"),
                                   args=udf.get("args"), data=udf.get("data"), about=udf.get("about"))
+                nodes[run].update({key: udf[key] for key in ("bundle", "version", "method") if key in udf})
                 edge(owner, run, "input")
                 # A return value feeds the caller unless it named a result that uses it.
                 results = [key for key, inputs in self.inputs.items() if run in inputs]
@@ -783,6 +784,11 @@ class Swarm:
                     owner = nodes[result["madeBy"]]["of"]
             source = self.sources.get(key, "")
             e["from"] = source if nodes.get(source, {}).get("kind") == "udf" else owner
+            # Reuse only the reviewed output. Never open a path supplied by the program.
+            if len(images) == 1 and images[0].get("src") in self.approved:
+                producer = source or nodes.get(result.get("madeBy", ""), {}).get("runs")
+                if producer and nodes.get(producer, {}).get("kind") == "udf":
+                    nodes[producer].setdefault("result", images[0])
             if phases:
                 result["phase"] = phases[phase(at)][1]
             helpers = self.picture_helpers.get(images[0].get("src")) if len(images) == 1 else None

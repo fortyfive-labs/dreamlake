@@ -8,11 +8,11 @@ import secrets
 import threading
 import time
 from contextlib import contextmanager
-from typing import TYPE_CHECKING, Any, Iterable, Iterator, Literal, Mapping, Sequence, get_args
+from typing import TYPE_CHECKING, Any, Callable, Iterable, Iterator, Literal, Mapping, Sequence, get_args
 
 from .images import Blob, encode, video
 from .people import Act, Handler, People, Stopped
-from .swarm.calls import clean, excerpt, parameters, result_data
+from .swarm.calls import bundle_fields, clean, excerpt, parameters, result_data
 from .swarm.redact import Redactor
 from .transport import HttpSink, Outbox, Sink, WorkflowError
 
@@ -221,16 +221,24 @@ class _Invocation(Node):
         owner._invocations.append(self)
 
     def finish(self, status: _Outcome = "done", *, output: str | None = None, exit: int | None = None,
-               reason: str | None = None, data: Mapping[str, Any] | None = None, end: int | None = None) -> None:
+               reason: str | None = None, data: Mapping[str, Any] | None = None, end: int | None = None,
+               result: Any = None, caption: str | None = None) -> None:
         """Finish this invocation. A tool also finishes the program it ran."""
         if self.status != "working" or status not in get_args(_Outcome):
             raise ValueError("expected a working invocation and a terminal status")
         fields: dict[str, Any] = {"end": _now() if end is None else end}
+        if caption is not None and result is None:
+            raise ValueError("a caption needs a result picture")
+        if result is not None and self.kind != "udf":
+            raise ValueError("give result to the program that returned it")
         if self.kind == "udf":
             if status == "denied" or any(v is not None for v in (output, exit, reason)):
                 raise ValueError("only a tool can be denied or have output, exit or reason")
             if data is not None:
                 fields["data"] = result_data(self._redact, data)
+            if result is not None:
+                label = excerpt(clean(self._redact, caption)) if caption else None
+                fields["result"] = self.session._image(result, label)
         else:
             if data is not None:
                 raise ValueError("give data to the program that returned it")
@@ -378,12 +386,20 @@ class Agent(Node):
         self.session.connect(self, child, "inherits" if inherits else "spawned")
         return child
 
-    def udf(self, title: str, *, about: str | None = None, text: str | None = None,
+    def udf(self, title: str | Callable[..., Any], *, about: str | None = None, text: str | None = None,
             source: str | None = None, args: Mapping[str, Any] | None = None,
-            start: int | None = None, phase: str | None = None) -> _Invocation:
-        """One run of a program. Use finish(data=...) for its return value."""
+            start: int | None = None, phase: str | None = None, bundle: str | None = None,
+            version: str | None = None, method: str | None = None) -> _Invocation:
+        """Record one invocation without running it. Finish with data and/or one reviewed result image."""
+        if callable(title):
+            title = getattr(title, "__name__", None)
+            if not title:
+                raise ValueError("supply a title for an unnamed callable")
+            if bundle is not None and method is None:
+                method = title
+        pin = bundle_fields(Redactor(), bundle, version, method)
         run = _Invocation(self, "udf", title, args, start, about=about, text=text, source=source,
-                          phase=phase or self._phase)
+                          phase=phase or self._phase, **pin)
         self.session.connect(self, run, "input")
         self.session.connect(run, self, "input")
         return run

@@ -177,6 +177,21 @@ class HttpSink:
         self._sent.add(blob.ref)
 
     def events(self, events: list[Event]) -> None:
+        try:
+            self._batch(events)
+        except BatchRefused as error:
+            # Both transports reject the entire batch before writing any events.
+            fields = {"bundle", "version", "method", "result"}
+            if not any(f"set.{key} is not a known field" in str(error) for key in fields):
+                raise
+            legacy = [{**e, "set": {k: v for k, v in e["set"].items() if k not in fields}}
+                      if e.get("op") == "node" and e["set"].get("kind") in (None, "udf") else e for e in events]
+            if legacy == events:
+                raise
+            log.warning("Older server, recording without UDF bundle details or result pictures")
+            self._batch(legacy)
+
+    def _batch(self, events: list[Event]) -> None:
         ref = secrets.token_hex(12)
         reply = self._send(ref, events)
         if reply is None:

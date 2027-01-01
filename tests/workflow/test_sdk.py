@@ -409,3 +409,63 @@ def test_denial_and_interruption():
     assert all(nodes[n.id]["status"] == "stopped" for n in (agent, call, program))
     assert nodes[agent.id]["plan"][0]["status"] == "stopped"
     assert sink.log[-1]["status"] == "killed"
+
+
+def test_invocations_record_pins_images_and_distinct_ids():
+    def render():
+        raise AssertionError("recording cannot run the function")
+
+    with wf.Session("demo", sink := wf.MemorySink()) as session:
+        agent = session.agent("Check")
+        agent.udf(render).finish(data={"count": 1})
+        agent.udf(render, bundle="lab/vision@7#scene").finish(
+            result=np.zeros((12, 20, 3), np.uint8), caption="token=" + "x" * 40)
+        agent.udf("Preview", bundle="lab/vision", version="1.4.2", method="render").finish("error")
+        for bad in [dict(bundle="lab/vision"), dict(method="render"), dict(bundle="lab/vision@latest"),
+                    dict(bundle="lab/vision@3", version="2"), dict(bundle="lab/vision@3", method="bad name")]:
+            with pytest.raises(ValueError):
+                agent.udf(render, **bad)
+        with pytest.raises(ValueError):
+            agent.call("tool").finish(result="unread")
+    nodes = fold(sink.log)[0]
+    bare, pinned, failed = [n for n in nodes.values() if n["kind"] == "udf"]
+    assert not bare.keys() & {"bundle", "version", "method", "result"}
+    assert bare["title"] == pinned["title"] == "render"
+    assert (pinned["bundle"], pinned["version"], pinned["method"]) == ("lab/vision", "7", "render")
+    assert pinned["result"]["src"] in sink.blobs and pinned["result"]["height"] == 12
+    assert "x" * 40 not in json.dumps(sink.log)
+    assert failed["status"] == "error" and failed["version"] == "1.4.2"
+
+
+@pytest.mark.parametrize("socket", [True, False])
+def test_legacy_udf_delivery(socket, monkeypatch):
+    from dreamlake.workflow.transport import HttpSink, BatchRefused
+    import httpx
+
+    sink = HttpSink("lab", token="test", remote="https://example.invalid")
+    sink.prepare(dict(session="live_12345678", workflow="demo"))
+    batches = []
+    message = "set.bundle is not a known field"
+
+    def send(ref, events):
+        batches.append((ref, events))
+        if socket:
+            return {"type": "refused", "message": message} if "bundle" in events[0]["set"] else {"type": "ok"}
+
+    def post(*args, **kw):
+        bad = "bundle" in kw["json"]["events"][0]["set"]
+        return httpx.Response(422 if bad else 200, json={"message": message} if bad else {"seq": 2})
+
+    monkeypatch.setattr(sink, "_send", send)
+    monkeypatch.setattr(sink._client, "post", post)
+    start = dict(op="node", id="u", at=1, set=dict(kind="udf", status="working", bundle="lab/vision", version="7", method="render"))
+    end = dict(op="node", id="u", at=2, set=dict(status="done", result=dict(src="blob:" + "a"*64, width=1, height=1)))
+    sink.events([start, end])
+    assert batches[0][0] != batches[1][0]
+    assert batches[0][1][0]["set"]["bundle"] == "lab/vision"
+    assert [e["set"] for e in batches[1][1]] == [{"kind": "udf", "status": "working"}, {"status": "done"}]
+    message = "set.result.src must be blob:<sha256>"
+    with pytest.raises(BatchRefused):
+        sink.events([start, end])
+    assert len(batches) == 3
+    sink.close()

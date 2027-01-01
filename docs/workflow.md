@@ -106,6 +106,37 @@ Use `text` for the full conclusion. The output belongs to the agent
 unless you pass `producer=program`. Use `made_by` for the successful
 call that wrote it. These fields need a server that supports them.
 
+## Record a function result
+
+With a client that supports bundle details, record each invocation with
+a new `agent.udf` call. The recorder never invokes the function. Finish
+the handle before finishing any tool call that runs it.
+
+```python
+import dreamlake.workflow as wf
+from PIL import Image
+
+with wf.session("preview", sink=wf.MemorySink()) as run:
+    with run.agent("Check") as agent:
+        agent.udf("score").finish(data={"score": 9})
+        picture = Image.new("RGB", (80, 60), "blue")
+        agent.udf("Preview", bundle="lab/vision", version="7", method="render").finish(
+            result=picture, caption="Blue sample")
+```
+
+If you already have a named function `render` and its resolved bundle
+reference, `agent.udf(render, bundle="lab/vision@7")` takes the method
+from the function name and the version from the pin. An entry suffix
+such as `#scene` does not name the method. Supply `method` explicitly
+for aliases. A title alone never implies a bundle. Moving aliases such
+as `latest` are invalid.
+
+Both forms accept one `result` alongside `data`. Use the same image
+inputs as `agent.image`. Review the pixels first. The recorder redacts
+the caption but cannot redact pixels. On an explicit unknown-field
+refusal from an older server, delivery retries without the details and
+picture. An uploaded blob can remain in the workflow.
+
 ## Record Claude Code or Codex
 
 Find a session on this machine. Pass its ID, a unique prefix or the
@@ -196,6 +227,11 @@ the recorder reads `counts-7.json` beside the configuration after a
 successful call. Use a small JSON object such as `{"small": 1}` (up to
 64 KiB). Placeholders in the filename accept letters, digits, underscores
 and hyphens. Only list files you intend to share.
+
+For a known bundle method, add `"bundle": "lab/vision", "version": "7",
+"method": "render"` to its entry in `udfs`. The recorder can reuse an
+approved output picture attributed to the matching invocation. A path
+in the results file does not approve or upload an image.
 
 The recorder joins two levels of result names with a space.
 For example, `{"small": {"finished": 4, "trials": 5}}` gives two rows,
