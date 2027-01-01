@@ -108,8 +108,8 @@ call that wrote it. These fields need a server that supports them.
 
 ## Record a function result
 
-With a client that supports bundle details, record each invocation with
-a new `agent.udf` call. The recorder never invokes the function. Finish
+In 0.77.0, record each invocation with a new `agent.udf` call.
+The recorder never invokes the function. Finish
 the handle before finishing any tool call that runs it.
 
 ```python
@@ -165,8 +165,9 @@ A table row without its header can also leave a value visible.
 Review the session before sharing it, including pictures and anything
 your program sends directly through the SDK.
 
-Version 0.76.3 starts a fresh recording when you follow a session again.
-It does not change earlier recordings. In 0.75.0 a value after
+Version 0.77.0 keeps the recording IDs from 0.76.3 for the same session
+and `--calls` setting. Version 0.76.3 started a fresh recording and left
+earlier recordings unchanged. In 0.75.0 a value after
 `--key` could appear in a title, request or message. Check earlier
 recordings before sharing them again.
 

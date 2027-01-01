@@ -1,5 +1,20 @@
 # Release notes
 
+## 0.77.0 — Bundle methods and result pictures
+
+[Record a function call](workflow.md#record-a-function-result) with
+`agent.udf`. You can now include a bundle, its exact version and the
+method name. Each call gets its own node. With or without a bundle,
+`finish(result=picture)` adds one picture alongside the returned data.
+Review the pixels before sharing. Older servers that reject the new
+fields still receive the call without those details.
+
+When you [follow Claude Code or Codex](workflow.md#record-claude-code-or-codex),
+the recorder checks bundle pins before starting. If an approved picture
+temporarily fails to upload, the recorder retries in the background and
+attaches it when the upload succeeds. Oversized or unsupported pictures
+are skipped with a warning. The rest of the recording continues.
+
 ## 0.76.3 — Requests and stages
 
 When you [record a session](workflow.md#record-claude-code-or-codex)
