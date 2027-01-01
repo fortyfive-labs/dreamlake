@@ -223,6 +223,10 @@ def _option(program: str, word: str, raw: str) -> tuple[str, str]:
     return raw, ""
 
 
+# Check the whole reply so a literal beside a Tcl variable stays private.
+_EXPECT_VARIABLE = re.compile(r"\$(?:[a-zA-Z_]\w*+|\{[a-zA-Z_]\w*+\}|env\([a-zA-Z_]\w*+\))(?:\\r(?:\\n)?|\\n)?")
+
+
 def _shell(words: Iterator[tuple[str, str]], depth: int) -> list[str]:
     out = []
     program = ""
@@ -346,6 +350,10 @@ def _shell(words: Iterator[tuple[str, str]], depth: int) -> list[str]:
                 out.append(raw)
                 continue
             if pending == "send" and word in ("--", "-s", "-h"):
+                out.append(raw)
+                continue
+            if pending == "send" and _EXPECT_VARIABLE.fullmatch(word) and raw == f'"{word}"':
+                pending = ""
                 out.append(raw)
                 continue
             if pending == "literal":
@@ -684,16 +692,20 @@ def _json_value(value: Any, depth: int) -> Any:
     return value
 
 
-# A bare credential label can annotate an Expect reply. A comment
-# describing a prompt, or an ordinary send without Return, is not a label.
+# Only a label on the same line as an Expect reply counts. A comment
+# describing the next prompt or a command such as "change password" does not.
 _SEND_COMMENT = re.compile(
-    r"""(?im)^([ \t]*+send[ \t]++(?:(?:--|-s|-h)[ \t]++)?)"""
-    r"""(?:"((?:[^"\r\n\\]++|\\[^\r\n])*?)\\r"|'((?:[^'\r\n\\]++|\\[^\r\n])*?)\\r')"""
-    r"""(?=(?:[ \t]*+;)?[ \t]++\#[ \t]*+(?:password|passwd|passphrase|passwort|contraseña|密码|密碼|口令)[ \t]*+\r?$)""")
+    r"""(?im)^([ \t]*+(?:exp_)?send[ \t]++(?:(?:--|-s|-h)[ \t]++)?)"""
+    r"""(?:"((?:[^"\r\n\\]++|\\[^\r\n])*?)\\(?:r(?:\\n)?|n)"|'((?:[^'\r\n\\]++|\\[^\r\n])*?)\\(?:r(?:\\n)?|n)')"""
+    r"""(?=(?:[ \t]*+;[ \t]*+|[ \t]++)\#[ \t]*+(?:ssh[ \t]++)?"""
+    r"""(?:password|passwd|passphrase|passwort|contraseña|密码|密碼|口令):?[ \t]*+\r?$)""")
 
 
 def _send_comment(match: re.Match[str]) -> str:
-    return match[0] if placeholder(match[2] or match[3]) else match[1] + SECRET
+    value = match[2] if match[2] is not None else match[3]
+    if placeholder(value) or _EXPECT_VARIABLE.fullmatch(value):
+        return match[0]
+    return match[1] + SECRET
 
 
 def scrub(text: str, depth: int = 5) -> str:

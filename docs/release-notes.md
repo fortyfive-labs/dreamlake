@@ -3,7 +3,8 @@
 ## 0.76.3 — Requests and stages
 
 When you [record a session](workflow.md#record-claude-code-or-codex)
-with stages, each request keeps its link to the stage that received it.
+with stages, each request keeps its link to the stage active at arrival.
+The stage stays active across turns, interruptions and restarts.
 Helpers that report the same picture now share one output.
 
 The answer summary skips Markdown tables. The full answer keeps them.

@@ -198,17 +198,30 @@ def test_request_stage_edges(tmp_path, program, mode, count):
     assert not {e["id"] for e in emitted} & {e["id"] for e in sink.log if e["op"] == "remove"}
 
 
-@pytest.mark.parametrize("next_stage", [False, True])
-def test_request_after_a_recorded_end(next_stage):
-    graph = Swarm(phases=[(10, "Plan"), (30, "Check")])
-    first = {"t": "person", "id": "first", "who": "User", "place": "typed", "at": 10, "text": "Plan.", "sdk": True}
-    graph.apply(first)
-    graph.apply({"t": "turn", "state": "end", "at": 20, "sdk": True})
-    graph.flush()
-    graph.apply(dict(first, id="gap", at=25, text="Please check."))
-    assert not any(e.get("set", {}).get("from") == "r-gap" for e in graph.flush())
-    if next_stage:
-        graph.apply({"t": "turn", "state": "begin", "at": 30})
+@pytest.mark.parametrize("boundary", [
+    {"t": "turn", "state": "end", "sdk": True},
+    {"t": "stop", "agent": "main", "status": "stopped", "text": "Interrupted"},
+    {"t": "quiet", "agent": "main"},
+])
+def test_turn_boundary_does_not_advance_stage(boundary):
+    delay = 900_000 if boundary["t"] == "quiet" else 0
+    phases = [(0, "Plan"), (5000 + delay, "Draw")]
+    graph = Swarm(phases=phases)
+    facts = []
+    for i, at in enumerate([100, 1000 + delay, 2000 + delay, 6000 + delay]):
+        request = {"t": "person", "id": str(i), "who": "User", "place": "typed", "at": at, "text": "Plan.", "sdk": True}
+        graph.apply(request)
+        edges = [e["set"] for e in graph.flush() if e["op"] == "edge" and e["set"]["rel"] == "input"]
+        assert [(e["from"], e["to"]) for e in edges] == [(f"r-{i}", "main" if i < 3 else "main-1")]
+        end = dict(boundary, at=at + 10)
+        graph.apply(end)
         graph.flush()
+        facts.extend([request, end])
+        if i == 0 and delay:
+            snapshot = {"nodes": graph._sent_nodes, "edges": graph._sent_edges, "messages": []}
+            graph = Swarm(phases=phases)
+            for fact in facts:
+                graph.apply(fact)
+            graph.resume(snapshot)
     graph.finish()
-    assert [e["to"] for e in graph._sent_edges.values() if e["from"] == "r-gap"] == ["main-1" if next_stage else "main"]
+    assert [e["to"] for e in graph._sent_edges.values() if e["rel"] == "input"] == ["main"] * 3 + ["main-1"]

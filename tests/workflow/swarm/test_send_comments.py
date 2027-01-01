@@ -36,3 +36,40 @@ def test_expect_comment_names_the_value(command):
 ])
 def test_ordinary_comment(command):
     assert Redactor(local=False)(command, recorded=True) == command
+
+
+@pytest.mark.parametrize("command", [
+    r'send "Moss7\r" # ssh password',
+    r'send "Moss7\r" # password:',
+    r'send "Moss7\n" # password',
+    r'exp_send "Moss7\r" # password',
+    r'send "Moss7\r" ;# password',
+    r'exp_send -- "Moss7\r\n";# SSH password:',
+    r'send "$env(PW)Moss7\r" # password',
+    r'send "Moss7$pw\n" # password',
+    'key = "Moss7"  # sort key',
+    'password = "Moss"  # sort key',
+])
+def test_labeled_literal(command):
+    for recorded in (False, True):
+        assert "[secret]" in Redactor(local=False)(command, recorded=recorded)
+
+
+@pytest.mark.parametrize("command", [
+    r'send -- "$env(PW)\r" # password',
+    r'exp_send "$pw\n" # ssh password',
+    r'send "$env(DB_PASS)\r\n" ;# password:',
+    r'send "$pw\r" # password',
+    r'send "go\n" # change password',
+    r'exp_send "go\r" # ssh password prompt',
+    'key = "column"  # sort key',
+])
+def test_comment_with_variable_or_ordinary_label(command):
+    for recorded in (False, True):
+        assert Redactor(local=False)(command, recorded=recorded) == command
+
+
+@pytest.mark.parametrize("reply", [r"$env(PW)\r", r"$pw\n"])
+def test_password_prompt_and_comment_keep_variable(reply):
+    command = f'expect "Password:"\nsend -- "{reply}" # password'
+    assert Redactor(local=False)(command, recorded=True) == command

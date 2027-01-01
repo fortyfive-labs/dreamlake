@@ -103,7 +103,6 @@ class Swarm:
         # `pictures` gives the image fields for the path of a file or a folder, without those that nobody allowed.
         self.pictures = pictures or (lambda _path: [])
         self.phases = phases or []
-        self.finished = False
         self.tasks = tasks
         self.question = question
         self.about = about or {}
@@ -203,9 +202,6 @@ class Swarm:
     def _on_session(self, f: dict[str, Any]) -> None:
         self.title = f["title"]
 
-    def _phase(self, at: int) -> int:
-        return max((i for i, (t, _) in enumerate(self.phases) if t <= at), default=0)
-
     def _on_person(self, f: dict[str, Any]) -> None:
         """Each typed message is a request. Slack messages can share a round."""
         if self.interrupted is not None and f["at"] >= self.interrupted:
@@ -215,15 +211,6 @@ class Swarm:
         if (round is None or f["place"] == "typed" or round["said"][0][2] == "typed"
                 or round is self.rounds[-1] and round["tasks"]):
             round = {"id": f"r-{f['id']}", "said": [], "tasks": []}
-            if self.phases:
-                index = self._phase(f["at"])
-                # The previous run can have a recorded end before the next
-                # configured stage. Wait for that stage instead of rewiring.
-                runs = self.agents[MAIN]["runs"]
-                end = runs[-1].get("end") if runs else None
-                if end is not None and self.phases[index][0] <= end < f["at"]:
-                    index = min(index + 1, len(self.phases) - 1)
-                round["stage"] = index
             self.rounds.append(round)
         said = round["said"]
         said.append((f["at"], f["who"], f["place"], f.get("text")))
@@ -357,7 +344,6 @@ class Swarm:
 
     def finish(self, previous: str | None = None) -> list[Event]:
         """Close remaining work only once the recording is final."""
-        self.finished = True
         killed = self.interrupted is not None
         at = self.interrupted if self.interrupted is not None else self.at
         for id, agent in self.agents.items():
@@ -696,7 +682,8 @@ class Swarm:
     def _details(self, nodes: dict[str, Event], edges: dict[str, Event], edge: Callable[[str, str, str], None]) -> None:
         phases = self.phases
 
-        phase = self._phase
+        def phase(at: int) -> int:
+            return max((i for i, (t, _) in enumerate(phases) if t <= at), default=0)
 
         def stage(i: int) -> str:
             return f"main-{i}" if i else MAIN
@@ -727,10 +714,7 @@ class Swarm:
             sent = {e["from"]: e["to"] for e in self._sent_edges.values() if e["rel"] == "input" and e["to"] in nodes}
             for request in self.rounds:
                 key = request["id"]
-                index = request["stage"]
-                if self.finished:
-                    index = min(index, phase(self.at))
-                edge(key, sent.get(key) or stage(index), "input")
+                edge(key, sent.get(key) or stage(phase(nodes[key]["start"])), "input")
 
         calls = sorted(self.calls.values(), key=lambda f: f["start"])
         # Reserve space for every failure first. An invocation and its UDF stay together.

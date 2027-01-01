@@ -185,9 +185,9 @@ Both commands accept `--config recorder.json`. Every entry is optional.
 ```
 
 Match tasks by agent name. Stage times are epoch milliseconds.
-Each request links to the stage active at its arrival. A request before
-the first stage goes to that stage. After a recorded end, a request waits
-for the next stage. If none starts, it links to the last stage reached.
+Each request links to the latest stage that started at or before its
+arrival. Earlier requests link to the first stage. A turn ending or a
+pause in the session does not change the stage.
 Without stages, only the latest request links to the main session.
 
 With `--calls`, the first matching Python regular expression names the
