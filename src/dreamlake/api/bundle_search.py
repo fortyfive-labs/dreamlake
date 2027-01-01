@@ -336,27 +336,23 @@ class Bundles:
     def set_visibility(self, namespace: str, bundle: str, visibility: str) -> BundleAccess:
         """Make the bundle ``"public"``, ``"unlisted"`` or ``"private"``.
 
-        Entries without their own setting change with it, in every version. So
-        check ``visibility(...)`` before you open a private bundle.
+        Opening a bundle opens everything in it, in every version.
         """
         return bundle_visibility.set_bundle(self.client, namespace, bundle, visibility)
 
-    def set_entry_visibility(self, namespace: str, bundle: str, entries: dict[str, str | None], *,
-                             revoke_guest_link: bool = False) -> BundleAccess:
-        """Set who can open single entries, such as ``{"pile-1": "public"}``.
+    def set_entry_visibility(self, namespace: str, bundle: str, entries: dict[str, str | None]) -> BundleAccess:
+        """Open single entries further than the bundle, such as ``{"pile-1": "public"}``.
 
-        ``None`` makes an entry the same as its bundle again, which is the
-        default; entries you do not name keep what they have. Settings apply to
-        every version. While any entry has its own setting, other people open
-        entries one by one. A file that a private entry uses stays closed for
-        others, even when an open entry lists it; read ``warnings`` of the result.
+        The more open of the two settings applies, so an entry cannot be hidden
+        in an open bundle. The bundle's own value, or ``None``, removes an
+        entry's setting; entries you do not name keep theirs. Settings apply to
+        every version. An open entry gives out every file in its ``uses`` list,
+        also files that other entries use.
 
-        A bundle with a guest link is refused, because that link opens
-        everything; ``revoke_guest_link=True`` ends the link first. Large
-        settings are sent in parts of 500. After an error, ``changed`` of
+        Large settings are sent in parts of 500. After an error, ``changed`` of
         ``BundleVisibilityError`` names the entries already saved.
         """
-        return bundle_visibility.set_entries(self.client, namespace, bundle, entries, revoke_guest_link)
+        return bundle_visibility.set_entries(self.client, namespace, bundle, entries)
 
     @staticmethod
     def _page(raw: Any, namespace: str, bundle: str, version: int | None) -> AssetSearchPage:
