@@ -286,3 +286,44 @@ errors. For a local test, pass `sink=wf.MemorySink()` in place of
 See the [canvas guide](https://docs.dreamlake.ai/workflows/live) for
 outputs and the [CLI guide](https://cli.dreamlake.ai/workflows/live)
 to follow the run from a terminal.
+
+## Ask a person to review an output
+
+Added in 0.80.0. Use a server with output review support. Older servers report
+“This server does not support reviews yet” and keep the original output.
+
+```python
+out = agent.image(picture)
+while True:
+    check = agent.review(out, question="Keep this crop?")
+    if check.status == "approved":
+        publisher = run.agent("Publish", input=out)
+        publisher.data({"published": publish_crop(picture)}, sources=[out], final=True)
+        publisher.done()
+        break
+    if check.status != "rejected":
+        break
+    picture = revise_crop(picture, check.comment)
+    out = agent.image(picture, sources=[out])
+```
+
+Here `revise_crop` and `publish_crop` are your own functions.
+Pass an image or an output from the same session. To continue immediately after
+submission, use `check = agent.review(output, question="Keep?", wait=False)`.
+Use `check.read()`, `check.wait(timeout=30)` or `run.review(check.node)` on a
+connected session. Only `approved` means yes. A rejection includes a comment.
+`check.answer` carries the act ID, person and server time. A timeout in seconds
+leaves the review open. Call `check.withdraw()` while waiting to cancel it.
+Each revision needs a new output. A failed submission raises `WorkflowError`
+without retrying it as an ordinary question. File recordings support submission
+with `wait=False` only. A live answer requires a canvas with output review controls.
+
+Unlimited waits print the run address once to stderr. Review waiters use the
+session connection and a shared snapshot fallback. Temporary read failures
+back off and retry until the timeout. Sign in again on 401, check access on
+403, and verify the session on 404. Only a browser writer on the canvas
+socket can answer or remove a submission.
+New outgoing connections are allowed in any state except `reviews` and loops
+back through the submitted output. This includes paths through other agents
+and stages of its maker. You can remove a downstream agent. Editing a protected
+connection or removing the maker fails locally without dropping other work.

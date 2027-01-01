@@ -1,5 +1,15 @@
 # Release notes
 
+## 0.80.0 — Ask a person to review an output
+
+Use [`agent.review`](workflow.md#ask-a-person-to-review-an-output) to show an
+image or output and wait for a decision. Pass `wait=False` to continue and
+read the answer later. A timeout leaves the request open.
+
+A rejection includes a comment. Submit the revision as a new output so both
+versions remain visible. Pass an approved output to the next agent as input.
+Only a person with write access on the canvas can answer.
+
 ## 0.79.0 — Who can open a bundle or its entries
 
 - `client.bundles.visibility`, `set_visibility` and `set_entry_visibility` read and set

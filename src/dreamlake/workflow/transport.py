@@ -31,6 +31,10 @@ class WorkflowError(RuntimeError):
     pass
 
 
+class ReadInterrupted(WorkflowError):
+    """A transient review read failure. Do not replay the submission."""
+
+
 class UploadRejected(WorkflowError):
     """Retrying the same bytes cannot fix this upload."""
 
@@ -41,6 +45,13 @@ class BatchRefused(WorkflowError):
     def __init__(self, message: str, index: int | None = None):
         super().__init__(message)
         self.index = index
+
+    @classmethod
+    def from_reply(cls, reply: Any, detail: str) -> BatchRefused:
+        refusal = reply if isinstance(reply, dict) else {}
+        if refusal.get("message") in ("set.question is not a known field", "set.review is not a known field"):
+            return cls("This server does not support reviews yet", refusal.get("index"))
+        return cls(f"DreamLake refused an update ({detail})", refusal.get("index"))
 
 
 class Sink(Protocol):
@@ -122,6 +133,9 @@ class HttpSink:
         self.patience = patience
         self.url: str | None = None
         self._sent: set[str] = set()
+        self._read_lock = threading.Lock()
+        self._review_cache: dict[str, Event] = {}
+        self._read_at = 0.0
         self._socket: ClientConnection | None = None
         self._waiting: tuple[str, queue.Queue[Event | None]] | None = None
         self._closing = threading.Event()
@@ -141,8 +155,7 @@ class HttpSink:
                         refusal = reply.json()
                     except ValueError:
                         refusal = {}
-                    index = refusal.get("index") if isinstance(refusal, dict) else None
-                    raise BatchRefused(f"DreamLake refused an update (422: {reply.text[:300]})", index)
+                    raise BatchRefused.from_reply(refusal, f"422: {reply.text[:300]}")
                 problem = f"{reply.status_code}: {reply.text[:300]}"
                 again = reply.status_code in self.RETRY
                 if path == "/blobs" and not again and reply.status_code < 500:
@@ -207,13 +220,44 @@ class HttpSink:
             log.warning("Older server, recording without UDF bundle details or result pictures")
             self._batch(legacy)
 
+    def review_patch(self, event: Event) -> None:
+        """Separate HTTP write, leaving the outbox's single socket receipt alone."""
+        self._post(f"/{self.session}/events", json={"ref": secrets.token_hex(12), "events": [event]})
+
+    def review_output(self, node: str, *, deadline: float | None = None, share: bool = False) -> Event:
+        # Coalesce simultaneous fallback reads, without caching explicit read() calls.
+        def remaining() -> float:
+            return 20.0 if deadline is None else max(0.0, min(20.0, deadline - time.monotonic()))
+
+        if not self._read_lock.acquire(timeout=remaining()):
+            raise ReadInterrupted("Timed out waiting for a snapshot")
+        try:
+            if share and node in self._review_cache and time.monotonic() - self._read_at < 0.2:
+                return self._review_cache[node]
+            response = self._client.get(f"{self.base}/{self.session}", timeout=remaining())
+            status = response.status_code
+            if status in self.RETRY or status >= 500:
+                raise ReadInterrupted(f"Review read interrupted ({status})")
+            if not response.is_success:
+                reason = {401: "sign in again", 403: "access denied", 404: "session not found"}.get(status, "request refused")
+                raise WorkflowError(f"Cannot read the review ({status}): {reason}")
+            nodes = response.json()["nodes"]
+            self._review_cache = {key: value for key, value in nodes.items()
+                                  if value.get("kind") == "output" and value.get("question")}
+            self._read_at = time.monotonic() if share else 0.0
+            return nodes.get(node, {})
+        except httpx.TransportError as error:
+            raise ReadInterrupted("Review connection interrupted") from error
+        finally:
+            self._read_lock.release()
+
     def _batch(self, events: list[Event]) -> None:
         ref = secrets.token_hex(12)
         reply = self._send(ref, events)
         if reply is None:
             reply = self._post(f"/{self.session}/events", json={"ref": ref, "events": events}).json()
         elif reply["type"] == "refused":
-            raise BatchRefused(f"DreamLake refused an update ({reply['message']})", reply.get("index"))
+            raise BatchRefused.from_reply(reply, reply["message"])
         if self._news and (last := reply.get("seq")):  # a program does not get its own events, but a person may type in its texts
             self._news({"type": "events", "events": [{**e, "seq": last - len(events) + i} for i, e in enumerate(events, 1)]})
 
@@ -374,6 +418,9 @@ class Outbox:
         self._queue: queue.Queue[Any] = queue.Queue()
         self._thread = threading.Thread(target=self._run, args=(start,), name="dreamlake-workflow", daemon=True)
         self._thread.start()
+
+    def missing_images(self, refs: set[str]) -> bool:
+        return not self._images.failed.isdisjoint(refs)
 
     def put(self, item: Event | Blob) -> None:
         self._queue.put(item)

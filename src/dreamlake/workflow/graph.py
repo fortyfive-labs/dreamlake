@@ -5,6 +5,7 @@ from __future__ import annotations
 import math
 import re
 import secrets
+import sys
 import threading
 import time
 from contextlib import contextmanager
@@ -14,7 +15,7 @@ from .images import Blob, encode, video
 from .people import Act, Handler, People, Stopped
 from .swarm.calls import bundle_fields, clean, excerpt, parameters, result_data
 from .swarm.redact import Redactor
-from .transport import HttpSink, Outbox, Sink, WorkflowError
+from .transport import HttpSink, Outbox, ReadInterrupted, Sink, WorkflowError
 
 if TYPE_CHECKING:
     from .source import Source
@@ -113,6 +114,92 @@ def line(points: Iterable[Point], label: str | None = None, *, color: int | None
     return _mark("line", points, label, color, score)
 
 
+def _check_timeout(timeout: float | None) -> None:
+    if timeout is not None and (not math.isfinite(timeout) or timeout < 0):
+        raise ValueError("timeout must be nonnegative and finite")
+
+
+class Review:
+    """An output submission. A timeout leaves it waiting and available for another read."""
+
+    def __init__(self, session: Session, node: str) -> None:
+        self.session, self.node = session, node
+        self.status = "waiting"
+        self.comment: str | None = None
+        self.answer: dict[str, Any] | None = None
+
+    def _write(self, fields: dict[str, Any]) -> None:
+        if self.session._closed.is_set():
+            raise WorkflowError("this session is closed")
+        self.session.flush()
+        if fields.get("review") and self.session._outbox.missing_images(self.session._outputs[self.node]):
+            raise WorkflowError("Cannot request a review because an output picture was not uploaded")
+        sink = self.session.sink
+        event = {"op": "node", "id": self.node, "at": _now(), "set": fields}
+        # An old server can refuse this patch without taking buffered work with it.
+        if isinstance(sink, HttpSink):
+            sink.review_patch(event)
+        else:
+            sink.events([event])
+
+    def withdraw(self) -> None:
+        """Close a waiting review. An answer that won the race cannot be withdrawn."""
+        self._write({"review": None})
+        self.status = "withdrawn"
+
+    def read(self) -> Review:
+        """Read the persisted decision, even after the original act has expired."""
+        sink = self.session.sink
+        if not isinstance(sink, HttpSink):
+            raise WorkflowError("reading a review requires a live DreamLake connection")
+        return self._apply(sink.review_output(self.node))
+
+    def _apply(self, output: dict[str, Any]) -> Review:
+        if output.get("kind") != "output" or not output.get("question"):
+            raise WorkflowError("no review for this output")
+        self.session._submitted.add(self.node)
+        review = output.get("review") or {}
+        self.status = review.get("status", "withdrawn")
+        self.comment = review.get("comment")
+        self.answer = output.get("reviewAnswer")
+        return self
+
+    def wait(self, timeout: float | None = None) -> Review:
+        """Wait on session news with a slow fallback read. Timeout is in seconds."""
+        _check_timeout(timeout)
+        sink = self.session.sink
+        if not isinstance(sink, HttpSink):
+            raise WorkflowError("waiting for a review requires a live connection")
+        if timeout is None:
+            print(f"Waiting for review at {self.session.url}", file=sys.stderr, flush=True)
+        deadline = None if not timeout else time.monotonic() + timeout
+        backoff = 0.25
+        people = self.session._people
+        while not self.session._closed.is_set():
+            output = people.review_change(self.node, 0)
+            if output is not None:
+                return self._apply(output)
+            try:
+                self._apply(sink.review_output(self.node, deadline=deadline, share=timeout != 0))
+                if self.status != "waiting":
+                    break
+                delay, backoff = 20.0, 0.25
+            except ReadInterrupted:
+                delay, backoff = backoff, min(10.0, backoff * 2)
+            if timeout == 0:
+                break
+            if deadline is not None:
+                delay = min(delay, deadline - time.monotonic())
+            if delay <= 0:
+                break
+            output = people.review_change(self.node, delay)
+            if output is not None:
+                return self._apply(output)
+            if deadline is not None and time.monotonic() >= deadline:
+                break
+        return self
+
+
 class Node:
     """Anything on the canvas. Pass it to other calls to connect things."""
 
@@ -146,7 +233,8 @@ class Node:
 
             render.push(picture, step=300, psnr=24.1)
         """
-        self._frame = self._frame + 1 if step is None else int(step)
+        self.session._check_mutable(self.id)
+        next_step = self._frame + 1 if step is None else int(step)
         numbers = {k: float(v) for k, v in values.items()}
         if any(not math.isfinite(v) for v in numbers.values()):
             raise ValueError(f"the numbers of an update must be finite, got {numbers}")
@@ -155,7 +243,8 @@ class Node:
         update = {k: v for k, v in update.items() if v is not None}
         if not update:
             raise ValueError("an update needs an image, a number or a text")
-        self.session._emit("frame", id=self.id, step=self._frame, **update)
+        self.session._emit("frame", id=self.id, step=next_step, **update)
+        self._frame = next_step
 
     def dash(self, *charts: Mapping[str, Any] | str) -> Node:
         """What the detail panel shows: charts in the manner of a `.dashrc`, or the YAML text of one."""
@@ -176,8 +265,10 @@ class Node:
 
         `ref` is `namespace/name`, with a path after `#`. For `repo` and `url` it is an `https:` address.
         A link gives nobody access to the resource."""
-        self._links = _with_link(self._links, kind, ref, label, role)
-        return self.update(links=self._links)
+        links = _with_link(self._links, kind, ref, label, role)
+        self.update(links=links)
+        self._links = links
+        return self
 
     def remove(self) -> None:
         self.session._emit("remove", id=self.id)
@@ -358,6 +449,32 @@ class Agent(Node):
                 again(act.prompt.get("raw") or act.text)"""
         return self.session._people.inbox(self.id, timeout, verbs or ("message",))
 
+    def review(self, result: Any, *, question: str, wait: bool = True,
+               timeout: float | None = None) -> Review:
+        """Submit an image or output for a person's decision. Use a fresh output for a revision."""
+        if not isinstance(question, str) or not question.strip() or len(question) > LIMIT:
+            raise ValueError("question must have 1 to 4000 characters and not be blank")
+        _check_timeout(timeout)
+        if wait and not isinstance(self.session.sink, HttpSink):
+            raise WorkflowError("waiting for a review requires a live connection. Use wait=False to record")
+        if isinstance(result, Node):
+            if result.session is not self.session or result.id not in self.session._outputs:
+                raise ValueError("review needs an output from this session")
+            node = result
+        else:
+            node = self.image(result)
+        review = Review(self.session, node.id)
+        if node.id in self.session._submitted:
+            raise ValueError("Output already submitted")
+        self.session._check_paths(submission=node.id)
+        self.session._submitted.add(node.id)
+        try:
+            review._write({"question": question, "review": {"status": "waiting"}})
+        except Exception:
+            self.session._submitted.discard(node.id)
+            raise
+        return review.wait(timeout) if wait else review
+
     def ask(self, question: str, *, timeout: float | None = None) -> Act | None:
         """Ask the people at the canvas, and wait for approve, reject or a message.
 
@@ -382,6 +499,7 @@ class Agent(Node):
     def spawn(self, name: str, *, intent: str | None = None, input: Any = None, inherits: bool = False,
               **fields: Any) -> Agent:
         """Start a child agent. `inherits` says that it also takes over this agent's context."""
+        self.session._check_stage(fields.get("stage_of"), [self])
         child = self.session.agent(name, intent=intent, input=input, **fields)
         self.session.connect(self, child, "inherits" if inherits else "spawned")
         return child
@@ -434,10 +552,19 @@ class Agent(Node):
             fields["madeBy"] = made_by.id
         if producer and (producer not in self._invocations or producer.kind != "udf" or producer.status == "denied"):
             raise ValueError("producer must be a program of this agent")
+        dependencies = _many(sources)
+        for source in dependencies:
+            self.session._check_source(source)
+        # An inline question must follow all incoming wires as well.
+        submission = {k: fields.pop(k) for k in ("question", "review") if k in fields}
+        images = {im["src"] for im in fields.get("images") or []}
         node = self.session._node("out", kind="output", view=view, title=title, final=final, **fields)
+        self.session._outputs[node.id] = images
         self.session.connect(producer or self, node, "output")
-        for source in _many(sources):
+        for source in dependencies:
             self.session.connect(source, node, "depends")
+        if submission:
+            node.update(**submission)
         return node
 
     def image(self, image: Any, *, title: str | None = None, caption: str | None = None, **kw: Any) -> Node:
@@ -465,6 +592,8 @@ class Agent(Node):
 
         `into` is an earlier space: it then shows these parts instead, for a scene that grows."""
         if into:
+            self.session._check_source(into)
+            self.session._check_mutable(into.id)
             return into.update(**self.session._space(layers, cameras, objects), **({"title": title} if title else {}))
         return self.output("space", title=title, **self.session._space(layers, cameras, objects), **kw)
 
@@ -532,12 +661,16 @@ class Session:
         self.workflow = workflow
         self.id = id or "live_" + secrets.token_hex(8)
         self.sink = sink
-        self._lock = threading.Lock()
+        self._lock = threading.RLock()
         self._count = 0
         self._agents: list[Agent] = []
         self._links: list[dict[str, str]] = []
         self._blobs: set[str] = set()
         self._closed = threading.Event()
+        self._submitted: set[str] = set()
+        self._edges: dict[str, tuple[str, str, str]] = {}
+        self._stages: dict[str, str] = {}
+        self._outputs: dict[str, set[str]] = {}
         self._things: dict[str, Node] = {}
         self._people = People(self)
         self._requests: list[str] = []  # acts that this session answers with its end
@@ -569,12 +702,104 @@ class Session:
     def _id(self, prefix: str) -> str:
         with self._lock:
             self._count += 1
+            while f"{prefix}-{self._count}" in self._submitted:
+                self._count += 1
             return f"{prefix}-{self._count}"
+
+    def _check_mutable(self, *ids: str) -> None:
+        if any(key in self._submitted for key in ids):
+            raise ValueError("Cannot change a submitted output or its existing connections. Create a new output for the next version")
+
+    def _check_stage(self, stage: str | None, sources: list[Any]) -> None:
+        # A new agent has no outgoing wires, unless it shares a block with
+        # another stage. Check the entire input list before creating anything.
+        if isinstance(stage, str) and stage and self._submitted:
+            self._check_paths(extra=[(src.id, "", "input") for src in sources if isinstance(src, Node)],
+                              stage=("", stage))
+
+    def _check_paths(self, *, extra: Sequence[tuple[str, str, str]] = (),
+                     stage: tuple[str, str | None] | None = None, submission: str | None = None) -> None:
+        with self._lock:
+            outputs = self._submitted.copy()
+            if submission:
+                outputs.add(submission)
+            if not outputs:
+                return
+            stages = self._stages.copy()
+            if stage:
+                key, name = stage
+                if name:
+                    stages[key] = name.strip()
+                else:
+                    stages.pop(key, None)
+            wires = [*self._edges.values(), *extra]
+        # Review arrows are reversed for layout. Check the logical graph
+        # and the drawn graph, collapsing stages into their common block.
+        for visual in (False, True):
+            if visual and not any(rel == "reviews" for _, _, rel in wires):
+                break
+            graph: dict[str, set[str]] = {}
+            for source, target, rel in wires:
+                if rel == "reviews" and source in outputs:
+                    raise ValueError("A submitted output cannot start a reviews connection")
+                if visual and rel == "reviews":
+                    source, target = target, source
+                a = "stage:" + stages[source] if source in stages else source
+                b = "stage:" + stages[target] if target in stages else target
+                graph.setdefault(a, set()).add(b)
+            for output in outputs:
+                todo = list(graph.get(output, ()))
+                seen: set[str] = set()
+                while todo:
+                    node = todo.pop()
+                    if node == output:
+                        raise ValueError("A connection cannot loop back through a submitted output")
+                    if node not in seen:
+                        seen.add(node)
+                        todo.extend(graph.get(node, ()))
 
     def _emit(self, op: str, **fields: Any) -> None:
         if self._closed.is_set():
             raise WorkflowError("this session is closed")
-        self._outbox.put({"op": op, "at": _now(), **fields})
+        key = fields.get("id", "")
+        # Removing a node implicitly removes all its wires. Check before
+        # queuing anything, including changes to a wire by ID alone.
+        with self._lock:
+            if op in ("node", "log", "frame", "residual", "text", "remove"):
+                self._check_mutable(key)
+            if op == "message":
+                self._check_mutable(fields["from"], fields["to"])
+            opening = op == "node" and key in self._outputs and fields["set"].get("review") == {"status": "waiting"}
+            stage = (key, fields["set"]["stageOf"]) if op == "node" and "stageOf" in fields["set"] else None
+            if opening or stage:
+                self._check_paths(stage=stage, submission=key if opening else None)
+            if op == "edge":
+                if key in self._edges:
+                    self._check_mutable(*self._edges[key][:2])
+                elif "to" in fields["set"]:
+                    self._check_mutable(fields["set"]["to"])
+                    wire = (fields["set"]["from"], fields["set"]["to"], fields["set"]["rel"])
+                    self._check_paths(extra=[wire])
+                else:
+                    raise ValueError("This connection was removed")
+            if op == "remove":
+                gone = [edge for edge, pair in self._edges.items() if key == edge or key in pair[:2]]
+                for edge in gone:
+                    source, target, _ = self._edges[edge]
+                    if key != target or not isinstance(self._things.get(key), Agent):
+                        self._check_mutable(source, target)
+            self._outbox.put({"op": op, "at": _now(), **fields})
+            if opening:
+                self._submitted.add(key)
+            if op == "edge" and key not in self._edges:
+                self._edges[key] = wire
+            if stage and stage[1]:
+                self._stages[key] = stage[1].strip()
+            elif stage or op == "remove":
+                self._stages.pop(key, None)
+            if op == "remove":
+                for edge in gone:
+                    del self._edges[edge]
 
     def _find(self, id: str) -> Node:
         return self._things.get(id) or Node(self, id)
@@ -701,13 +926,17 @@ class Session:
             if not isinstance(stage_of, str) or not 1 <= len(stage_of.strip()) <= 80:
                 raise ValueError("stage_of must be a session name of 1 to 80 characters")
             stage_of = stage_of.strip()
-        agent = Agent(self, self._id("agent"), name)
-        agent._phase = phase
         sources = _many(input)
+        for source in sources:
+            if isinstance(source, Node):
+                self._check_source(source)
+        self._check_stage(stage_of, sources)
         images = [self._image(i) for i in sources if not isinstance(i, Node)]
         given = {k: v for k, v in (("text", text and _text(text)), ("images", images)) if v}
         fields = {"intent": intent and _text(intent), "input": given or None, "model": model, "phase": phase,
                   "skills": list(skills) if skills else None, "stageOf": stage_of, "about": about and _text(about)}
+        agent = Agent(self, self._id("agent"), name)
+        agent._phase = phase
         agent.update(kind="agent", title=name, status="waiting", at=_now(),
                      **{k: v for k, v in fields.items() if v})
         with self._lock:
@@ -717,15 +946,29 @@ class Session:
                 self.connect(source, agent, "input")
         return agent
 
-    def connect(self, source: Node, target: Node, relation: Relation, label: str | None = None, *,
+    def _check_source(self, node: Node) -> None:
+        if not isinstance(node, Node) or node.session is not self:
+            raise ValueError("Connections require nodes from this session")
+
+    def connect(self, source: Node, target: Node, relation: Relation = "input", label: str | None = None, *,
                 cable: str | None = None, state: State | None = None) -> Edge:
         """Connect two nodes. Connections with the same `cable` run as one ribbon. Without a `state`, the
         canvas takes it from the two ends."""
-        edge = Edge(self, self._id("edge"))
+        self._check_source(source)
+        self._check_source(target)
+        self._check_mutable(target.id)
         extra = {k: v for k, v in (("label", label), ("cable", cable), ("state", state)) if v}
-        self._emit("edge", id=edge.id, set={
-            "from": source.id, "to": target.id, "rel": relation, "at": _now(), **extra})
-        return edge
+        with self._lock:
+            # Reserve the ID only after the entire connection has passed validation.
+            previous = self._count
+            try:
+                edge = Edge(self, self._id("edge"))
+                self._emit("edge", id=edge.id, set={
+                    "from": source.id, "to": target.id, "rel": relation, "at": _now(), **extra})
+            except ValueError:
+                self._count = previous
+                raise
+            return edge
 
     def _beat(self) -> None:
         while not self._closed.wait(BEAT):
@@ -733,6 +976,11 @@ class Session:
                 ids = [a.id for a in self._agents if a.status in ALIVE]
             if ids and not self._closed.is_set():
                 self._outbox.put({"op": "beat", "at": _now(), "ids": ids})
+
+    def review(self, node: str) -> Review:
+        """Resume an existing review by its output ID."""
+        self.flush()
+        return Review(self, node).read()
 
     def flush(self) -> None:
         """Wait until the canvas has everything. Raises the first delivery problem, if any."""
