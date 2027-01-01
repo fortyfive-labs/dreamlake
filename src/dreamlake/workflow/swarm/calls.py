@@ -160,24 +160,41 @@ def result_data(redact: Redactor, data: Mapping[str, Any]) -> Fact:
     return table
 
 
+# The bundle service accepts immutable v-prefixed releases and positive safe integers.
+_NUMBER = r"(?:0|[1-9][0-9]*)"
+_PRERELEASE = r"(?:0|[1-9][0-9]*|[0-9]*[a-zA-Z-][0-9a-zA-Z-]*)"
+_RELEASE = re.compile(rf"v{_NUMBER}\.{_NUMBER}\.{_NUMBER}(?:-{_PRERELEASE}(?:\.{_PRERELEASE})*)?")
+_ENTRY = r"[a-z0-9][a-z0-9._-]{0,127}"
+
+
+def _pinned_version(value: str) -> bool:
+    if len(value) > 128:
+        return False
+    if re.fullmatch(r"[1-9][0-9]*", value):
+        return int(value) <= 2**53 - 1
+    return _RELEASE.fullmatch(value) is not None
+
+
 def bundle_fields(redact: Redactor, bundle: str | None = None, version: str | None = None,
                   method: str | None = None) -> dict[str, str]:
     """Use a resolved bundle ref when supplied. An entry is not a method."""
     if bundle is None and version is None and method is None:
         return {}
     if isinstance(bundle, str) and "@" in bundle:
-        bundle, pin = bundle.split("@", 1)
-        match = re.fullmatch(r"([^#]+)(?:#[a-z0-9][a-z0-9._-]*)?", pin)
+        bundle, pin = bundle.removeprefix("bundle:").split("@", 1)
+        match = re.fullmatch(rf"([^#]+)(?:#{_ENTRY}(?::{_ENTRY})?)?", pin)
         if not match or (version is not None and version != match[1]):
-            raise ValueError("expected a single pinned bundle version")
+            raise ValueError("expected one exact version in namespace/bundle@version[#entry[:backend]]")
         version = match[1]
     fields = {"bundle": bundle, "version": version, "method": method}
     patterns = {"bundle": r"[a-z0-9][a-z0-9-]*/[a-z0-9][a-z0-9._-]*",
-                "version": r"(?:[1-9]\d*|\d+\.\d+\.\d+(?:-[\w.-]+)?(?:\+[\w.-]+)?)",
                 "method": r"[A-Za-z_][\w.-]*"}
     pin_fields: dict[str, str] = {}
     for key, value in fields.items():
-        if not isinstance(value, str) or len(value) > 4000 or not re.fullmatch(patterns[key], value, re.ASCII):
+        if key == "version":
+            if not isinstance(value, str) or not _pinned_version(value):
+                raise ValueError("invalid version, use a positive snapshot number as text or a release tag such as v1.0.0")
+        elif not isinstance(value, str) or len(value) > 4000 or not re.fullmatch(patterns[key], value, re.ASCII):
             raise ValueError(f"invalid {key}, supply bundle, exact version and method together")
         if clean(redact, value) != value:
             raise ValueError(f"cannot record redacted {key}")

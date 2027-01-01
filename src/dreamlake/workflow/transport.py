@@ -22,6 +22,7 @@ log = logging.getLogger("dreamlake.workflow")
 Event = dict[str, Any]
 MAX_BATCH = 200
 MAX_BYTES = 900_000
+MAX_IMAGE_BYTES = 4 * 1024 * 1024
 SILENCE = 40.0  # the server says something every 15 s
 News = Callable[[Event], None]
 
@@ -278,11 +279,77 @@ class HttpSink:
         self._client.close()
 
 
+class ImageDelivery:
+    """Remember failed uploads so later events cannot point to missing pictures."""
+
+    def __init__(self, sink: Sink) -> None:
+        self.sink = sink
+        self.failed: set[str] = set()
+
+    def upload(self, blob: Blob) -> None:
+        if not blob.mime.startswith("image/"):
+            self.sink.blob(blob)
+            return
+        ref = blob.ref
+        if ref in self.failed:
+            return
+        if len(blob.data) > MAX_IMAGE_BYTES:
+            reason = "encoded image exceeds 4 MiB"
+        else:
+            try:
+                self.sink.blob(blob)
+                return
+            except Exception as error:
+                # Transport errors may include credentials or file paths.
+                reason = f"upload failed ({type(error).__name__})"
+        self.failed.add(ref)
+        log.warning("Live workflow omitted a picture because %s. Recording continues.", reason)
+
+    def events(self, batch: Iterable[Event]) -> Iterable[Event]:
+        def missing(image: Any) -> bool:
+            return isinstance(image, dict) and image.get("src") in self.failed
+
+        for event in batch:
+            if not self.failed:
+                yield event
+                continue
+            if event["op"] == "frame" and missing(event.get("image")):
+                if event.get("values") or event.get("text"):
+                    yield {k: v for k, v in event.items() if k != "image"}
+                continue
+            if event["op"] == "node":
+                fields = event["set"].copy()
+                if missing(fields.get("result")):
+                    del fields["result"]
+                images = fields.get("images") or []
+                kept = [image for image in images if not missing(image)]
+                if kept and len(kept) != len(images) and fields.get("kind") in ("input", "request"):
+                    fields["images"] = kept
+                elif len(kept) != len(images):
+                    # Marks, selections and cameras index the original list. Never shift an index.
+                    for key in ("images", "marks", "selected"):
+                        fields.pop(key, None)
+                    if fields.get("space"):
+                        space = fields["space"].copy()
+                        if "cameras" in space:
+                            space["cameras"] = [{k: v for k, v in camera.items() if k != "image"}
+                                                for camera in space["cameras"]]
+                        fields["space"] = space
+                    elif fields.get("view") in ("image", "compare", "marks", "segments", "selection"):
+                        fields["view"] = "data"
+                given = fields.get("input")
+                if isinstance(given, dict) and given.get("images"):
+                    fields["input"] = {**given, "images": [im for im in given["images"] if not missing(im)]}
+                event = {**event, "set": fields}
+            yield event
+
+
 class Outbox:
     """One sender thread: keeps order, batches, and reports trouble instead of raising it."""
 
     def __init__(self, sink: Sink, interval: float = 0.05, *, start: Callable[[], None] | None = None) -> None:
         self.sink, self.interval = sink, interval
+        self._images = ImageDelivery(sink)
         self.error: Exception | None = None
         self._queue: queue.Queue[Any] = queue.Queue()
         self._thread = threading.Thread(target=self._run, args=(start,), name="dreamlake-workflow", daemon=True)
@@ -304,6 +371,8 @@ class Outbox:
             log.warning("The live canvas is still sending. Call flush() before close() to wait for delivery.")
 
     def _send(self, events: list[Event]) -> None:
+        if self._images.failed:
+            events = list(self._images.events(events))
         start = size = 0
         for i, event in enumerate(events):
             n = len(json.dumps(event).encode())
@@ -344,7 +413,7 @@ class Outbox:
                     continue
                 if isinstance(item, Blob):
                     # An image goes ahead of the events that show it.
-                    self._try(self.sink.blob, item)
+                    self._try(self._images.upload, item)
                     continue
                 self._try(self._send, pending)
                 pending = []
@@ -363,12 +432,13 @@ def replay(folder: str | os.PathLike, sink: Sink, *, speed: float = 1.0,
     info = json.loads((root / "session.json").read_text())
     info.update({k: v for k, v in (("workflow", workflow), ("session", session)) if v})
     sink.open(info)
+    images = ImageDelivery(sink)
     for file in sorted((root / "blobs").iterdir()):
         kind = {".mp4": "video/mp4", ".gltf-binary": "model/gltf-binary"}.get(file.suffix, f"image/{file.suffix[1:]}")
-        sink.blob(Blob(file.read_bytes(), kind, 0, 0))
+        images.upload(Blob(file.read_bytes(), kind, 0, 0))
     events: Iterable[Event] = map(json.loads, (root / "events.jsonl").read_text().splitlines())
     last, batch = None, []
-    for event in events:
+    for event in images.events(events):
         if speed and last is not None and event["at"] - last > 20:
             sink.events(batch)
             batch = []

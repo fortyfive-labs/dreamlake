@@ -126,14 +126,21 @@ with wf.session("preview", sink=wf.MemorySink()) as run:
 
 If you already have a named function `render` and its resolved bundle
 reference, `agent.udf(render, bundle="lab/vision@7")` takes the method
-from the function name and the version from the pin. An entry suffix
-such as `#scene` does not name the method. Supply `method` explicitly
-for aliases. A title alone never implies a bundle. Moving aliases such
-as `latest` are invalid.
+from the function name and the version from the pin. Pass a positive
+snapshot number as text or an immutable release tag such as `v1.0.0`.
+Moving aliases and unprefixed tags such as `1.0.0` are invalid.
+
+For `agent.udf(render, bundle="your-team/tabletop@1#pick-block:mjlab")`
+the node stores `your-team/tabletop`, `"1"` and `render`. The entry and
+backend select the implementation in the caller and are omitted from
+the node. Supply `method` explicitly for aliases. A title alone never
+implies a bundle.
 
 Both forms accept one `result` alongside `data`. Use the same image
 inputs as `agent.image`. Review the pixels first. The recorder redacts
-the caption but cannot redact pixels. On an explicit unknown-field
+the caption but cannot redact pixels. An encoded picture over 4 MiB
+or a failed upload produces a warning. The call still arrives without
+the picture. On an explicit unknown-field
 refusal from an older server, delivery retries without the details and
 picture. An uploaded blob can remain in the workflow.
 

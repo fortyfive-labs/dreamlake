@@ -633,10 +633,13 @@ class Session:
         return blob.image(caption)
 
     def _blob(self, blob: Blob) -> str:
-        if blob.ref not in self._blobs:
-            self._blobs.add(blob.ref)
-            self._outbox.put(blob)
-        return blob.ref
+        ref = blob.ref
+        with self._lock:
+            # Another invocation can reuse the image as soon as it sees the ref.
+            if ref not in self._blobs:
+                self._outbox.put(blob)
+                self._blobs.add(ref)
+        return ref
 
     def _node(self, prefix: str, **fields: Any) -> Node:
         node = Node(self, self._id(prefix))

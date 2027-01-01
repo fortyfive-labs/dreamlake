@@ -420,7 +420,7 @@ def test_invocations_record_pins_images_and_distinct_ids():
         agent.udf(render).finish(data={"count": 1})
         agent.udf(render, bundle="lab/vision@7#scene").finish(
             result=np.zeros((12, 20, 3), np.uint8), caption="token=" + "x" * 40)
-        agent.udf("Preview", bundle="lab/vision", version="1.4.2", method="render").finish("error")
+        agent.udf("Preview", bundle="lab/vision", version="v1.4.2", method="render").finish("error")
         for bad in [dict(bundle="lab/vision"), dict(method="render"), dict(bundle="lab/vision@latest"),
                     dict(bundle="lab/vision@3", version="2"), dict(bundle="lab/vision@3", method="bad name")]:
             with pytest.raises(ValueError):
@@ -434,7 +434,7 @@ def test_invocations_record_pins_images_and_distinct_ids():
     assert (pinned["bundle"], pinned["version"], pinned["method"]) == ("lab/vision", "7", "render")
     assert pinned["result"]["src"] in sink.blobs and pinned["result"]["height"] == 12
     assert "x" * 40 not in json.dumps(sink.log)
-    assert failed["status"] == "error" and failed["version"] == "1.4.2"
+    assert failed["status"] == "error" and failed["version"] == "v1.4.2"
 
 
 @pytest.mark.parametrize("socket", [True, False])
@@ -469,3 +469,83 @@ def test_legacy_udf_delivery(socket, monkeypatch):
         sink.events([start, end])
     assert len(batches) == 3
     sink.close()
+
+
+def test_bundle_versions_and_backend_selectors():
+    from pathlib import Path
+
+    versions = json.loads(Path(__file__).with_name("live-udf-versions.json").read_text())
+
+    def render():
+        raise AssertionError("never called")
+
+    with wf.Session("demo", sink := wf.MemorySink()) as session:
+        agent = session.agent("Check")
+        for version in versions["valid"]:
+            agent.udf(render, bundle="lab/vision", version=version).finish()
+        for version in versions["invalid"]:
+            with pytest.raises(ValueError, match="version"):
+                agent.udf(render, bundle="lab/vision", version=version)
+        for suffix in ("entry:", ":mjlab", "entry:a:b", "a/b"):
+            with pytest.raises(ValueError, match="backend"):
+                agent.udf(render, bundle=f"lab/vision@1#{suffix}")
+        agent.udf(render, bundle="your-team/tabletop@1#pick-block:mjlab").finish()
+        agent.udf("Preview", bundle="your-team/tabletop@v1.0.0#pick-block:mjlab", method="draw").finish()
+    nodes = [n for n in fold(sink.log)[0].values() if n["kind"] == "udf"]
+    assert [n["version"] for n in nodes] == versions["valid"] + ["1", "v1.0.0"]
+    assert [(n["bundle"], n["method"]) for n in nodes[-2:]] == [
+        ("your-team/tabletop", "render"), ("your-team/tabletop", "draw")]
+
+
+@pytest.mark.parametrize("oversized", [True, False])
+def test_image_failure_keeps_call_and_omits_later_references(oversized, caplog):
+    class Reject(wf.MemorySink):
+        attempts = 0
+
+        def blob(self, blob):
+            self.attempts += 1
+            raise RuntimeError("transport details")
+
+    size = 1280 if oversized else 12
+    picture = np.random.default_rng(1).integers(256, size=(size, size, 4), dtype=np.uint8)
+    with wf.Session("demo", sink := Reject()) as session:
+        agent = session.agent("Check")
+        agent.udf("render").finish(result=picture, data={"score": 9})
+        session.flush()
+        agent.udf("render").finish(result=picture)
+        agent.image(picture)
+        agent.done()
+        session.flush()
+    assert sink.attempts == (0 if oversized else 1)
+    assert len(caplog.records) == 1
+    assert ("4 MiB" if oversized else "upload failed") in caplog.text
+    assert "transport details" not in caplog.text
+    assert "blob:" not in json.dumps(sink.log)
+    first, second = [n for n in fold(sink.log)[0].values() if n["kind"] == "udf"]
+    assert first["data"] == {"score": 9}
+    assert first["status"] == second["status"] == "done"
+    assert "result" not in first and "result" not in second
+    assert sink.log[-1]["status"] == "completed"
+
+
+def test_one_failed_picture_does_not_affect_another(caplog):
+    class RejectSmall(wf.MemorySink):
+        def blob(self, blob):
+            if blob.width == 4:
+                raise RuntimeError("unavailable")
+            super().blob(blob)
+
+    small = np.zeros((4, 4), np.uint8)
+    large = np.zeros((8, 8), np.uint8)
+    with wf.Session("demo", sink := RejectSmall()) as session:
+        session.input("Input", images=[small, large])
+        agent = session.agent("Check")
+        agent.udf("render").finish(result=small)
+        agent.udf("render").finish(result=large)
+        session.flush()
+    nodes = list(fold(sink.log)[0].values())
+    first, second = [n for n in nodes if n["kind"] == "udf"]
+    assert "result" not in first
+    assert second["result"]["src"] in sink.blobs
+    assert nodes[0]["images"] == [second["result"]]
+    assert len(caplog.records) == 1

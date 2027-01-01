@@ -22,6 +22,7 @@ from ..transport import (
     BatchRefused,
     FileSink,
     HttpSink,
+    ImageDelivery,
     MemorySink,
     Sink,
     WorkflowError,
@@ -233,6 +234,7 @@ class Follower:
         self.about = {key.casefold(): excerpt(clean(self.reader.redact, value)) for key, value in (about or {}).items()}
         self.question = excerpt(clean(self.reader.redact, question)) if question else None
         self.pictures = Pictures(pictures, self.reader.redact)
+        self._delivery = ImageDelivery(sink)
         self._sent_blobs: set[str] = set()
         self._views: OrderedDict[tuple[str, str], str] = OrderedDict()
         self._paths: OrderedDict[tuple[str, str], tuple[int, bool]] = OrderedDict()
@@ -252,12 +254,12 @@ class Follower:
     def send(self, events: list[dict[str, Any]]) -> None:
         for ref in list(self.pictures.blobs):
             if ref not in self._sent_blobs:
-                self.sink.blob(self.pictures.blobs[ref])
+                self._delivery.upload(self.pictures.blobs[ref])
                 self._sent_blobs.add(ref)
             del self.pictures.blobs[ref]
         batch: list[dict[str, Any]] = []
         size = 0
-        for event in events:
+        for event in self._delivery.events(events):
             n = len(json.dumps(event).encode())
             if batch and (len(batch) >= MAX_BATCH or size + n > MAX_BYTES):
                 self._post(batch)

@@ -8,8 +8,10 @@ from datetime import date
 from pathlib import Path
 
 from ...transport import FileSink, MemorySink
+from ..calls import bundle_fields
 from ..follow import Follower, LiveSink, Store, live_id
 from ..reader import digest
+from ..redact import Redactor
 from . import find, recover, resolve
 
 
@@ -36,15 +38,23 @@ def _results(path: Path):
     return read
 
 
+class InvalidPin(ValueError):
+    """A configuration error safe to report without exposing user-supplied values."""
+
+
 def config(path: Path):
     options = json.loads(path.read_text())
     if options.keys() - {"tasks", "about", "question", "stages", "udfs"}:
         raise ValueError("unknown recorder option")
     options["phases"] = [{"at": stage["at"], "phase": stage["title"]} for stage in options.pop("stages", [])]
-    for program in options.get("udfs", []):
+    for index, program in enumerate(options.get("udfs", [])):
         if not program.get("name") or not program.get("pattern"):
             raise ValueError("each program needs a name and pattern")
         re.compile(program["pattern"])
+        try:
+            bundle_fields(Redactor(), program.get("bundle"), program.get("version"), program.get("method"))
+        except ValueError as error:
+            raise InvalidPin(f"udfs[{index}]: {error}") from error
         if "results" in program:
             file = path.parent / program["results"]
             if file.suffix != ".json":
@@ -103,6 +113,8 @@ def main(argv=None):
         parser.error(str(error))
     try:
         options = config(args.config) if args.config else {}
+    except InvalidPin as error:
+        parser.error(str(error))
     except (OSError, ValueError, TypeError, KeyError, AttributeError, re.error):
         parser.error("cannot read recorder configuration, check the JSON and program patterns")
     if options.get("udfs") and not args.calls:
