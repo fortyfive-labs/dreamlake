@@ -207,6 +207,16 @@ class HttpSink:
             log.warning("Older server, recording without UDF bundle details or result pictures")
             self._batch(legacy)
 
+    def review_patch(self, event: Event) -> None:
+        """Separate HTTP write, leaving the outbox's single socket receipt alone."""
+        self._post(f"/{self.session}/events", json={"ref": secrets.token_hex(12), "events": [event]})
+
+    def review_output(self, node: str) -> Event:
+        response = self._client.get(f"{self.base}/{self.session}")
+        if not response.is_success:
+            raise WorkflowError(f"Cannot read the review ({response.status_code})")
+        return response.json()["nodes"].get(node, {})
+
     def _batch(self, events: list[Event]) -> None:
         ref = secrets.token_hex(12)
         reply = self._send(ref, events)
@@ -374,6 +384,9 @@ class Outbox:
         self._queue: queue.Queue[Any] = queue.Queue()
         self._thread = threading.Thread(target=self._run, args=(start,), name="dreamlake-workflow", daemon=True)
         self._thread.start()
+
+    def missing_images(self, refs: set[str]) -> bool:
+        return not self._images.failed.isdisjoint(refs)
 
     def put(self, item: Event | Blob) -> None:
         self._queue.put(item)

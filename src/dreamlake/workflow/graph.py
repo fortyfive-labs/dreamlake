@@ -113,6 +113,67 @@ def line(points: Iterable[Point], label: str | None = None, *, color: int | None
     return _mark("line", points, label, color, score)
 
 
+def _check_timeout(timeout: float | None) -> None:
+    if timeout is not None and (not math.isfinite(timeout) or timeout < 0):
+        raise ValueError("timeout must be nonnegative and finite")
+
+
+class Review:
+    """An output submission. A timeout leaves it waiting and available for another read."""
+
+    def __init__(self, session: Session, node: str) -> None:
+        self.session, self.node = session, node
+        self.status = "waiting"
+        self.comment: str | None = None
+        self.answer: dict[str, Any] | None = None
+
+    def _write(self, fields: dict[str, Any]) -> None:
+        if self.session._closed.is_set():
+            raise WorkflowError("this session is closed")
+        self.session.flush()
+        if fields.get("review") and self.session._outbox.missing_images(self.session._outputs[self.node]):
+            raise WorkflowError("Cannot request a review because an output picture was not uploaded")
+        sink = self.session.sink
+        event = {"op": "node", "id": self.node, "at": _now(), "set": fields}
+        # An old server can refuse this patch without taking buffered work with it.
+        if isinstance(sink, HttpSink):
+            sink.review_patch(event)
+        else:
+            sink.events([event])
+
+    def withdraw(self) -> None:
+        """Close a waiting review. An answer that won the race cannot be withdrawn."""
+        self._write({"review": None})
+        self.status = "withdrawn"
+
+    def read(self) -> Review:
+        """Read the persisted decision, even after the original act has expired."""
+        sink = self.session.sink
+        if not isinstance(sink, HttpSink):
+            raise WorkflowError("reading a review requires a live DreamLake connection")
+        output = sink.review_output(self.node)
+        if output.get("kind") != "output" or not output.get("question"):
+            raise WorkflowError("no review for this output")
+        review = output.get("review") or {}
+        self.status = review.get("status", "withdrawn")
+        self.comment = review.get("comment")
+        self.answer = output.get("reviewAnswer")
+        return self
+
+    def wait(self, timeout: float | None = None) -> Review:
+        """Poll until answered or withdrawn. Timeout is in seconds after submission."""
+        _check_timeout(timeout)
+        deadline = None if timeout is None else time.monotonic() + timeout
+        while not self.session._closed.is_set():
+            self.session._people._raise_if_stopped()
+            if self.read().status != "waiting":
+                break
+            delay = 1.0 if deadline is None else min(1.0, deadline - time.monotonic())
+            if delay <= 0 or self.session._closed.wait(delay):
+                break
+        return self
+
+
 class Node:
     """Anything on the canvas. Pass it to other calls to connect things."""
 
@@ -358,6 +419,24 @@ class Agent(Node):
                 again(act.prompt.get("raw") or act.text)"""
         return self.session._people.inbox(self.id, timeout, verbs or ("message",))
 
+    def review(self, result: Any, *, question: str, wait: bool = True,
+               timeout: float | None = None) -> Review:
+        """Submit an image or output for a person's decision. Use a fresh output for a revision."""
+        if not isinstance(question, str) or not question.strip() or len(question) > LIMIT:
+            raise ValueError("question must have 1 to 4000 characters and not be blank")
+        _check_timeout(timeout)
+        if wait and not isinstance(self.session.sink, HttpSink):
+            raise WorkflowError("waiting for a review requires a live connection. Use wait=False to record")
+        if isinstance(result, Node):
+            if result.session is not self.session or result.id not in self.session._outputs:
+                raise ValueError("review needs an output from this session")
+            node = result
+        else:
+            node = self.image(result)
+        review = Review(self.session, node.id)
+        review._write({"question": question, "review": {"status": "waiting"}})
+        return review.wait(timeout) if wait else review
+
     def ask(self, question: str, *, timeout: float | None = None) -> Act | None:
         """Ask the people at the canvas, and wait for approve, reject or a message.
 
@@ -435,6 +514,7 @@ class Agent(Node):
         if producer and (producer not in self._invocations or producer.kind != "udf" or producer.status == "denied"):
             raise ValueError("producer must be a program of this agent")
         node = self.session._node("out", kind="output", view=view, title=title, final=final, **fields)
+        self.session._outputs[node.id] = {im["src"] for im in fields.get("images") or []}
         self.session.connect(producer or self, node, "output")
         for source in _many(sources):
             self.session.connect(source, node, "depends")
@@ -538,6 +618,7 @@ class Session:
         self._links: list[dict[str, str]] = []
         self._blobs: set[str] = set()
         self._closed = threading.Event()
+        self._outputs: dict[str, set[str]] = {}
         self._things: dict[str, Node] = {}
         self._people = People(self)
         self._requests: list[str] = []  # acts that this session answers with its end
@@ -733,6 +814,11 @@ class Session:
                 ids = [a.id for a in self._agents if a.status in ALIVE]
             if ids and not self._closed.is_set():
                 self._outbox.put({"op": "beat", "at": _now(), "ids": ids})
+
+    def review(self, node: str) -> Review:
+        """Resume an existing review by its output ID."""
+        self.flush()
+        return Review(self, node).read()
 
     def flush(self) -> None:
         """Wait until the canvas has everything. Raises the first delivery problem, if any."""

@@ -286,3 +286,23 @@ errors. For a local test, pass `sink=wf.MemorySink()` in place of
 See the [canvas guide](https://docs.dreamlake.ai/workflows/live) for
 outputs and the [CLI guide](https://cli.dreamlake.ai/workflows/live)
 to follow the run from a terminal.
+
+## Ask a person to review an output
+
+```python
+check = agent.review(picture, question="Keep this crop?", timeout=60)
+if check.status == "waiting":
+    print(check.node)  # save this output ID for later
+elif check.status == "rejected":
+    print(check.comment)
+```
+
+Pass an image or an output from the same session. To continue immediately after
+submission, use `check = agent.review(output, question="Keep?", wait=False)`.
+Use `check.read()`, `check.wait(timeout=30)` or `run.review(check.node)` on a
+connected session. Only `approved` means yes. A rejection includes a comment.
+`check.answer` carries the act ID, person and server time. A timeout in seconds
+leaves the review open. Call `check.withdraw()` while waiting to cancel it.
+Each revision needs a new output. A failed submission raises `WorkflowError`
+without retrying it as an ordinary question. File recordings support submission
+with `wait=False` only. A live answer requires a canvas with output review controls.

@@ -11,7 +11,7 @@
         mug.residual(0.8, target=0.01)
 """
 
-from .graph import Agent, Node, Session, box, line, point, polygon, session
+from .graph import Agent, Node, Review, Session, box, line, point, polygon, session
 from .people import Act, Stopped
 from .serve import Request, serve
 from .source import Source, SourceFile
@@ -19,7 +19,7 @@ from .space import camera, item, layer
 from .transport import FileSink, HttpSink, MemorySink, WorkflowError, replay
 
 __all__ = [
-    "Act", "Agent", "FileSink", "HttpSink", "MemorySink", "Node", "Request", "Session", "Source", "SourceFile",
+    "Act", "Agent", "FileSink", "HttpSink", "MemorySink", "Node", "Request", "Review", "Session", "Source", "SourceFile",
     "Stopped", "WorkflowError",
     "box", "camera", "item", "layer", "line", "point", "polygon", "replay", "serve", "session",
 ]

@@ -116,6 +116,10 @@ class People:
                 self._known.add(act["id"])
                 node = self.session._find(act["node"]) if act.get("node") else None
                 fields = dict(self._fields.get(act.get("node"), {}))
+                # The server acknowledged this decision in the same batch.
+                # Never deliver it again to a program's generic act handlers.
+                if (fields.get("reviewAnswer") or {}).get("id") == act["id"]:
+                    continue
                 given = getattr(node, "_prompt", {})
                 prompt = {k: v for k, v in (fields.get("prompt") or {}).items() if v != given.get(k)} if act["verb"] == "prompt" else {}
                 text = act.get("text") or prompt.get("detail") or prompt.get("summary", "")
