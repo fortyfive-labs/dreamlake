@@ -166,6 +166,9 @@ __all__ += ["SavedLinks", "links", "new_link_id"]
 from .bundle_search import Bundles, BundleSearchError, AssetSearchPage, AssetHit, PhysicalEvidence, IndexedVersion
 __all__ += ["Bundles", "BundleSearchError", "AssetSearchPage", "AssetHit", "PhysicalEvidence", "IndexedVersion"]
 
+from .bundle_visibility import BundleAccess, BundleVisibilityError, EntryFiles
+__all__ += ["BundleAccess", "BundleVisibilityError", "EntryFiles"]
+
 from .sandboxes import Sandboxes, AsyncSandboxes, SandboxReference, SandboxProcessReference, sandbox_reference, sandbox_process_reference, SandboxError, SandboxRequestNotSent, SandboxHttpError, SandboxTransportError, SandboxTimeout
 __all__ += ["Sandboxes", "AsyncSandboxes", "SandboxReference", "SandboxProcessReference", "sandbox_reference", "sandbox_process_reference", "SandboxError", "SandboxRequestNotSent", "SandboxHttpError", "SandboxTransportError", "SandboxTimeout"]
 

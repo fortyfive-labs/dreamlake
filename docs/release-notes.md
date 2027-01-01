@@ -1,5 +1,11 @@
 # Release notes
 
+## 0.79.0 — Who can open a bundle or its entries
+
+- `client.bundles.visibility`, `set_visibility` and `set_entry_visibility` read and set
+  [who can open a bundle or single entries of it](bundle-visibility.md). `entry_files` names
+  the files that would open.
+
 ## 0.78.0 — Readers of a page's private bundles
 
 A page can list entries of private bundles. Sharing the page does not
