@@ -192,3 +192,65 @@ def test_invalid_search_fails_without_network(kwargs):
 def test_search_errors_raise(status, body):
     with pytest.raises(ArtifactError):
         api(lambda request: httpx.Response(status, json=body)).search("team", "x")
+
+
+GRANT = {"id": "f" * 64, "bundle": "team/piles", "entries": ["a"], "active": True}
+
+
+def test_bundle_access_lists_grants_and_revokes():
+    calls = []
+
+    def serve(request):
+        calls.append(request)
+        return httpx.Response(200, json={"bundles": [], "grants": [GRANT]})
+
+    artifacts = api(serve)
+    assert artifacts.bundle_access("team", "report")["grants"] == [GRANT]
+    assert artifacts.grant_bundle_access("team", "report", user="alice") == [GRANT]
+    artifacts.grant_bundle_access("team", "report", team="my-org/labelers", bundles={"piles": ["a", "b"], "cart": None})
+    artifacts.revoke_bundle_access("team", "report", GRANT["id"])
+    path = "/namespaces/team/artifacts/report/bundle-grants"
+    assert [(r.method, r.url.path) for r in calls] == [
+        ("GET", path), ("POST", path), ("POST", path), ("DELETE", f"{path}/{GRANT['id']}")]
+    assert json.loads(calls[1].content) == {"user": "alice"}
+    assert json.loads(calls[2].content) == {
+        "team": "my-org/labelers", "bundles": [{"alias": "piles", "entries": ["a", "b"]}, {"alias": "cart"}]}
+
+
+def test_bundle_access_refuses_unclear_requests_before_the_network():
+    def unexpected(request):
+        raise AssertionError("unexpected request")
+
+    artifacts = api(unexpected)
+    for bad in ({}, {"user": "a", "team": "b/c"}, {"team": "labelers"}, {"user": "a", "bundles": {}},
+                {"user": "a", "bundles": {"piles": []}}):
+        with pytest.raises(ValueError):
+            artifacts.grant_bundle_access("team", "report", **bad)
+    with pytest.raises(ValueError):
+        artifacts.revoke_bundle_access("team", "report", "../x")
+
+
+def test_bundle_access_error_has_a_stable_code_and_a_sentence():
+    artifacts = api(lambda request: httpx.Response(
+        404, json={"error": "No DreamLake user 'x'", "code": "USER_NOT_FOUND"}))
+    with pytest.raises(ArtifactError) as caught:
+        artifacts.grant_bundle_access("team", "report", user="x")
+    assert (caught.value.status, caught.value.code, str(caught.value)) == (
+        404, "USER_NOT_FOUND", "No DreamLake user 'x'")
+
+
+def test_bundle_access_can_name_a_version():
+    calls = []
+
+    def serve(request):
+        calls.append(request)
+        return httpx.Response(200, json={"bundles": [], "grants": []})
+
+    artifacts = api(serve)
+    artifacts.bundle_access("team", "report", version=2)
+    artifacts.grant_bundle_access("team", "report", user="alice", version=2)
+    assert calls[0].url.params["version"] == "2"
+    assert json.loads(calls[1].content) == {"user": "alice", "version": 2}
+    for bad in (0, True, "2"):
+        with pytest.raises(ValueError):
+            artifacts.bundle_access("team", "report", version=bad)
