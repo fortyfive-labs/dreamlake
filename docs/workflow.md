@@ -290,13 +290,21 @@ to follow the run from a terminal.
 ## Ask a person to review an output
 
 ```python
-check = agent.review(picture, question="Keep this crop?", timeout=60)
-if check.status == "waiting":
-    print(check.node)  # save this output ID for later
-elif check.status == "rejected":
-    print(check.comment)
+out = agent.image(picture)
+while True:
+    check = agent.review(out, question="Keep this crop?")
+    if check.status == "approved":
+        publisher = run.agent("Publish", input=out)
+        publisher.data({"published": publish_crop(picture)}, sources=[out], final=True)
+        publisher.done()
+        break
+    if check.status != "rejected":
+        break
+    picture = revise_crop(picture, check.comment)
+    out = agent.image(picture, sources=[out])
 ```
 
+Here `revise_crop` and `publish_crop` are your own functions.
 Pass an image or an output from the same session. To continue immediately after
 submission, use `check = agent.review(output, question="Keep?", wait=False)`.
 Use `check.read()`, `check.wait(timeout=30)` or `run.review(check.node)` on a
@@ -311,5 +319,6 @@ Unlimited waits print the run address once to stderr. Review waiters use the
 session connection and a shared snapshot fallback. Temporary read failures
 back off and retry until the timeout. Sign in again on 401, check access on
 403, and verify the session on 404. Only a browser login can answer.
-Finish the output and its connections before submitting it. Later changes
-raise `ValueError` locally so the remaining recording can still be sent.
+Finish the output and incoming connections before submitting it. New outgoing
+connections can use it in any review state. Editing existing connections or
+removing a connected agent raises `ValueError` locally and preserves other work.

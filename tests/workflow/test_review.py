@@ -142,3 +142,81 @@ def test_locked_output_fails_locally_without_losing_new_work():
         next_output = agent.output("data")
         run.flush()
         assert any(e.get("id") == next_output.id for e in run.sink.log)
+
+
+def test_review_edges_are_directional_and_refusals_are_atomic():
+    with wf.session("demo", sink=wf.MemorySink()) as run, wf.session("other", sink=wf.MemorySink()) as other:
+        agent = run.agent("Render")
+        out = agent.data({"version": 1})
+        wire = run.connect(agent, out, "depends")
+        review = agent.review(out, question="Keep?", wait=False)
+        consumer = run.agent("Check", input=out)
+        downstream = run.connect(out, consumer)
+        other_input = other.input("Other")
+        run.flush()
+        before = list(run.sink.log)
+        ids = set(run._things)
+        for attempt in [
+            agent.remove, consumer.remove, wire.remove, downstream.remove, lambda: wire.state("ok"),
+            lambda: downstream.state("ok"), lambda: run.connect(consumer, out),
+            lambda: out.link("url", "https://example.invalid"), lambda: out.push(np.zeros((8, 8, 3), dtype=np.uint8)),
+            lambda: agent.space(into=out, cameras=[{"image": np.zeros((8, 8, 3), dtype=np.uint8)}]),
+            lambda: run.agent("Partial", input=[out, other_input]),
+            lambda: agent.data({}, sources=[out, other_input]),
+        ]:
+            with pytest.raises(ValueError):
+                attempt()
+        run.flush()
+        assert run.sink.log == before
+        assert set(run._things) == ids and run._agents == [agent, consumer]
+        assert not out._links and out._frame == -1 and not run.sink.blobs
+        review.withdraw()
+        inline = consumer.data({}, sources=[out], question="Keep?", review={"status": "waiting"})
+        with pytest.raises(ValueError, match="submitted"):
+            inline.remove()
+        conclusion = consumer.data({"done": True}, sources=[out])
+        run.flush()
+        assert any(e["op"] == "edge" and e["set"]["from"] == out.id and e["set"]["to"] == conclusion.id
+                   for e in run.sink.log)
+
+
+def test_review_revision_to_publication_on_local_server():
+    """Use a fresh live server fixture with separate program and browser logins."""
+    import os
+    import uuid
+
+    env = os.environ
+    remote = env.get("DL_REVIEW_TEST_URL")
+    if not remote:
+        pytest.skip("requires the live server fixture")
+    assert remote.startswith("http://127.0.0.1:")
+    ns, name, session = (env["DL_REVIEW_TEST_" + key] for key in ("NS", "NAME", "SESSION"))
+    sink = wf.HttpSink(ns, remote=remote, token=env["DL_REVIEW_TEST_PROGRAM"])
+    with httpx.Client(headers={"Authorization": "Bearer " + env["DL_REVIEW_TEST_BROWSER"]}) as browser:
+        url = f"{remote}/namespaces/{ns}/workflows/{name}/live/{session}"
+
+        def decide(review, verb, text=""):
+            browser.post(url + "/events", json={"events": [
+                {"op": "act", "verb": verb, "node": review.node, "text": text, "at": 1, "id": uuid.uuid4().hex}
+            ]}).raise_for_status()
+            return review.wait(timeout=5)
+
+        with wf.session(name, id=session, sink=sink) as run:
+            maker = run.agent("Render")
+            first = maker.data({"version": 1})
+            rejected = decide(maker.review(first, question="Keep?", wait=False), "reject", "Crop")
+            assert rejected.status == "rejected" and rejected.comment == "Crop"
+            revised = maker.data({"version": 2}, sources=[first])
+            approved = decide(maker.review(revised, question="Keep?", wait=False), "approve")
+            assert approved.status == "approved"
+            maker.done()
+            publisher = run.agent("Publish", input=revised)
+            with pytest.raises(ValueError, match="submitted"):
+                maker.remove()
+            conclusion = publisher.data({"published": True}, sources=[revised], final=True)
+            publisher.done()
+            run.flush()
+        snapshot = browser.get(url).raise_for_status().json()
+        assert snapshot["status"] == "completed" and snapshot["nodes"][conclusion.id]["final"]
+        edges = {(e["from"], e["to"]) for e in snapshot["edges"].values()}
+        assert {(first.id, revised.id), (revised.id, publisher.id), (revised.id, conclusion.id)} <= edges

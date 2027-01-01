@@ -233,7 +233,8 @@ class Node:
 
             render.push(picture, step=300, psnr=24.1)
         """
-        self._frame = self._frame + 1 if step is None else int(step)
+        self.session._check_mutable(self.id)
+        next_step = self._frame + 1 if step is None else int(step)
         numbers = {k: float(v) for k, v in values.items()}
         if any(not math.isfinite(v) for v in numbers.values()):
             raise ValueError(f"the numbers of an update must be finite, got {numbers}")
@@ -242,7 +243,8 @@ class Node:
         update = {k: v for k, v in update.items() if v is not None}
         if not update:
             raise ValueError("an update needs an image, a number or a text")
-        self.session._emit("frame", id=self.id, step=self._frame, **update)
+        self.session._emit("frame", id=self.id, step=next_step, **update)
+        self._frame = next_step
 
     def dash(self, *charts: Mapping[str, Any] | str) -> Node:
         """What the detail panel shows: charts in the manner of a `.dashrc`, or the YAML text of one."""
@@ -263,8 +265,10 @@ class Node:
 
         `ref` is `namespace/name`, with a path after `#`. For `repo` and `url` it is an `https:` address.
         A link gives nobody access to the resource."""
-        self._links = _with_link(self._links, kind, ref, label, role)
-        return self.update(links=self._links)
+        links = _with_link(self._links, kind, ref, label, role)
+        self.update(links=links)
+        self._links = links
+        return self
 
     def remove(self) -> None:
         self.session._emit("remove", id=self.id)
@@ -546,11 +550,19 @@ class Agent(Node):
             fields["madeBy"] = made_by.id
         if producer and (producer not in self._invocations or producer.kind != "udf" or producer.status == "denied"):
             raise ValueError("producer must be a program of this agent")
+        dependencies = _many(sources)
+        for source in dependencies:
+            self.session._check_source(source)
+        # An inline question must follow all incoming wires as well.
+        submission = {k: fields.pop(k) for k in ("question", "review") if k in fields}
+        images = {im["src"] for im in fields.get("images") or []}
         node = self.session._node("out", kind="output", view=view, title=title, final=final, **fields)
-        self.session._outputs[node.id] = {im["src"] for im in fields.get("images") or []}
+        self.session._outputs[node.id] = images
         self.session.connect(producer or self, node, "output")
-        for source in _many(sources):
+        for source in dependencies:
             self.session.connect(source, node, "depends")
+        if submission:
+            node.update(**submission)
         return node
 
     def image(self, image: Any, *, title: str | None = None, caption: str | None = None, **kw: Any) -> Node:
@@ -578,6 +590,8 @@ class Agent(Node):
 
         `into` is an earlier space: it then shows these parts instead, for a scene that grows."""
         if into:
+            self.session._check_source(into)
+            self.session._check_mutable(into.id)
             return into.update(**self.session._space(layers, cameras, objects), **({"title": title} if title else {}))
         return self.output("space", title=title, **self.session._space(layers, cameras, objects), **kw)
 
@@ -652,6 +666,7 @@ class Session:
         self._blobs: set[str] = set()
         self._closed = threading.Event()
         self._submitted: set[str] = set()
+        self._edges: dict[str, tuple[str, str]] = {}
         self._outputs: dict[str, set[str]] = {}
         self._things: dict[str, Node] = {}
         self._people = People(self)
@@ -684,17 +699,44 @@ class Session:
     def _id(self, prefix: str) -> str:
         with self._lock:
             self._count += 1
+            while f"{prefix}-{self._count}" in self._submitted:
+                self._count += 1
             return f"{prefix}-{self._count}"
+
+    def _check_mutable(self, *ids: str) -> None:
+        if any(key in self._submitted for key in ids):
+            raise ValueError("Cannot change a submitted output or its existing connections. Create a new output for the next version")
 
     def _emit(self, op: str, **fields: Any) -> None:
         if self._closed.is_set():
             raise WorkflowError("this session is closed")
-        targets = ([fields.get("id")] if op in ("node", "log", "frame", "residual", "text", "remove")
-                   else [fields.get("from"), fields.get("to")] if op == "message"
-                   else [fields["set"].get("from"), fields["set"].get("to")] if op == "edge" else [])
-        if any(key in self._submitted for key in targets):
-            raise ValueError("Cannot change a submitted output. Create a new output for the next version")
-        self._outbox.put({"op": op, "at": _now(), **fields})
+        key = fields.get("id", "")
+        # Removing a node implicitly removes all its wires. Check before
+        # queuing anything, including changes to a wire by ID alone.
+        with self._lock:
+            if op in ("node", "log", "frame", "residual", "text", "remove"):
+                self._check_mutable(key)
+            if op == "message":
+                self._check_mutable(fields["from"], fields["to"])
+            if op == "edge":
+                if key in self._edges:
+                    self._check_mutable(*self._edges[key])
+                elif "to" in fields["set"]:
+                    self._check_mutable(fields["set"]["to"])
+                else:
+                    raise ValueError("This connection was removed")
+            if op == "remove":
+                gone = [edge for edge, pair in self._edges.items() if key == edge or key in pair]
+                for edge in gone:
+                    self._check_mutable(*self._edges[edge])
+            self._outbox.put({"op": op, "at": _now(), **fields})
+            if op == "node" and key in self._outputs and fields["set"].get("review") == {"status": "waiting"}:
+                self._submitted.add(key)
+            if op == "edge" and key not in self._edges:
+                self._edges[key] = (fields["set"]["from"], fields["set"]["to"])
+            if op == "remove":
+                for edge in gone:
+                    del self._edges[edge]
 
     def _find(self, id: str) -> Node:
         return self._things.get(id) or Node(self, id)
@@ -821,13 +863,16 @@ class Session:
             if not isinstance(stage_of, str) or not 1 <= len(stage_of.strip()) <= 80:
                 raise ValueError("stage_of must be a session name of 1 to 80 characters")
             stage_of = stage_of.strip()
-        agent = Agent(self, self._id("agent"), name)
-        agent._phase = phase
         sources = _many(input)
+        for source in sources:
+            if isinstance(source, Node):
+                self._check_source(source)
         images = [self._image(i) for i in sources if not isinstance(i, Node)]
         given = {k: v for k, v in (("text", text and _text(text)), ("images", images)) if v}
         fields = {"intent": intent and _text(intent), "input": given or None, "model": model, "phase": phase,
                   "skills": list(skills) if skills else None, "stageOf": stage_of, "about": about and _text(about)}
+        agent = Agent(self, self._id("agent"), name)
+        agent._phase = phase
         agent.update(kind="agent", title=name, status="waiting", at=_now(),
                      **{k: v for k, v in fields.items() if v})
         with self._lock:
@@ -837,10 +882,17 @@ class Session:
                 self.connect(source, agent, "input")
         return agent
 
-    def connect(self, source: Node, target: Node, relation: Relation, label: str | None = None, *,
+    def _check_source(self, node: Node) -> None:
+        if not isinstance(node, Node) or node.session is not self:
+            raise ValueError("Connections require nodes from this session")
+
+    def connect(self, source: Node, target: Node, relation: Relation = "input", label: str | None = None, *,
                 cable: str | None = None, state: State | None = None) -> Edge:
         """Connect two nodes. Connections with the same `cable` run as one ribbon. Without a `state`, the
         canvas takes it from the two ends."""
+        self._check_source(source)
+        self._check_source(target)
+        self._check_mutable(target.id)
         edge = Edge(self, self._id("edge"))
         extra = {k: v for k, v in (("label", label), ("cable", cable), ("state", state)) if v}
         self._emit("edge", id=edge.id, set={
