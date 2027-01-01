@@ -80,6 +80,40 @@ policy. For an existing artifact without an upload, use the SDK method above or
 standalone CLI `dreamlake artifact share latest-only report on` (0.110.1+).
 After an uncertain write, call `get` to reconcile before retrying.
 
+## Let readers use private bundles
+
+A page can list entries of private bundles. Sharing the page does not share those
+bundles: choose who may read them.
+
+```python
+client.artifacts.grant_bundle_access("my-team", "pile-viewer", user="alice")
+client.artifacts.grant_bundle_access("my-team", "pile-viewer", team="my-org/labelers",
+                                     bundles={"piles": ["pile-1", "pile-2"], "cart": None})
+
+access = client.artifacts.bundle_access("my-team", "pile-viewer")
+for grant in access["grants"]:
+    print(grant["id"], grant["bundle"], grant["entries"], grant["active"])
+client.artifacts.revoke_bundle_access("my-team", "pile-viewer", access["grants"][0]["id"])
+```
+
+`bundles` maps the alias a page uses to entry names, or to `None` for all entries it
+lists. Without `bundles`, the grant covers every private bundle of the page. Granting
+again replaces the entries of that bundle for that person or team. Pass `version=2` to
+`grant_bundle_access` or `bundle_access` to use the bundles version 2 lists instead of the
+latest.
+
+An entry that declares no `uses` opens every file of its bundle; `wholeBundle` in each
+listed bundle names those entries. A grant also works in older versions that list the same
+entries: `active` is true while any version gives access, `inVersion` while this one does.
+
+A grant works only through that artifact, and the reader still needs access to the
+artifact itself. You must administer the artifact and be a member of the namespace that
+owns the bundle. After a revoke, links already given out work for up to 15 minutes.
+
+`ArtifactError.code` is stable, for example `USER_NOT_FOUND`, `TEAM_NOT_FOUND`,
+`BUNDLE_NOT_LISTED`, `ENTRY_NOT_LISTED`, `BUNDLE_MEMBER_REQUIRED` or
+`BUNDLE_GRANT_FORBIDDEN`; `str(error)` is a sentence to show.
+
 ## Change an artifact title or URL slug
 
 ```python
