@@ -251,6 +251,15 @@ and pass `--pictures pictures.txt`. The recorder checks the bytes against
 the list before including a picture from the session. It does not
 redact the contents of pictures.
 
+While following Claude Code or Codex, the recorder sends text and calls
+even during a picture upload. It retries network failures, timeouts,
+rate limits and server errors up to five times, waiting 1, 2, 4, 8 and
+16 seconds between attempts. It keeps the approved bytes in memory while
+following the session. Once the upload succeeds, it adds the picture to
+the existing call or output. An oversized or unsupported picture is
+omitted immediately. If all attempts fail, the recording continues
+without that picture.
+
 With `--calls`, both `follow` and `show` include each approved Codex
 picture once. Local paths and `file:///` or `file://localhost/` URLs
 are accepted. When the recorder can identify the command that wrote

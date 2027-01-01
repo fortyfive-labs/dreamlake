@@ -22,7 +22,6 @@ from ..transport import (
     BatchRefused,
     FileSink,
     HttpSink,
-    ImageDelivery,
     MemorySink,
     Sink,
     WorkflowError,
@@ -31,6 +30,7 @@ from .calls import clean, excerpt
 from .graph import LIVE, MAIN, Swarm
 from .reader import CALL_VERSION, Reader, digest
 from .redact import Redactor
+from .uploads import FollowUploads
 
 log = logging.getLogger("dreamlake.workflow.swarm")
 MAX_PICTURE_PATHS = 1024
@@ -234,8 +234,6 @@ class Follower:
         self.about = {key.casefold(): excerpt(clean(self.reader.redact, value)) for key, value in (about or {}).items()}
         self.question = excerpt(clean(self.reader.redact, question)) if question else None
         self.pictures = Pictures(pictures, self.reader.redact)
-        self._delivery = ImageDelivery(sink)
-        self._sent_blobs: set[str] = set()
         self._views: OrderedDict[tuple[str, str], str] = OrderedDict()
         self._paths: OrderedDict[tuple[str, str], tuple[int, bool]] = OrderedDict()
         self._restore_paths = state is not None
@@ -245,6 +243,7 @@ class Follower:
             self.reader.capture = self._capture
         self.swarm = Swarm(self.pictures, phases=self.phases, tasks=self.tasks, question=self.question, about=self.about)
         self.wake = threading.Event()
+        self._uploads = FollowUploads(sink, self.wake)
         self.stopping = False
         self.connected = False
         self.sent = 0
@@ -252,14 +251,12 @@ class Follower:
         self._omit_links = False
 
     def send(self, events: list[dict[str, Any]]) -> None:
-        for ref in list(self.pictures.blobs):
-            if ref not in self._sent_blobs:
-                self._delivery.upload(self.pictures.blobs[ref])
-                self._sent_blobs.add(ref)
-            del self.pictures.blobs[ref]
+        self._uploads.poll(self.pictures.blobs)
         batch: list[dict[str, Any]] = []
         size = 0
-        for event in self._delivery.events(events):
+        for event in self._uploads.ready(events):
+            if event["op"] == "node" and not event["set"]:
+                continue
             n = len(json.dumps(event).encode())
             if batch and (len(batch) >= MAX_BATCH or size + n > MAX_BYTES):
                 self._post(batch)
@@ -300,12 +297,14 @@ class Follower:
                         "description": f"A {self.reader.program} session and its agents"})
         snapshot = self.sink.snapshot() if hasattr(self.sink, "snapshot") else {"nodes": {}, "edges": {}, "messages": []}
         self.swarm = Swarm(self.pictures, phases=self.phases, tasks=self.tasks, question=self.question, about=self.about)
+        self._uploads.live = restart
+        self._uploads.deferred.clear()  # resume rebuilds the difference from the server
         if snapshot["nodes"]:
             for fact in self.facts:
                 self.swarm.apply(fact)
             for node in snapshot["nodes"].values():
                 for image in node.get("images") or []:
-                    self._sent_blobs.add(image["src"])
+                    self._uploads.sent.add(image["src"])
             if not restart:
                 for frames in snapshot.get("frames", {}).values():
                     for frame in frames:
@@ -457,6 +456,8 @@ class Follower:
                     self.swarm.apply(fact)
             self.swarm.silent = silent
             self.send(self.swarm.flush())
+        elif self._uploads.pending:
+            self.send([])  # Progress uploads even when the transcript is idle.
         return len(facts)
 
     def _silent(self) -> dict[str, int]:
@@ -493,6 +494,12 @@ class Follower:
         return time.time() - max((f.stat().st_mtime for f in self.reader.files() if f.exists()), default=0.0)
 
     def follow(self, *, every: float = 1.0, idle_exit: float | None = None, complete: bool = False) -> None:
+        try:
+            self._follow(every, idle_exit, complete)
+        finally:
+            self._uploads.close()
+
+    def _follow(self, every: float, idle_exit: float | None, complete: bool) -> None:
         beat = 0.0
         signal.signal(signal.SIGUSR1, lambda *_: self.wake.set())
 
@@ -514,14 +521,15 @@ class Follower:
             except WorkflowError:
                 log.warning("The canvas is behind. Trying again.")
                 self.connected = False
-            if idle_exit and age > idle_exit and not self.stopping:
+            if idle_exit and age > idle_exit and not self.stopping and not (self.connected and self._uploads.pending):
                 if not complete:
                     break
                 if self.connected:
                     self.finish()
                     break
             # A quiet session is looked at less often. A hook wakes it at once.
-            self.wake.wait(every if age < 30 else max(every, 3.0) if age < 600 else max(every, 10.0))
+            interval = every if age < 30 else max(every, 3.0) if age < 600 else max(every, 10.0)
+            self.wake.wait(self._uploads.delay(interval) if self.connected else interval)
             self.wake.clear()
 
     def finish(self) -> None:

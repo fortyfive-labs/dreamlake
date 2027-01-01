@@ -306,3 +306,36 @@ def test_second_report_matches_existing_digest_on_recheck(tmp_path):
     key, = [k for k, n in nodes.items() if n.get("images")]
     assert "madeBy" not in nodes[key]
     assert sorted(nodes[e["from"]]["title"] for e in edges.values() if e["to"] == key) == ["Helper0", "Helper1"]
+
+
+def test_idle_follower_delivers_original_approved_bytes_after_an_outage(tmp_path, monkeypatch):
+    from dreamlake.workflow.swarm import uploads
+
+    class Offline(Canvas):
+        def blob(self, blob):
+            if not now:
+                raise TimeoutError()
+            super().blob(blob)
+
+    now = 0
+    monkeypatch.setattr(uploads, "time", type("Clock", (), {"monotonic": lambda: now}))
+    path, listing, image = tmp_path / "sample.jsonl", tmp_path / "allowed", tmp_path / "chart.png"
+    Image.new("RGB", (10, 8), "orange").save(image)
+    allow([str(image)], listing)
+    path.write_text(line(0, {"id": "parent", "source": "cli"}) + line(1, {"type": "task_started"}) +
+                    line(2, command("python -c \"fig.savefig('chart.png')\"", tmp_path)) + line(3, view(image)) +
+                    line(4, {"type": "task_complete", "last_agent_message": "Done."}))
+    follower = Follower(CodexReader, path, sink := Offline(), workflow="test", store=None, raw=False, calls=True,
+                        pictures=listing, udfs=[{"name": "Plot", "pattern": "savefig", "bundle": "lab/vision@7", "method": "render"}])
+    follower.step()
+    before = sink.snapshot()["nodes"]
+    call, = [key for key, node in before.items() if node["kind"] == "udf"]
+    assert before[call]["status"] == "done" and before["o-answer"]["text"] == "Done."
+    assert "blob:" not in json.dumps(sink.log)
+    Image.new("RGB", (12, 9), "purple").save(image)
+    now = 1
+    assert follower.step() == 0
+    after = sink.snapshot()["nodes"]
+    picture, = after["o-answer"]["images"]
+    assert after[call]["result"] == picture
+    assert sink.uploads == 1 and sink.blobs[picture["src"]].width == 10

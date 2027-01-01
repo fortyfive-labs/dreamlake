@@ -31,6 +31,10 @@ class WorkflowError(RuntimeError):
     pass
 
 
+class UploadRejected(WorkflowError):
+    """Retrying the same bytes cannot fix this upload."""
+
+
 class BatchRefused(WorkflowError):
     """The server rejected every event in the batch. It is safe to send a subset."""
 
@@ -120,7 +124,7 @@ class HttpSink:
         self._news: News | None = None
         self._client = httpx.Client(headers={"Authorization": f"Bearer {token}"}, timeout=20)
 
-    def _post(self, path: str, *, base: str | None = None, **kwargs: Any) -> httpx.Response:
+    def _post(self, path: str, *, base: str | None = None, retry: bool = True, **kwargs: Any) -> httpx.Response:
         """Retry what a retry can fix. Every call of the protocol is safe to repeat."""
         deadline, wait = time.monotonic() + self.patience, 0.25
         while True:
@@ -132,9 +136,11 @@ class HttpSink:
                     raise BatchRefused(f"DreamLake refused an update (422: {reply.text[:300]})")
                 problem = f"{reply.status_code}: {reply.text[:300]}"
                 again = reply.status_code in self.RETRY
+                if path == "/blobs" and not again and reply.status_code < 500:
+                    raise UploadRejected(f"DreamLake refused the upload ({reply.status_code})")
             except httpx.TransportError as error:
                 problem, again = f"{type(error).__name__}: {error}", True
-            if not again or time.monotonic() + wait > deadline:
+            if not retry or not again or time.monotonic() + wait > deadline:
                 raise WorkflowError(f"DreamLake refused {(base or '') + path or '/'} ({problem})")
             time.sleep(wait)
             wait = min(wait * 2, 5)
@@ -169,12 +175,12 @@ class HttpSink:
         projects = f"{self.remote}/namespaces/{quote(self.namespace, safe='')}/projects/{quote(slug, safe='')}"
         self._post("/resources", base=projects, json={"resourceType": "workflow", "resourceId": reply.json()["id"]})
 
-    def blob(self, blob: Blob) -> None:
+    def blob(self, blob: Blob, *, retry: bool = True) -> None:
         if blob.ref in self._sent:
             return
-        reply = self._post("/blobs", content=blob.data, headers={"Content-Type": blob.mime})
+        reply = self._post("/blobs", retry=retry, content=blob.data, headers={"Content-Type": blob.mime})
         if reply.json().get("ref") != blob.ref:
-            raise WorkflowError("DreamLake stored a different image than the one sent")
+            raise UploadRejected("DreamLake stored a different image than the one sent")
         self._sent.add(blob.ref)
 
     def events(self, events: list[Event]) -> None:
@@ -302,15 +308,20 @@ class ImageDelivery:
             except Exception as error:
                 # Transport errors may include credentials or file paths.
                 reason = f"upload failed ({type(error).__name__})"
+        self.omit(ref, reason)
+
+    def omit(self, ref: str, reason: str) -> None:
         self.failed.add(ref)
         log.warning("Live workflow omitted a picture because %s. Recording continues.", reason)
 
-    def events(self, batch: Iterable[Event]) -> Iterable[Event]:
+    def events(self, batch: Iterable[Event], *, pending: Iterable[str] = ()) -> Iterable[Event]:
+        unavailable = self.failed.union(pending)
+
         def missing(image: Any) -> bool:
-            return isinstance(image, dict) and image.get("src") in self.failed
+            return isinstance(image, dict) and image.get("src") in unavailable
 
         for event in batch:
-            if not self.failed:
+            if not unavailable:
                 yield event
                 continue
             if event["op"] == "frame" and missing(event.get("image")):
