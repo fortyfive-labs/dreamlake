@@ -220,7 +220,7 @@ class Follower:
                  raw: bool = True, hide: Iterable[str] = (), calls: bool = False, question: str | None = None, about: dict[str, str] | None = None,
                  tasks: dict[str, str] | None = None, udfs: list[dict[str, Any]] | None = None, phases: list[dict[str, Any]] | None = None) -> None:
         self.session, self.sink, self.workflow, self.store = session, sink, workflow, store
-        self.options: dict[str, Any] = {"raw": raw, "hide": sorted(hide), "full_requests": True, "redaction": 2}
+        self.options: dict[str, Any] = {"raw": raw, "hide": sorted(hide), "full_requests": True, "redaction": 3}
         if calls:
             self.options.update(calls=True, udfs=[{k: v for k, v in u.items() if k != "results"} for u in udfs or []])
         if store and calls:

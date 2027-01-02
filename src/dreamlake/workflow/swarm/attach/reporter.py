@@ -169,7 +169,7 @@ class Reporter(Follower):
         # events too, even if the next login sees a partially updated snapshot.
         batches = list(batches)
         if batches:
-            packet = {"id": secrets.token_hex(16), "batches": batches, "policy": 2}
+            packet = {"id": secrets.token_hex(16), "batches": batches, "policy": 3}
             packet["checksum"] = key(packet)
             write(self.pending, packet)
             self.deliver_pending(packet)
@@ -204,11 +204,11 @@ class Reporter(Follower):
             if (not isinstance(packet.get("id"), str) or not isinstance(packet.get("batches"), list)
                     or not packet["batches"] or not all(isinstance(b, list) and b for b in packet["batches"])):
                 raise Problem("unavailable")
-            if packet.get("policy") == 2:
+            if packet.get("policy") == 3:
                 if packet.pop("checksum", None) != key(packet):
                     raise Problem("unavailable")
                 self.deliver_pending(packet)
-            elif packet.get("policy") in (None, 1) and "checksum" not in packet:
+            elif packet.get("policy") in (None, 1, 2):
                 # Older preview batches used weaker redaction or included inferred links.
                 # Reconcile from filtered facts and the actual server snapshot.
                 self.pending.unlink()
