@@ -109,6 +109,7 @@ def wire(server):
             continue
         assert set(post) == {"ref", "events"}
         events.extend(post["events"])
+    check_display(events)
     for e in events:
         op = e["op"]
         assert (
@@ -127,12 +128,32 @@ def wire(server):
             assert node["kind"] == "agent"
             assert set(node["action"]) == {"text", "at"}
             assert len(node["plan"]) <= 12
-            for step in node["plan"]:
-                assert set(step) == {"text", "start", "end", "status"}
         elif op == "edge":
             assert set(e["set"]) == {"from", "to", "rel"}
             assert e["set"]["rel"] == "spawned"
     return events
+
+
+def check_display(events):
+    """Check every published snapshot and resolve references in wire order."""
+    visible = {}
+    for event in events:
+        if event["op"] == "node":
+            node = visible[event["id"]] = event["set"]
+            active = node["status"] in ("waiting", "working")
+            for i, step in enumerate(node["plan"]):
+                current = active and i == len(node["plan"]) - 1
+                if step["text"] in {"Failed", "Stopped", "Revoked", "Roll back", "Recording stopped"}:
+                    expected = "stopped"
+                else:
+                    expected = "doing" if current else "done"
+                assert step["status"] == expected
+                assert set(step) == {"text", "start", "status"} | (set() if expected == "doing" else {"end"})
+        elif event["op"] == "edge":
+            assert {event["set"]["from"], event["set"]["to"]} <= visible.keys()
+        elif event["op"] == "beat":
+            assert set(event["ids"]) <= visible.keys()
+    return visible
 
 
 def nodes(events):
@@ -191,7 +212,7 @@ def test_projection(server):
     events = wire(server)
     assert events[-1]["status"] == "completed"
     graph = nodes(events)
-    assert [n["title"] for n in graph.values()] == ["Kernel", "Pick", "Find", "Lift", "Agent", "Agent 2"]
+    assert [n["title"] for n in graph.values()] == ["Pick", "Find", "Lift", "Agent", "Agent 2"]
     assert graph["a3"]["status"] == "stopped"
     assert [p["text"] for p in graph["a3"]["plan"]] == [
         "Delegated",
@@ -200,14 +221,60 @@ def test_projection(server):
         "Action",
         "Revoked",
     ]
-    assert "Wake" in [p["text"] for p in graph["a0"]["plan"]]
-    seen = set()
-    for e in events:
-        if e["op"] == "node":
-            seen.add(e["id"])
-        if e["op"] == "edge":
-            assert {e["set"]["from"], e["set"]["to"]} <= seen
-            assert e["set"]["from"] == ("a1" if e["set"]["to"] == "a2" else "a0")
+    assert [e["set"] for e in events if e["op"] == "edge"] == [{"from": "a1", "to": "a2", "rel": "spawned"}]
+
+
+@pytest.mark.parametrize("reason", ["empty", "gap", "loss", "unknown", "known", "healthy"])
+def test_kernel_visibility_and_heartbeat(reason):
+    graph = embr._Graph()
+    dropped = 0
+    events = []
+    if reason == "empty":
+        graph.apply("trigger/fired", "", None, 0)
+        events.extend(graph.events(0, beat=True))
+        assert nodes(events)["a0"]["plan"][-1]["text"] == "Wake"
+    graph.apply("agent/delegate", "Job", None, 1)
+    events.extend(graph.events(0, beat=True))
+    graph.apply("fiber/active", "Job", (), 2)
+    if reason == "gap":
+        graph.outage = True
+    elif reason == "loss":
+        dropped = 1
+    elif reason in ("unknown", "known"):
+        graph.apply("task/error", "callback", "Job" if reason == "known" else None, 3)
+    events.extend(graph.events(dropped, beat=True))
+    visible = check_display(events)
+    show = reason not in ("known", "healthy")
+    assert ("a0" in visible) == show
+    assert set(events[-1]["ids"]) == {
+        ident for ident, node in visible.items() if node["status"] in ("working", "waiting")
+    }
+    assert any(e["op"] == "edge" for e in events) == show
+    graph.apply("fiber/retire", "Job", None, 4)
+    graph.apply("fiber/remove", "Job", None, 5)
+    final = graph.events(dropped, closing=True)
+    assert ("a0" in nodes(final)) == show
+    check_display(events + final)
+    expected = {"unknown": "error", "known": "error", "loss": "killed"}
+    assert final[-1]["status"] == expected.get(reason, "completed")
+
+
+def test_ongoing_step_closes_on_transition_and_abort():
+    graph = embr._Graph()
+    history = []
+    for i, kind in enumerate(("agent/delegate", "fiber/active", "act/command", "act/command")):
+        graph.apply(kind, "Job", None, i)
+        history.extend(graph.events(0, beat=True))
+    plan = nodes(history)["a1"]["plan"]
+    assert [s["status"] for s in plan] == ["done", "done", "doing"]
+    assert plan[0]["end"] == plan[1]["start"]
+    history.extend(graph.events(0, closing=True))
+    job = check_display(history)["a1"]
+    assert job["plan"][-1]["text"] == "Recording stopped"
+    assert job["plan"][-1]["status"] == "stopped"
+    assert job["plan"][-2]["status"] == "done"
+    assert plan[-1]["status"] == "doing"
+    assert history[-1]["status"] == "killed"
 
 
 def test_retry_failure_and_restart(server):
@@ -378,7 +445,7 @@ def test_flat_planner_and_names(server):
         k.emit("agent/delegate", name)
     k.retire()
     titles = [n["title"] for n in nodes(wire(server)).values()]
-    assert titles == ["Kernel", "Planner", "skill/pd", "Agent", *[f"Agent {i}" for i in range(2, 7)]]
+    assert titles == ["Planner", "skill/pd", "Agent", *[f"Agent {i}" for i in range(2, 7)]]
     assert "private-marker" not in str(server.posts)
 
 
@@ -649,6 +716,7 @@ def test_rollback_needs_clean_end(end, result):
         graph.apply("fiber/retire", name, None, 3)
         graph.apply("fiber/remove", name, None, 3)
     events = graph.events(0, closing=True)
+    check_display(events)
     steps = [s["text"] for s in nodes(events)["a2"]["plan"]]
     assert steps.index("Failed") < steps.index("Roll back") < steps.index("Retried")
     assert events[-1]["status"] == result
@@ -772,11 +840,14 @@ def test_random_callback_owners():
             graph.apply("trigger/deregister", key, None, 4)
             for op in ("retire", "remove"):
                 graph.apply("fiber/" + op, "Second", None, 4)
+        events = graph.events(0, beat=True)
         graph.apply(kind, "callback", owner, 5)
+        events.extend(graph.events(0, beat=True))
         for name in ["First"] if removed else ["Second", "First"]:
             for op in ("retire", "remove"):
                 graph.apply("fiber/" + op, name, None, 6)
-        events = graph.events(0, closing=True)
+        events.extend(graph.events(0, closing=True))
+        assert ("a0" in check_display(events)) == (not owner and not removed), case
         expected = {"First": "done", "Second": "done"}
         if owner or removed:
             expected[owner or "First"] = "error"
@@ -804,9 +875,11 @@ def _check_tree(rng, case):
     # Only a Done or a fault changes a job's last decisive outcome.
     jobs = {"Root": (None, "Root")}
     outcomes = {}
+    events = []
 
     def emit(kind, name, data=None):
         graph.apply(kind, name, data, 1)
+        events.extend(graph.events(0, beat=True))
 
     def failed_apply(name):
         child = f"Waiting{len(expected)}"
@@ -851,7 +924,7 @@ def _check_tree(rng, case):
                 "retire": "done",
             }[op]
 
-    emit("fiber/active", "Root", ())
+    graph.apply("fiber/active", "Root", (), 1)
     for i in range(rng.randint(3, 12)):
         parent = rng.choice(list(parents))
         available = [job for job in outcomes if job[1] not in parents]
@@ -880,8 +953,10 @@ def _check_tree(rng, case):
                 end(name, op)
     while parents:
         end(rng.choice(list(parents)), "retire")
-    events = graph.events(0, closing=True)
-    actual = {n["title"]: n["status"] for n in nodes(events).values() if n["title"] != "Kernel"}
+    events.extend(graph.events(0, closing=True))
+    visible = check_display(events)
+    assert "a0" not in visible, case
+    actual = {n["title"]: n["status"] for n in visible.values()}
     assert actual == expected, case
     assert events[-1]["status"] == ("error" if "error" in outcomes.values() else "completed"), case
 

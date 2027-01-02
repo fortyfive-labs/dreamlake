@@ -55,6 +55,7 @@ _GLOBAL = {
 }
 _LABEL_ERRORS = {"task/error", "request/error", "trigger/action_error", "trigger/error"}
 _FAULTS = _LABEL_ERRORS | {"effect/error", "fiber/error", "fiber/failed"}
+_STOPPED_STEPS = {"Failed", "Roll back", "Revoked", "Stopped", "Recording stopped"}
 _CHANGES = {
     "agent/adjust": "Adjusted",
     "fiber/update": "Adjusted",
@@ -157,6 +158,7 @@ class _Graph:
         self.nodes = {}
         self.edges = {}
         self.dirty = set()
+        self.sent: set[str] = set()
         self.unresolved: set[tuple[str, str]] = set()
         self.live: dict[str, _Life] = {}
         self.titles = set()
@@ -204,13 +206,14 @@ class _Graph:
         ident, node = self.nodes[name]
         # Only transitions need a redraw. Heartbeats already show liveness.
         if step == "Action" and node.get("status") == status and node["action"]["text"] == step:
-            node["plan"][-1]["end"] = self.at
             return ident
         node["status"] = status
         node["action"] = {"text": step, "at": self.at}
         steps = node["plan"]
         if not steps or steps[-1]["text"] != step:
-            steps.append({"text": step, "start": self.at, "status": "done"})
+            if steps and steps[-1]["status"] == "doing":
+                steps[-1].update(status="done", end=self.at)
+            steps.append({"text": step, "start": self.at})
             if len(steps) > 12:
                 # Keep the most recent failure and retry even after many updates.
                 keep = {}
@@ -218,11 +221,15 @@ class _Graph:
                     if item["text"] in ("Failed", "Retried"):
                         keep[item["text"]] = i
                 del steps[next(i for i in range(len(steps)) if i not in keep.values())]
-        steps[-1]["end"] = self.at
-        if status in ("done", "error", "stopped"):
-            node["end"] = self.at
+        active = status in ("working", "waiting")
+        if step in _STOPPED_STEPS:
+            steps[-1].update(status="stopped", end=self.at)
+        elif active:
+            steps[-1]["status"] = "doing"
+            steps[-1].pop("end", None)
         else:
-            node["end"] = None  # clear an earlier finish on reactivation
+            steps[-1].update(status="done", end=self.at)
+        node["end"] = None if active else self.at
         self.dirty.add(name)
         return ident
 
@@ -454,8 +461,17 @@ class _Graph:
             self.agent(
                 "", status, {"done": "Finished", "error": "Failed", "stopped": "Recording stopped"}[status]
             )
+        # Kernel always tracks the session locally. Expose it only for its own
+        # diagnostics or when there is no agent to display. Once visible it stays.
+        kernel_id = self.nodes[""][0]
+        if kernel_id not in self.sent:
+            if total or self.outage or self.unknown_fault or len(self.nodes) == 1:
+                self.dirty.add("")
+            else:
+                self.dirty.discard("")
         for name in sorted(self.dirty, key=lambda n: int(self.nodes[n][0][1:])):
             ident, node = self.nodes[name]
+            self.sent.add(ident)
             if len(events) % 32 == 31:
                 time.sleep(0)
             events.append(
@@ -467,14 +483,20 @@ class _Graph:
                 }
             )
         self.dirty.clear()
-        for target, fields in self.edges.items():
-            events.append({"op": "edge", "id": "e" + target, "set": fields, "at": self.at})
-        self.edges.clear()
+        # Keep top-level delegations pending until their source is visible.
+        for target, fields in list(self.edges.items()):
+            if fields["from"] in self.sent and target in self.sent:
+                events.append({"op": "edge", "id": "e" + target, "set": fields, "at": self.at})
+                del self.edges[target]
         if closing:
             final = {"done": "completed", "error": "error", "stopped": "killed"}[status]
             events.append({"op": "session", "at": self.at, "status": final})
         elif beat:
-            ids = [ident for ident, node in self.nodes.values() if node["status"] in ("waiting", "working")]
+            ids = [
+                ident
+                for ident, node in self.nodes.values()
+                if ident in self.sent and node["status"] in ("waiting", "working")
+            ]
             events.append({"op": "beat", "at": _now(), "ids": ids})
         return events
 

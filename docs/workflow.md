@@ -458,8 +458,12 @@ sink.wait(5)  # Outside the control loop, give the last batch time to arrive.
 print(sink.url)
 ```
 
-Each kernel gets a run. A nested job links to its parent. Delegation
-without a known caller links to Kernel. A flat plugin also appears if it
+Each kernel gets a run. A nested job links to its parent. The Kernel card
+appears if there are no agents to show, events were left out, the connection
+was interrupted or a fault has no known owner. Once visible, it stays and
+shows links to jobs delegated without a known caller.
+
+A flat plugin also appears if it
 registers both a one-shot task with a default label and a trigger at
 activation, and provides no service. This shows a planner while leaving
 out clocks and service providers. A separate inner kernel needs its own
@@ -476,6 +480,8 @@ a parent stops its remaining children. A planned shutdown or revocation
 can still complete the run. A child removed when its parent fails to start
 shows Stopped. A successful retry of the parent also resolves that stop.
 A revised job waits for its dependencies. Only a clean retirement marks it Done.
+The current step shows progress. Failures, rollbacks and stops keep a stop
+mark even when a later attempt succeeds.
 
 A failed request, task, trigger or effect marks the run failed. The
 observer uses the callback owner when the kernel supplies one. Older
