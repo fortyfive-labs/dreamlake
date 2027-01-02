@@ -23,6 +23,7 @@ from .source import resolve, sessions
 from .state import (
     ACTIVE,
     allowed,
+    failure,
     grant,
     held,
     home,
@@ -135,7 +136,7 @@ def launch(root, run, path):
                             raise consent(run["namespace"], run["calls"])
                         if code == "no_write_access":
                             raise Problem(code, namespace=run["namespace"])
-                        raise Problem(code)
+                        raise failure(current)
                     if current["status"] == "ended" or ("pid" in current and held(root, current)):
                         return current
             if ended:

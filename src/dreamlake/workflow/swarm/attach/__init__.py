@@ -22,6 +22,11 @@ class Problem(Exception):
         super().__init__(code)
 
 
+class RecordingChanged(Problem):
+    def __init__(self):
+        super().__init__("record_unsupported", message="The recording was cut or replaced. Attach the session again.")
+
+
 def consent(namespace, calls):
     last = "The answers of the main agent and tool inputs and outputs are " + (
         "sent too, after secrets are hidden." if calls else "not sent.")

@@ -174,7 +174,7 @@ def test_interrupt_during_import_and_launch(client, endpoint, sig):
 
 
 @pytest.mark.parametrize("replace", [True, False])
-def test_changed_transcript(client, replace):
+def test_changed_transcript(client, endpoint, replace):
     client.allow()
     rid = client(*ATTACH)["runId"]
     client.wait(rid, "live")
@@ -186,6 +186,15 @@ def test_changed_transcript(client, replace):
         client.path.write_bytes(b"")
     request(client, 5)
     assert client.wait(rid, "failed")["error"] == "record_unsupported"
+    assert client("status", "--run", rid)["error"] == {
+        "code": "record_unsupported", "message": "The recording was cut or replaced. Attach the session again."
+    }
+    assert client(*ATTACH)["runId"] == rid
+    client.wait(rid, "live")
+    request(client, 6)
+    wait_for(lambda: "Check number 6" in str(endpoint.events))
+    assert "Check number 5" in str(endpoint.events)
+    assert len(endpoint.snapshots) == 1
 
 
 def test_node_limit_before_open_and_while_live(client, endpoint):

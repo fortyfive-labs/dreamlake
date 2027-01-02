@@ -4,7 +4,7 @@ import os
 
 from ..reader import MAIN
 from ..redact import Redactor
-from . import Problem
+from . import Problem, RecordingChanged
 from .sharing import shared
 
 NODES = 500
@@ -68,7 +68,7 @@ def checkpoint(reader):
     known = reader.state.setdefault("files", {})
     files = {path.name: path for path in reader.files()}
     if not known.keys() <= files.keys():
-        raise Problem("record_unsupported")
+        raise RecordingChanged()
     for name, path in files.items():
         offset = reader.state["offsets"].get(name, 0)
         try:
@@ -84,7 +84,7 @@ def checkpoint(reader):
                 identity = [info.st_dev, info.st_ino]
                 if info.st_size < offset or previous and (
                         previous[:2] != identity or info.st_size < previous[2] or tail(previous[2]) != previous[3]):
-                    raise Problem("record_unsupported")
+                    raise RecordingChanged()
                 known[name] = [*identity, offset, tail(offset)]
         except FileNotFoundError:
-            raise Problem("record_unsupported") from None
+            raise RecordingChanged() from None

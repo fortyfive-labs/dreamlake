@@ -320,7 +320,8 @@ A run holds 500 nodes. Requests, agents and results take priority. With
 When older calls are left out, `status` gives their count in `callsDropped`.
 If the other nodes alone exceed the limit, attach returns `session_too_large`
 or a running reporter shows `failed` with that code.
-A truncated or replaced recording can fail with `record_unsupported`. Malformed
+If the recording was cut or replaced, attach the session again to read the
+current recording from the start and update the same run. Malformed
 rows are skipped and counted locally in `skippedRows` when nonzero. A damaged
 pending batch can give `unavailable`. Check the local files before retrying.
 

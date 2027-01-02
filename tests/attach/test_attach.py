@@ -408,7 +408,7 @@ def test_stale_state_and_bad_inputs(client, tmp_path):
         output.truncate(513 * 1024 * 1024)
     client(*ATTACH, error="session_too_large")
     client.path.write_text("{}\n")
-    client(*ATTACH, error="record_unsupported")
+    assert client(*ATTACH, error="record_unsupported")["message"] == "This recording format is not supported."
     victim = tmp_path / "keep"
     victim.write_text("keep")
     stale = "live_2222222222222222"

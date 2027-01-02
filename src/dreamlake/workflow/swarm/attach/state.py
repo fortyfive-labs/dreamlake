@@ -9,7 +9,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 
-from . import MESSAGES, Problem
+from . import MESSAGES, Problem, RecordingChanged
 
 ACTIVE = ("starting", "live", "idle")
 
@@ -161,6 +161,12 @@ def save(root, run):
     write(root / (run["runId"] + ".json"), run)
 
 
+def failure(run):
+    if run["error"] == "record_unsupported" and run.get("recordChanged") is True:
+        return RecordingChanged()
+    return Problem(run["error"])
+
+
 def status(root, run):
     result = {field: run[field] for field in ("runId", "url", "status", "agents", "lastEventAt")}
     for count in ("skippedRows", "callsDropped"):
@@ -169,7 +175,7 @@ def status(root, run):
     if run["status"] in ACTIVE and not held(root, run):
         result.update(status="failed", error=Problem("reporter_stopped").data)
     elif run["status"] == "failed":
-        result["error"] = Problem(run["error"]).data
+        result["error"] = failure(run).data
     return result
 
 

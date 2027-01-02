@@ -21,7 +21,7 @@ from dreamlake.auth.server import OtherServerLogin, server_id
 
 from ...transport import BatchRefused, WorkflowError
 from ..follow import QUIET, Follower, LiveSink, Store, live_id
-from . import Problem, consent, idle
+from . import Problem, RecordingChanged, consent, idle
 from .limits import check_nodes, checkpoint, preflight
 from .sharing import shared
 from .source import SessionTitle, identify
@@ -135,16 +135,27 @@ class Destination(LiveSink):
 
 
 class Reporter(Follower):
-    def __init__(self, root, run, lease, *args, **kwargs):
+    def __init__(self, root, run, lease, *args, waking=False, **kwargs):
         self.lease = lease
         self.root, self.run = root, run
         super().__init__(*args, **kwargs)
+        self.pending = self.store.folder / "pending.json"
+        self.cursor = self.store.folder / "ack.json"
+        if not waking and self.reader.state.get("files"):
+            try:
+                checkpoint(self.reader)
+            except RecordingChanged:
+                # Only a fresh attach may switch to the replacement. Neither
+                # the old offsets nor an unacknowledged batch belong to it.
+                self.pending.unlink(missing_ok=True)
+                self.cursor.unlink(missing_ok=True)
+                self.store.cursor_file.unlink(missing_ok=True)
+                # Store.load resets stale facts without a matching cursor.
+                super().__init__(*args, **kwargs)
         self.reader.tolerant = True
         self.label = SessionTitle(self.session, self.reader.kind)
         self.facts = list(shared(self.facts, run["calls"]))
         self.swarm.call_window, self.dropped = check_nodes(self.facts)
-        self.pending = self.store.folder / "pending.json"
-        self.cursor = self.store.folder / "ack.json"
 
     def read(self):
         facts = list(shared(super().read(), self.run["calls"]))
@@ -293,7 +304,7 @@ def serve(root, generation, api_key, inherited=None):
                 return
             threading.Thread(target=watch, args=(root, run, done), daemon=True).start()
             if not path.is_file() or path.stat().st_ino != spec["inode"]:
-                raise Problem("record_unsupported")
+                raise RecordingChanged()
             program, _ = identify(path)
             if live_id(program, path, calls=run["calls"]) != run["runId"]:
                 raise Problem("session_not_found")
@@ -316,11 +327,13 @@ def serve(root, generation, api_key, inherited=None):
             store = Store(folder, program.version)
             with store.lock:
                 recorder = Reporter(root, run, lease, program, path, sink, store=store, workflow=run["workflow"],
-                                    raw=False, calls=run["calls"])
+                                    raw=False, calls=run["calls"], waking=waking)
                 recorder.follow(idle_exit=END, complete=True)
             sink.close()
         except Exception as error:
             code = error.data["code"] if isinstance(error, Problem) else "unavailable"
+            if isinstance(error, RecordingChanged):
+                run["recordChanged"] = True
             run.update(status="failed", error=code, agents=run.get("agents", 0), lastEventAt=run.get("lastEventAt", 0))
             save(root, run)
         finally:
