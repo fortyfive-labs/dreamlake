@@ -1,5 +1,14 @@
 # Release notes
 
+## 0.84.2 — A detached session shows as stopped
+
+After `detach` or `disallow` the canvas went on to show the run as running. Now
+the [background reporter](workflow.md#attach-in-the-background-provisional)
+stops first, as before, and then the command tells the server that the run is
+no longer shown. This sends only the status and a fixed note. Without a network
+or the login that started the run, the canvas does not change: `ended` in the
+answer is then `false`, and you can run `detach` again later.
+
 ## 0.84.1 — Show progress and stops on the embr canvas
 
 The [embr observer](workflow.md#show-a-running-embr-kernel-provisional)

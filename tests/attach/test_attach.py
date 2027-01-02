@@ -19,7 +19,7 @@ from unittest.mock import patch
 
 import pytest
 
-from dreamlake.workflow.swarm.attach import Problem, state
+from dreamlake.workflow.swarm.attach import Problem, ending, state
 from dreamlake.workflow.swarm.attach import __main__ as cli
 from dreamlake.workflow.swarm.attach.reporter import Reporter
 from dreamlake.workflow.swarm.attach.source import identify, resolve
@@ -296,6 +296,51 @@ def test_race_and_death(client, endpoint, tmp_path):
     assert client("status")["runs"][0]["status"] == "detached"
 
 
+def test_canvas_shows_the_end_of_a_detached_run(client, endpoint):
+    client.allow()
+    answer = client(*ATTACH)
+    rid = answer["runId"]
+    client.wait(rid, "live")
+    snapshot, = endpoint.snapshots.values()
+    # A node that still works, and one that waits for the person.
+    snapshot["nodes"]["a-1"] = {"kind": "agent", "title": "Helper", "status": "working"}
+    waiting = {"kind": "agent", "title": "Other", "status": "waiting"}
+    snapshot["nodes"]["a-2"] = dict(waiting)
+    endpoint.events.clear()
+    before = endpoint.requests.count("/auth/me")
+    assert client("detach", "--run", rid) == {"runId": rid, "status": "detached", "ended": True}
+    assert endpoint.requests.count("/auth/me") == before
+    (*agents, last), = endpoint.events
+    assert {k: v for k, v in last.items() if k != "at"} == {"op": "session", "status": "killed"}
+    assert all(e["set"] == {"status": "stopped", "reason": ending.REASON} for e in agents)
+    assert snapshot["nodes"]["a-1"]["status"] == "stopped" and snapshot["nodes"]["a-2"] == waiting
+    # Nothing to repeat, and a new attach opens the same run again.
+    assert client("detach", "--run", rid)["ended"] and len(endpoint.events) == 1
+    assert client(*ATTACH)["runId"] == rid
+    client.wait(rid, "live")
+    assert snapshot["status"] == "running"
+    assert client("disallow", "sample") == {"namespace": "sample", "allowed": False, "detached": [rid], "ended": [rid]}
+    assert snapshot["status"] == "killed"
+
+
+def test_detach_works_when_the_end_cannot_be_sent(client, endpoint):
+    client.allow()
+    rid = client(*ATTACH)["runId"]
+    client.wait(rid, "live")
+    snapshot, = endpoint.snapshots.values()
+    remote, client.env["DREAMLAKE_REMOTE"] = client.env["DREAMLAKE_REMOTE"], "http://127.0.0.1:9"
+    assert client("detach", "--run", rid) == {"runId": rid, "status": "detached", "ended": False}
+    client.env.update(DREAMLAKE_REMOTE=remote, DREAMLAKE_API_KEY="second")
+    client.allow()  # another person on this computer
+    assert not client("detach", "--run", rid)["ended"]
+    client.env["DREAMLAKE_API_KEY"] = "first"
+    endpoint.snapshot_code = 503
+    assert not client("detach", "--run", rid)["ended"]
+    endpoint.snapshot_code = 200
+    assert snapshot["status"] == "running"
+    assert client("detach", "--run", rid)["ended"] and snapshot["status"] == "killed"
+
+
 def test_calls_separation_and_revoke_during_replay(client, endpoint):
     client.allow("--calls")
     first = client(*ATTACH, "--calls")["runId"]
@@ -329,7 +374,8 @@ def test_revoke_while_starting(client, endpoint):
         assert endpoint.opens
         revoke = pool.submit(client, "disallow", "sample")
         rid, = revoke.result(timeout=4)["detached"]
-        assert not endpoint.events
+        # Nothing of the session. At most the fact that it is no longer shown.
+        assert [[(e["op"], e["status"], len(e)) for e in batch] for batch in endpoint.events] in ([], [[("session", "killed", 3)]])
         endpoint.open_gate.set()
         attach.result()
     assert client("status", "--run", rid)["status"] == "detached"

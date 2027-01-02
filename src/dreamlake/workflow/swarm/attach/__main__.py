@@ -19,6 +19,7 @@ from dreamlake.auth.server import server_id
 from ..follow import live_id
 from ..reader import digest
 from . import Problem, consent
+from .ending import end
 from .reporter import Destination
 from .source import resolve, sessions
 from .state import (
@@ -256,7 +257,7 @@ def revoke(root, namespace):
         (root / run["generation"]).unlink(missing_ok=True)
     for run in active.values():
         stop(root, run)
-    return dict(namespace=namespace, allowed=False, detached=[r["runId"] for r in active.values()])
+    return list(active.values())
 
 
 def execute(args):
@@ -273,11 +274,13 @@ def execute(args):
             if args.verb == "status":
                 return status(root, run)
             stop(root, run)
-            return dict(runId=args.run, status="detached")
+        # The reporter is gone. Only now use the network.
+        return dict(runId=args.run, status="detached", ended=bool(end(root, [run])))
     namespace = args.namespace
     if args.verb == "disallow":
         with lock(root / "permissions", wait=10):
-            return revoke(root, namespace)
+            runs = revoke(root, namespace)
+        return dict(namespace=namespace, allowed=False, detached=[r["runId"] for r in runs], ended=end(root, runs))
     sink = Destination(namespace)
     try:
         if args.verb == "allow":

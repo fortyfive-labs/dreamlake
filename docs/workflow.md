@@ -304,8 +304,13 @@ and read any new lines.
 
 Only one reporter follows a session at a time. Detach before changing the
 target or calls setting. Detaching leaves the agent and the remote history
-alone. To stop all reporters for this account and namespace and revoke both
-permissions, run `disallow`. Both commands work offline. If the current login
+alone. Since 0.84.2 the canvas then shows the run as Stopped, and agents that
+were at work get the note that they may still be at work. Attach again to go on.
+To stop all reporters for this account and namespace and revoke both
+permissions, run `disallow`. Both commands work offline. After the reporter has
+stopped, they try for a few seconds to send this one change of status, with the
+login that started the run. It has nothing from the session. `ended` in the
+answer tells if the canvas shows the end. If not, run `detach` again later. If the current login
 cannot be matched locally, including after logout, `disallow` revokes every
 account for this namespace on this server. Earlier preview grants must be renewed
 because the prompt now includes the title. Stop resets the reporter’s connections
