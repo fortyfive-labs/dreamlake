@@ -270,6 +270,22 @@ class ClaudeReader(Reader):
             return "Uses " + self.redact(name.split("__")[1]).replace("claude_ai_", "").replace("_", " ")
         return {"Skill": "Reads a skill", "ToolSearch": "Looks for a tool", "WebSearch": "Searches the web", "WebFetch": "Reads a web page"}.get(name, f"Uses {self.redact(name)}")
 
+    def _helper(self, call: str | None) -> str | None:
+        """The subagent that this call started."""
+        return next((id for id, a in self.state["agents"].items() if a["call"] == call), None) if call else None
+
+    def _returned(self, agent: str, at: int, call: str | None, meta: Fact, output: str, failed: bool) -> Iterator[Fact]:
+        """A subagent in the foreground ends with the result of its call. Only one in the background sends a notification."""
+        helper = self._helper(call)
+        if not helper or not failed and meta.get("status") != "completed":
+            return  # another tool, or a subagent that only started in the background
+        report = output if failed else _text(meta.get("content"))
+        if not self._new("stop", helper, "error" if failed else "completed", report or at):
+            return
+        yield {"t": "stop", "at": at, "agent": helper, "to": agent, "status": "error" if failed else "completed",
+               "text": self.redact.report(report), "media": media(report), "uses": uses(report)}
+        yield from self._links(helper, at, report)
+
     def _result(self, agent: str, at: int, block: Fact, row: Fact) -> Iterator[Fact]:
         id = block.get("tool_use_id")
         call = self.state["calls"].pop(id, None)
@@ -295,6 +311,8 @@ class ClaudeReader(Reader):
                 yield self.calls.stop(fact, at, reason, "" if marker else output, code)
             if agent == MAIN:
                 self.state.pop("sdk_turn", None)
+            if (helper := self._helper(id)) and self._new("stop", helper, "stopped", reason):
+                yield {"t": "stop", "at": at, "agent": helper, "to": agent, "status": "stopped", "text": excerpt(clean(self.redact, reason))}
             yield self._interruption(agent, at, reason)
             return
         if self.calls and fact:
@@ -303,6 +321,7 @@ class ClaudeReader(Reader):
                 if match:
                     code = int(match[1])
             yield self.calls.finish(fact, at, output, code, failed)
+        yield from self._returned(agent, at, id, meta, output, failed)
         if not call:
             return
         if "commit" in call:
