@@ -274,3 +274,50 @@ def test_nested_foreground_helper_reports_to_its_parent(tmp_path):
                                                      *[{"type": "attachment"}] * 6, {k: v for k, v in returned("pine", 8).items() if k != "timestamp"}]))
     assert [swarm.agents[id]["status"] for id in ("pine1", "oak1")] == ["done", "done"]
     assert [m["to"] for m in swarm.messages.values() if m["from"] == swarm.key("oak1")] == [swarm.key("pine1")]
+
+
+def handed_back(tmp_path, runs, *, told=True):
+    """A background helper that reports with SubagentHandback. Its notification has only a sentence about that."""
+    id, folder = "a" + "1" * 16, tmp_path / "main" / "subagents"
+    folder.mkdir(parents=True)
+    (folder / f"agent-{id}.meta.json").write_text(json.dumps({"description": "Pine", "toolUseId": "pine"}))
+
+    def at(second):
+        return f"2026-01-01T00:00:{second:02d}Z"
+
+    def note(second):
+        return ("<task-notification>\n<task-id>" + id + "</task-id>\n<status>completed</status>\n<result>This agent's report was delivered to you as a message "
+                "from \"Pine\" (its SubagentHandback call)</result>\n</task-notification>", at(second))
+    main = [{**prompt("Count"), "timestamp": at(0)}, {"type": "assistant", "timestamp": at(1), "message": {"stop_reason": "tool_use", "content": [
+        {"type": "tool_use", "name": "Agent", "id": "pine", "input": {"description": "Pine", "prompt": "Count"}}]}}]
+    own = [{"type": "user", "timestamp": at(2), "message": {"content": "Count"}}]
+    for i, report in enumerate(runs):
+        if i == 0:
+            main.append({"type": "system", "subtype": "turn_duration", "timestamp": at(3)})
+        own.append({"type": "assistant", "timestamp": at(5 + 10 * i), "message": {"stop_reason": "tool_use", "content": [
+            {"type": "tool_use", "name": "SubagentHandback", "id": f"back{i}", "input": {"message": report}}]}})
+        text, time = note(7 + 10 * i)
+        main += [{"type": "user", "timestamp": at(6 + 10 * i), "origin": {"kind": "peer", "from": id}, "message": {"content": f"Report follows:\n  {report}"}},
+                 {"type": "attachment", "timestamp": time, "attachment": {"type": "queued_command", "prompt": text}},
+                 {"type": "user", "timestamp": at(8 + 10 * i), "origin": {"kind": "task-notification"}, "message": {"content": text}}]
+    path = tmp_path / "main.jsonl"
+    path.write_text("".join(json.dumps(r) + "\n" for r in main))
+    (folder / f"agent-{id}.jsonl").write_text("".join(json.dumps(r) + "\n" for r in own if told or r["type"] == "user"))
+    swarm = play(ClaudeReader(path, Redactor()))
+    assert swarm.agents["main"]["action"] is None or "1 agent" not in swarm.agents["main"]["action"]["text"]
+    return swarm, id, [m["text"] for m in swarm.messages.values() if m["from"] == swarm.key(id)]
+
+
+def test_report_that_a_helper_hands_back(tmp_path):
+    swarm, id, sent = handed_back(tmp_path, ["There are 46 primes"])
+    assert sent == ["There are 46 primes"] and swarm.agents[id]["status"] == "done"
+    assert len(swarm.rounds) == 1  # the message with the report is not a request of the person
+
+
+def test_second_report_of_the_same_helper(tmp_path):
+    assert handed_back(tmp_path, ["There are 46 primes", "There are 14 squares"])[2] == ["There are 46 primes", "There are 14 squares"]
+
+
+def test_report_that_was_not_recorded_shows_no_sentence_about_it(tmp_path):
+    swarm, id, sent = handed_back(tmp_path, ["There are 46 primes"], told=False)
+    assert sent == [] and swarm.agents[id]["status"] == "done" and swarm.agents[id]["action"] is None
