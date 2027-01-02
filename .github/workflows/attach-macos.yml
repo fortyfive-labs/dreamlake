@@ -1,0 +1,35 @@
+name: attach on macOS
+on:
+  push:
+    branches: [yancy/attach-macos-check]
+permissions:
+  contents: read
+jobs:
+  source:
+    runs-on: macos-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: '3.12'
+      - run: uv sync --frozen --extra dev --extra dreamdb
+      - run: uv run --frozen --extra dev --extra dreamdb pytest -q tests/attach tests/workflow/swarm
+  released:
+    runs-on: macos-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install -q -U dreamlake && npm i -g @dreamlake/dreamlake-cli@0.228.0
+      - run: dl --version && dl skill install dreamlake-workflows --agent claude --global && test -f ~/.claude/skills/dreamlake-workflows/actions/attach.md
+      - name: Commands without a login give the right errors
+        run: |
+          dl workflow find --json || true
+          out=$(dl workflow attach --namespace example --json || true); echo "$out"
+          echo "$out" | grep -qE 'not_signed_in|session_not_found'
+          dl workflow status --json || true
