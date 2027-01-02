@@ -315,9 +315,11 @@ to resume. Keep the local state private. The recorder stores redacted facts,
 cursors, pending batches and consent under `$XDG_STATE_HOME/dreamlake-workflow/attach`
 (default `~/.local/state/dreamlake-workflow/attach`).
 
-The live graph holds up to 500 nodes, including the main agent, and up to
-300 tool calls. An oversized history returns `session_too_large`. A run that
-outgrows the limit shows `failed` with that code. Keep the original recording.
+A run holds 500 nodes. Requests, agents and results take priority. With
+`--calls`, the newest 300 tool calls are shown, or fewer if space is tight.
+When older calls are left out, `status` gives their count in `callsDropped`.
+If the other nodes alone exceed the limit, attach returns `session_too_large`
+or a running reporter shows `failed` with that code.
 A truncated or replaced recording can fail with `record_unsupported`. Malformed
 rows are skipped and counted locally in `skippedRows` when nonzero. A damaged
 pending batch can give `unavailable`. Check the local files before retrying.

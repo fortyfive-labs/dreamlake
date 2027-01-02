@@ -163,8 +163,9 @@ def save(root, run):
 
 def status(root, run):
     result = {field: run[field] for field in ("runId", "url", "status", "agents", "lastEventAt")}
-    if type(run.get("skippedRows")) is int and run["skippedRows"]:
-        result["skippedRows"] = run["skippedRows"]
+    for count in ("skippedRows", "callsDropped"):
+        if type(run.get(count)) is int and run[count]:
+            result[count] = run[count]
     if run["status"] in ACTIVE and not held(root, run):
         result.update(status="failed", error=Problem("reporter_stopped").data)
     elif run["status"] == "failed":

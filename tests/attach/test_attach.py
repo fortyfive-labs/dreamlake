@@ -92,6 +92,9 @@ class Endpoint(BaseHTTPRequestHandler):
                 snapshot = self.server.snapshots.setdefault(self.path.removesuffix("/events"), {
                     "nodes": {}, "edges": {}, "messages": [], "status": "running"})
                 for event in data["events"]:
+                    if event["op"] == "remove":
+                        for collection in ("nodes", "edges"):
+                            snapshot[collection].pop(event["id"], None)
                     if event["op"] in ("node", "edge"):
                         snapshot[event["op"] + "s"].setdefault(event["id"], {}).update(event["set"])
                     elif event["op"] == "session":

@@ -340,7 +340,9 @@ class Follower:
         self.sink.open({"workflow": self.workflow, "session": live_id(type(self.reader), self.session, calls=bool(self.reader.calls)), "title": self.swarm.title or f"{self.reader.program} session",
                         "description": f"A {self.reader.program} session and its agents"})
         snapshot = self.sink.snapshot() if hasattr(self.sink, "snapshot") else {"nodes": {}, "edges": {}, "messages": []}
+        window = self.swarm.call_window
         self.swarm = Swarm(self.pictures, phases=self.phases, tasks=self.tasks, question=self.question, about=self.about)
+        self.swarm.call_window = window
         self._missing.clear()
         self._uploads.live = restart
         self._uploads.deferred.clear()  # resume rebuilds the difference from the server
@@ -377,6 +379,9 @@ class Follower:
                 if fact["t"] == "person":
                     events.extend(self.swarm.append_request())
                 continue
+            if (self.swarm.call_window is not None and fact["t"] in ("call", "call_result", "preview", "discard")
+                    and fact["id"] not in self.swarm.call_window and i != len(facts) - 1):
+                continue  # keep aggregate counts without redrawing for omitted details
             if fact["t"] != "step" or i == len(facts) - 1:
                 # The last picture in a turn may belong on the answer itself.
                 events += self.swarm.flush(defer_picture=i < len(facts) - 1)

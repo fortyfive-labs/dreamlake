@@ -2,6 +2,7 @@
 import hashlib
 import os
 
+from ..reader import MAIN
 from ..redact import Redactor
 from . import Problem
 from .sharing import shared
@@ -11,8 +12,11 @@ TOOLS = 300
 
 
 def check_nodes(facts):
-    nodes = {"main"}
-    tools = set()
+    # The sharing filter excludes media, links, commits and UDFs. Attach
+    # has no phases. Swarm draws one answer slot and shows a child on
+    # either an agent declaration or its first call, even without metadata.
+    nodes = {("agent", MAIN)}
+    tools = {}
     for fact in facts:
         kind = fact["t"]
         if kind == "person" and fact["place"] == "typed":
@@ -20,32 +24,43 @@ def check_nodes(facts):
         elif kind == "agent":
             nodes.add(("agent", fact["id"]))
         elif kind == "answer":
-            nodes.add("answer")
+            nodes.add(("output", "answer"))
         elif kind in ("call", "preview"):
-            tools.add(fact["id"])
+            if kind == "call":
+                nodes.add(("agent", fact["agent"]))
+            tools[fact["id"]] = fact
         elif kind == "discard":
-            tools.discard(fact["id"])
-        if len(nodes) + len(tools) > NODES or len(tools) > TOOLS:
+            tools.pop(fact["id"], None)
+        if len(nodes) > NODES:
             raise Problem("session_too_large")
+
+    room = min(TOOLS, NODES - len(nodes))
+    if len(tools) <= room:
+        return None, 0
+    # Stable insertion order breaks equal start times in favour of later calls.
+    newest = sorted(tools, key=lambda key: tools[key]["start"])[len(tools) - room:]
+    return set(newest), len(tools) - room
 
 
 def preflight(program, path, calls):
-    # Most large transcripts are tool output. Count candidate rows cheaply
-    # and leave full replay until after acknowledgement. Near the limit use
-    # the provider's actual parser (fork boundaries, deduplication, etc.).
+    # Bound the number of non-tool nodes without parsing every tool payload.
+    # A child file can contribute one agent. Claude can also declare an
+    # agent through a sidecar alone. Only the root accepts typed requests.
     reader = program(path, Redactor(), raw=False, calls=calls)
     reader.tolerant = True
-    sources = reader.files()
-    candidates = len(sources)
-    for source in sources:
-        with source.open("rb") as stream:
-            for row in stream:
-                candidates += 1 + row.count(b'"tool_use"')
-                if candidates >= TOOLS:
-                    # No sorting, rendering or Slack history is needed for the
-                    # capacity check. Stop at the first impossible declaration.
-                    check_nodes(shared(reader._news(), calls))
-                    return
+    candidates = len(reader.files()) + int(calls)
+    if reader.kind == "claude":
+        candidates += sum(1 for _ in reader.folder.glob("agent-*.meta.json"))
+    with path.open("rb") as stream:
+        for row in stream:
+            if reader.kind == "claude":
+                if b'"queued_command"' in row or b'"user"' in row and b'"tool_result"' not in row:
+                    candidates += 1
+            elif any(tag in row for tag in (b'"user_message"', b'"UserMessage"', b'"user"')):
+                candidates += 1
+            if candidates > NODES:
+                check_nodes(shared(reader._news(), calls))
+                return
 
 
 def checkpoint(reader):

@@ -142,7 +142,7 @@ class Reporter(Follower):
         self.reader.tolerant = True
         self.label = SessionTitle(self.session, self.reader.kind)
         self.facts = list(shared(self.facts, run["calls"]))
-        check_nodes(self.facts)
+        self.swarm.call_window, self.dropped = check_nodes(self.facts)
         self.pending = self.store.folder / "pending.json"
         self.cursor = self.store.folder / "ack.json"
 
@@ -150,7 +150,7 @@ class Reporter(Follower):
         facts = list(shared(super().read(), self.run["calls"]))
         checkpoint(self.reader)
         if facts:
-            check_nodes(chain(self.facts, facts))
+            self.swarm.call_window, self.dropped = check_nodes(chain(self.facts, facts))
         return facts
 
     def _deliver(self, batches):
@@ -222,7 +222,7 @@ class Reporter(Follower):
         last = max((f.stat().st_mtime_ns // 1_000_000 for f in files if f.exists()), default=0)
         age = time.time() - last / 1000
         self.publish("idle" if age >= IDLE else "live",
-                     agents=len(files), lastEventAt=last, skippedRows=self.reader.state.get("skipped", 0))
+                     agents=len(files), lastEventAt=last, callsDropped=self.dropped, skippedRows=self.reader.state.get("skipped", 0))
         if watched and IDLE <= age < END and not self._uploads.pending:
             limit = QUIET if age < QUIET else END
             self.pause(watched, last / 1000 + limit)

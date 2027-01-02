@@ -107,6 +107,7 @@ class Swarm:
         self.question = question
         self.about = about or {}
         self.calls: dict[str, Event] = {}
+        self.call_window: set[str] | None = None
         self.left_behind: set[str] = set()  # open calls at a turn boundary, possibly completed later
         self.interrupted: int | None = None
         self.starts: dict[str, int] = {}
@@ -753,18 +754,23 @@ class Swarm:
                 edge(key, sent.get(key) or stage(phase(nodes[key]["start"])), "input")
 
         calls = sorted(self.calls.values(), key=lambda f: f["start"])
-        # Reserve space for every failure first. An invocation and its UDF stay together.
-        room = 500 - len(nodes)
-        keep: set[str] = set()
-        for f in sorted(calls, key=lambda f: (f["status"] == "error", f["start"]), reverse=True):
-            cost = 2 if "runs" in f else 1
-            if room >= cost and len(keep) < 300:
-                keep.add(f["id"])
-                room -= cost
+        if self.call_window is not None:
+            # Attach preselects the newest calls across the whole read so
+            # old calls never appear transiently during initial replay.
+            keep = self.call_window
+        else:
+            # Reserve space for every failure first. An invocation and its UDF stay together.
+            room = 500 - len(nodes)
+            keep: set[str] = set()
+            for f in sorted(calls, key=lambda f: (f["status"] == "error", f["start"]), reverse=True):
+                cost = 2 if "runs" in f else 1
+                if room >= cost and len(keep) < 300:
+                    keep.add(f["id"])
+                    room -= cost
 
         counts: dict[str, list[int]] = {}
         for f in calls:
-            i = phase(f["start"])
+            i = phase(f["start"]) if phases else 0
             owner = stage(i) if f["agent"] == MAIN else self.key(f["agent"])
             total = counts.setdefault(owner, [0, 0])
             if f["t"] != "preview":

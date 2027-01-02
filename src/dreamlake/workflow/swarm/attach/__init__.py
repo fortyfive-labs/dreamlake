@@ -9,7 +9,7 @@ MESSAGES = {
     "already_attached": "This session already has a reporter with different settings.",
     "run_not_found": "No such local run.",
     "record_unsupported": "This recording format is not supported.",
-    "session_too_large": "This recording exceeds the live limit of 500 nodes, 300 tool calls or the transcript size limit.",
+    "session_too_large": "This session is too long for one run. A run holds about 500 requests, agents and results together.",
     "busy": "The reporter is busy. Try again.",
     "reporter_stopped": "The reporter stopped unexpectedly.",
     "unavailable": "Check the connection and private state directory, then try again.",
