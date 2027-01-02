@@ -10,6 +10,7 @@ import threading
 import time
 import weakref
 from collections import deque
+from dataclasses import dataclass
 
 from .swarm.redact import Redactor
 
@@ -41,6 +42,7 @@ _KINDS = frozenset(
         "trigger/error",
         "effect/error",
         "task/error",
+        "request/error",
     }
 )
 _GLOBAL = {
@@ -49,7 +51,7 @@ _GLOBAL = {
     "trigger/fired": "Wake",
     "act/actuate": "Action",
 }
-_LABEL_ERRORS = {"task/error", "trigger/action_error", "trigger/error"}
+_LABEL_ERRORS = {"task/error", "request/error", "trigger/action_error", "trigger/error"}
 _FAULTS = _LABEL_ERRORS | {"effect/error", "fiber/error", "fiber/failed"}
 _CHANGES = {
     "agent/adjust": "Adjust",
@@ -91,6 +93,12 @@ class _Run:
                     name = event.key
                 if type(name) is not str or name == _NAME:
                     return
+                if kind in _LABEL_ERRORS:
+                    owner = getattr(event, "owner", None)
+                    if type(owner) is str and 0 < len(owner) <= 128:
+                        parent = owner
+                    if not name or len(name) > 128:
+                        name = "?"
                 if kind == "fiber/insert":
                     parent = event.payload.get("parent") if type(event.payload) is dict else None
                     if type(parent) is not str:
@@ -121,6 +129,17 @@ class _Run:
         self.retired = True
 
 
+@dataclass(slots=True)
+class _Life:
+    parent: str = ""
+    labels: tuple[str, ...] = ()
+    ran: bool = False
+    paused: bool = False
+    ending: str | None = None
+    failed: bool = False
+    uncertain: bool = False
+
+
 class _Graph:
     """Only this projection constructs wire fields. The sender owns all graph state."""
 
@@ -132,8 +151,7 @@ class _Graph:
         self.edges = {}
         self.dirty = set()
         self.retrying = set()
-        self.active = {}
-        self.retiring = set()
+        self.live: dict[str, _Life] = {}
         self.titles = set()
         self.interrupted = self.uncertain = self.outage = False
         self.dropped = 0
@@ -144,11 +162,12 @@ class _Graph:
     def title(self, name):
         safe = self.redact(name)
         if (
-            not re.fullmatch(r"[\w][\w -]*(?:/[\w][\w -]*)*", safe)
-            or len(safe) > 80
+            not re.fullmatch(r"[^\W\d_][\w -]*(?:/[^\W\d_][\w -]*)?", safe)
+            or len(safe) > 48
+            or any(len(word) >= 16 for word in re.split(r"[-_/ ]", safe))
+            or re.match(r"(?i)(?:etc|home|users|var|tmp|opt|usr|root|bin|mnt|private|dev|lib)/", safe)
+            or re.search(r"(?i)\b(?:key|password|secret|token)\b", safe)
             or safe != name
-            or re.search(r"[a-fA-F0-9]{32,}", safe)
-            or re.search(r"(?i)\b(?:password|secret|token)\s", safe)
         ):
             safe = "Agent"
         title = safe
@@ -188,26 +207,61 @@ class _Graph:
         self.dirty.add(name)
         return ident
 
+    def _fault(self, kind, name, owner):
+        self.failed = True
+        self.agent("", "error", "Failed")
+        if kind in _LABEL_ERRORS:
+            if owner:
+                name = owner
+            else:
+                # Old logs have only a label. A task scheduled after activation
+                # can reuse a sibling's label, even if only one match was logged.
+                prefix = {"task/error": "", "request/error": "requester:"}.get(kind, "trigger:")
+                current = [n for n, f in self.live.items() if f.ran]
+                matches = [n for n in current if prefix + name in self.live[n].labels]
+                if len(matches) != 1 or (kind == "task/error" and len(current) > 1):
+                    for n in current:
+                        self.live[n].uncertain = True
+                    return
+                name = matches[0]
+        life = self.live.get(name)
+        if life:
+            life.failed = True
+        if name in self.nodes:
+            self.retrying.add(name)
+            self.agent(name, "error", "Failed")
+        elif len(self.nodes) == 500:
+            self.dropped += 1
+
+    def _end(self, name, life):
+        self.live.pop(name, None)
+        if name not in self.nodes or life.failed:
+            return
+        # Children leave before their parent's unload notification. Walk
+        # outstanding retirement intents, including those of grandparents.
+        ancestor = self.live.get(life.parent)
+        for _ in range(len(self.live)):
+            if ancestor is None or ancestor.ending:
+                break
+            ancestor = self.live.get(ancestor.parent)
+        inherited = ancestor.ending if ancestor else None
+        revoked = (life.ending or inherited) == "revoke"
+        clean = life.ran and (not life.paused or inherited) and not (life.uncertain or self.uncertain)
+        if clean and life.ending in ("retire", "revise"):
+            self.agent(name, "done", "Finished")
+        elif not revoked:
+            self.agent(name, "stopped", "Stopped")
+            if not (clean and inherited):
+                self.interrupted = True
+        else:
+            self.agent(name, "stopped", "Revoked")
+
     def apply(self, kind, name, parent, stamp):
         if self.origin is None:
             self.origin = self.at - int(stamp * 1000)
         self.at = max(self.at, self.origin + int(stamp * 1000))
         if kind in _FAULTS:
-            self.failed = True
-            self.agent("", "error", "Failed")
-            if kind in _LABEL_ERRORS:
-                label = name if kind == "task/error" else "trigger:" + name
-                owners = [n for n, labels in self.active.items() if label in labels]
-                if len(owners) != 1:
-                    # A dynamic or ambiguous callback is not proof of success.
-                    self.uncertain = True
-                    return
-                name = owners[0]
-            if name in self.nodes:
-                self.retrying.add(name)
-                self.agent(name, "error", "Failed")
-            elif len(self.nodes) == 500:
-                self.dropped += 1
+            self._fault(kind, name, parent)
             return
         if kind in _GLOBAL:
             self.agent("", "error" if self.failed else "working", _GLOBAL[kind])
@@ -218,57 +272,74 @@ class _Graph:
                 self.dropped += 1
                 return
             if parent not in self.nodes:
-                self.agent(parent, "waiting", "Delegating")
+                prior = self.live.get(parent)
+                if prior and prior.ran:
+                    self.agent(parent, "working", "Started")
+                else:
+                    self.agent(parent, "waiting", "Delegating")
             if parent in self.nodes:
-                source, owner = self.nodes[parent]
-                self.agent(parent, owner["status"], "Delegate")
+                source, node = self.nodes[parent]
+                self.agent(parent, node["status"], "Delegate")
                 target = self.agent(name, "waiting", "Delegated")
                 if target:
+                    self.live[name] = _Life(parent)
                     self.edges[target] = {"from": source, "to": target, "rel": "spawned"}
             return
         if kind == "fiber/active":
             labels = parent or ()
-            # Flat planners schedule work AND react to events, without providing a service.
+            # Keep bounded local activation evidence even for a flat plugin
+            # which may not become a parent until much later.
+            if name not in self.nodes and len(self.nodes) == 500:
+                self.dropped += 1
+                return
+            if len(self.live) >= 1000 and name not in self.nodes:
+                self.dropped += 1
+                return
+            life = self.live.setdefault(name, _Life())
+            life.ran = True
+            life.paused = False
+            life.labels = labels
             if name not in self.nodes and (
-                not any(x.startswith(("at:", "every:")) for x in labels)
+                not any(x.startswith("at:") for x in labels)
                 or not any(x.startswith("trigger:") for x in labels)
                 or any(x.startswith("provide:") for x in labels)
             ):
-                if len(self.nodes) == 500:
-                    self.dropped += 1
                 return
-            if self.agent(name, "working", "Retry" if name in self.retrying else "Started"):
-                self.active[name] = labels
+            if not life.failed:
+                self.agent(name, "working", "Retry" if name in self.retrying else "Started")
                 self.retrying.discard(name)
-                self.retiring.discard(name)
             return
-        if name not in self.nodes:
+        if name not in self.nodes and name not in self.live:
             if len(self.nodes) == 500:
                 self.dropped += 1
             return
-        status = self.nodes[name][1]["status"]
+        life = self.live.get(name)
+        if life is None:
+            return
         if kind == "fiber/remove":
-            clean = name in self.active and name in self.retiring and not self.uncertain
-            self.active.pop(name, None)
-            self.retiring.discard(name)
-            if status not in ("error", "stopped"):
-                self.interrupted |= not clean
-                self.agent(name, "done" if clean else "stopped", "Finished" if clean else "Stopped")
-        elif status == "error":
+            self._end(name, life)
+            return
+        if kind == "fiber/revise":
+            life.ending = "revise"
+        elif kind == "agent/revoke":
+            life.ending = "revoke"
+        elif kind == "fiber/retire":
+            life.ending = life.ending or "retire"
+        elif kind == "fiber/inactive" and not life.ending:
+            life.paused = True
+            life.labels = ()
+        if name not in self.nodes:
+            return
+        status = self.nodes[name][1]["status"]
+        if life.failed:
             if kind == "fiber/rollback":
-                self.agent(name, status, "Roll back")
+                self.agent(name, "error", "Roll back")
         elif kind == "agent/revoke":
             self.agent(name, "stopped", "Revoked")
         elif kind in _CHANGES:
             self.agent(name, status, _CHANGES[kind])
-        elif status != "stopped":
-            if kind == "fiber/retire":
-                self.retiring.add(name)
-                self.agent(name, "waiting", "Retiring")
-            elif kind == "fiber/inactive":
-                if name not in self.retiring:
-                    self.active.pop(name, None)
-                self.agent(name, "waiting", "Inactive")
+        elif status != "stopped" and kind in ("fiber/retire", "fiber/inactive"):
+            self.agent(name, "waiting", "Retiring" if kind == "fiber/retire" else "Inactive")
 
     def events(self, dropped, *, closing=False, beat=False):
         events = []
@@ -349,6 +420,10 @@ def _permission(namespace):
     return root, owner, token
 
 
+class _Stopped(Exception):
+    """Only fixed local diagnostics may be displayed."""
+
+
 class _Incompatible(Exception):
     pass
 
@@ -362,8 +437,8 @@ def _deliver(run, check, owner, token, jobs, replies):
     from .transport import BatchRefused, WorkflowError
 
     def reject_permanent(response):
-        if response.is_error and response.status_code not in (422, *Destination.RETRY):
-            response.raise_for_status()
+        if response.is_client_error and response.status_code not in (404, 422, *Destination.RETRY):
+            raise _Stopped("The server refused the recording data.")
 
     sink = None
     session = "live_" + secrets.token_hex(8)
@@ -387,10 +462,16 @@ def _deliver(run, check, owner, token, jobs, replies):
                 replies.put(True)
                 continue
             except BatchRefused:
-                raise
+                raise _Stopped("The server refused the recording data.") from None
             except Problem as error:
                 if error.data["code"] != "unavailable":
-                    raise
+                    message = {
+                        "not_signed_in": "Sign in again with dl login.",
+                        "no_write_access": "Write access to this workflow was denied.",
+                    }
+                    raise _Stopped(
+                        message.get(error.data["code"], "The server refused the recording data.")
+                    ) from None
             except (httpx.TransportError, WorkflowError):
                 pass
             if sink is not None and not job:
@@ -419,14 +500,14 @@ def _send(run):
         if run.incompatible:
             raise _Incompatible
         if run.closed or not state.allowed(root, owner, False):
-            raise _Denied
+            raise _Stopped("Sharing permission was revoked.")
 
     check()
     jobs, replies = queue.Queue(1), queue.SimpleQueue()
     thread = threading.Thread(target=_deliver, args=(run, check, owner, token, jobs, replies), daemon=True)
     thread.start()
     graph = _Graph()
-    heartbeat = next_send = sent_at = 0
+    heartbeat = next_send = 0
     delay = 0.5
     pending = None
     opened = closing = False
@@ -445,9 +526,6 @@ def _send(run):
                 graph.failed |= run.failed
                 run.omitted = graph.dropped
             now = time.monotonic()
-            if pending is not None and not graph.outage and graph.dirty and now - sent_at > 1:
-                graph.outage = True
-                graph.dirty.add("")
             if pending is not None and not replies.empty():
                 result = replies.get()
                 if isinstance(result, Exception):
@@ -476,7 +554,6 @@ def _send(run):
                         heartbeat = now + _BEAT
                     next_send = now + _PERIOD
                 if pending is not None:
-                    sent_at = now
                     jobs.put(pending)
             time.sleep(0.05)
     finally:
@@ -497,6 +574,8 @@ def _worker(run):
             "DreamLake recording off. Update embr to a version with timed log events and effects.",
             file=sys.stderr,
         )
+    except _Stopped as error:
+        print(f"DreamLake recording stopped. {error}", file=sys.stderr)
     except _Denied:
         print(
             "DreamLake recording off. To share agent names, kinds, times, status and links, "

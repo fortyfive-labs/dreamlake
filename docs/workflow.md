@@ -455,23 +455,27 @@ print(sink.url)
 
 Each kernel gets a run. A nested job links to its parent. Delegation
 without a known caller links to Kernel. A flat plugin also appears if it
-registers both a scheduled task with a default label and a trigger at
+registers both a one-shot task with a default label and a trigger at
 activation, and provides no service. This shows a planner while leaving
 out clocks and service providers. A separate inner kernel needs its own
 observer.
 
-Use short, non-sensitive names. Names like `skill/pd` are allowed. The
+Use short, non-sensitive names. Use at most one slash, as in `skill/pd`.
+Words of 16 or more characters get a generic label. The
 observer hides absolute and home paths, file extensions, URLs and names
 that look like secrets. It never shares task labels, payloads, arguments,
 observations, prompts, messages or results. There is no option to enable them.
 
-Retire each child explicitly when it finishes. Done requires activation and
-a clean retirement of that job. Children removed with their parent and jobs
-that never started show Stopped. A failure marks the run as failed on
-retirement. The observer uses up to 32 effect labels per activation to
-match tasks and triggers locally. If it cannot identify one owner, it
-avoids marking uncertain work Done. Retry means a name became active
-again after failure.
+Retire a child explicitly to mark it Done after a clean end. Retiring
+a parent stops its remaining children. A planned shutdown or revocation
+can still complete the run. Jobs that never started show Stopped.
+
+A failed request, task, trigger or effect marks the run failed. The
+observer uses the callback owner when the kernel supplies one. Older
+kernels provide only labels, which can repeat or change after activation.
+When ownership is unclear, possible owners cannot finish as Done.
+A successful retry can finish the new job. The run retains the earlier
+failure. A clean revision or adjustment does not count as an interruption.
 
 The queue holds 4,096 records. The worker groups changes up to four times
 a second and keeps 500 nodes including Kernel and 12 recent steps per

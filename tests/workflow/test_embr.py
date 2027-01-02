@@ -68,9 +68,13 @@ def server(tmp_path, monkeypatch):
                 state.arrived.set()
                 state.gate.wait(5)
             message = getattr(state, "refusal", "") if "control" in body.get("events", [{}])[0] else ""
-            self.send_response(422 if message else state.code)
+            codes = getattr(state, "codes", [])
+            self.send_response(422 if message else codes.pop(0) if codes else state.code)
             self.end_headers()
-            self.wfile.write(json.dumps({"message": message} if message else {"seq": 1}).encode())
+            try:
+                self.wfile.write(json.dumps({"message": message} if message else {"seq": 1}).encode())
+            except (ConnectionResetError, BrokenPipeError):
+                pass  # the client can close on a 401/403 before reading the body
 
     with ThreadingHTTPServer(("127.0.0.1", 0), Handler) as httpd:
         monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path))
@@ -256,6 +260,7 @@ def test_disallow_and_refusal(server, capsys):
     assert s.wait()
     k.retire()
     assert "Later" not in str(server.posts)
+    assert "revoked" in capsys.readouterr().err
     allow()
     server.code = 403
     k, s = start()
@@ -459,6 +464,148 @@ def test_four_second_reply_recovers_current_state(server):
     k.retire()
     events = wire(server)
     assert sum(e["op"] == "beat" for e in events) == 1
-    assert "updates left out" in str(events)
+    assert "updates left out" not in str(events)
     assert nodes(events)["a1"]["status"] == "done"
     assert events[-1]["status"] == "completed"
+
+
+@pytest.mark.parametrize("code", [404, 500, 521, 529, 599])
+def test_open_run_retries_transient_replies(server, code):
+    allow()
+    k, _ = start()
+    assert server.arrived.wait(3)
+    server.codes = [code]
+    k.emit("agent/delegate", "Job")
+    k.emit("fiber/active", "Job")
+    k.emit("fiber/retire", "Job")
+    k.emit("fiber/remove", "Job")
+    k.retire()
+    events = wire(server)
+    assert not server.codes and events[-1]["status"] == "completed"
+    assert nodes(events)["a1"]["status"] == "done"
+    assert "updates left out" in str(events)
+    assert sum("session" in post for post in server.posts) == 1
+
+
+@pytest.mark.parametrize("code,reason", [(401, "Sign in"), (403, "Write access"), (422, "refused")])
+def test_permanent_refusal(server, capsys, code, reason):
+    allow()
+    k, s = start()
+    assert server.arrived.wait(3)
+    server.codes = [code]
+    k.emit("agent/delegate", "Job")
+    assert s.wait(2)
+    k.retire()
+    lines = capsys.readouterr().err.splitlines()
+    assert len(lines) == 1 and reason in lines[0]
+
+
+def test_plain_names_only():
+    graph = embr._Graph()
+    for name in ("skill/pd", "skill/limit", "planner", "Grasp bowl", "pick-place", "arm_left", "controller2"):
+        assert graph.title(name) == name
+    for word in ("dC3Z" * 5, "93mwZa" * 4, "XRfd" * 10, "ace1" * 4):
+        for prefix in ("", "Arm ", "skill/"):
+            assert graph.title(prefix + word).startswith("Agent")
+    for name in ("home/jane/projects/secret-plan", "etc/passwd", "var/log", "key hunter2", "415 555 0100"):
+        assert graph.title(name).startswith("Agent")
+
+
+@pytest.mark.parametrize("owner", ["Bad", None])
+def test_duplicate_dynamic_task_label(owner):
+    graph = embr._Graph()
+    for name in ("Good", "Bad"):
+        graph.apply("agent/delegate", name, None, 0)
+        graph.apply("fiber/active", name, ("tick",) if name == "Good" else ("other",), 0)
+    graph.apply("task/error", "tick", owner, 1)
+    for name in ("Bad", "Good"):
+        graph.apply("fiber/retire", name, None, 2)
+        graph.apply("fiber/remove", name, None, 2)
+    events = graph.events(0, closing=True)
+    assert events[-1]["status"] == "error"
+    statuses = [nodes(events)[i]["status"] for i in ("a1", "a2")]
+    assert statuses == (["done", "error"] if owner else ["stopped", "stopped"])
+
+
+def test_request_failure(server):
+    allow()
+    k, _ = start()
+    k.emit("fiber/insert", "Job", parent="Parent")
+    k.emit("fiber/active", "Parent")
+    k.emit("fiber/active", "Job", effects=["requester:private-marker"])
+    k.emit("request/error", "private-marker", error="private-marker")
+    for name in ("Job", "Parent"):
+        k.emit("fiber/retire", name)
+        k.emit("fiber/remove", name)
+    k.retire()
+    events = wire(server)
+    assert "private-marker" not in str(events)
+    assert nodes(events)["a2"]["status"] == "error"
+    assert nodes(events)["a1"]["status"] == "done"
+    assert events[-1]["status"] == "error"
+
+
+def test_random_fiber_trees():
+    """Compare the projection with outcomes computed from tree operations, independent of log order."""
+    import random
+
+    rng = random.Random(98231)
+    for case in range(2500):
+        _check_tree(rng, case)
+
+
+def _check_tree(rng, case):
+    graph = embr._Graph()
+    parents = {"Root": None}
+    expected = {}
+    failed = False
+
+    def emit(kind, name, data=None):
+        graph.apply(kind, name, data, 1)
+
+    def end(name, op):
+        nonlocal failed
+        if op == "fault":
+            failed = True
+            emit("task/error", "tick", name)
+        if op == "revoke":
+            emit("agent/revoke", name)
+        if op != "cascade":
+            emit("fiber/revise" if op == "revise" else "fiber/retire", name)
+        for child in [n for n, p in parents.items() if p == name]:
+            end(child, "cascade")
+        emit("fiber/inactive", name)
+        emit("fiber/remove", name)
+        del parents[name]
+        if op == "revise":
+            parents[name] = None
+            emit("fiber/active", name, ("tick",))
+        else:
+            expected[name] = {
+                "fault": "error",
+                "cascade": "stopped",
+                "revoke": "stopped",
+                "retire": "done",
+            }[op]
+
+    emit("fiber/active", "Root", ())
+    for i in range(rng.randint(3, 12)):
+        parent = rng.choice(list(parents))
+        child = f"Job{i}"
+        parents[child] = parent
+        emit("fiber/insert", child, parent)
+        emit("fiber/active", child, ("tick",))
+        if rng.random() < 0.65:
+            name = rng.choice(list(parents))
+            op = rng.choice(["adjust", "revise", "retire", "revoke", "fault"])
+            if op == "adjust":
+                emit("agent/adjust", name)
+                emit("fiber/update", name)
+            elif name != "Root" or op == "revise":
+                end(name, op)
+    while parents:
+        end(rng.choice(list(parents)), "retire")
+    events = graph.events(0, closing=True)
+    actual = {n["title"]: n["status"] for n in nodes(events).values() if n["title"] != "Kernel"}
+    assert actual == expected, case
+    assert events[-1]["status"] == ("error" if failed else "completed"), case
