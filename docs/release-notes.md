@@ -1,5 +1,16 @@
 # Release notes
 
+## 0.83.0 — Attached sessions are marked as view-only
+
+`attach` and `recover follow` now tell the server that the canvas only shows
+the session. The canvas then has no Pause, Stop or message field for it, because
+nothing on the canvas reaches the agent. Older servers ignore this.
+
+Both reporters hide Microsoft Teams webhook URLs. `attach` starts a new run when
+a recording was deleted and made again, gives `null` as the time of the last
+event before the first one, and leaves out the text of tool calls that it does
+not show.
+
 ## 0.82.1 — Name the Project of a running session
 
 The [background reporter](workflow.md#attach-in-the-background-provisional)

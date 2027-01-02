@@ -169,6 +169,8 @@ def failure(run):
 
 def status(root, run):
     result = {field: run[field] for field in ("runId", "url", "status", "agents", "lastEventAt")}
+    if not result["lastEventAt"]:
+        result["lastEventAt"] = None
     for count in ("skippedRows", "callsDropped"):
         if type(run.get(count)) is int and run[count]:
             result[count] = run[count]

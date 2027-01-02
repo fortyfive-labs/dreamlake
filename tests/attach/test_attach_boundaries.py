@@ -50,6 +50,11 @@ def test_reset_blocked_pooled_upload(tmp_path, tls):
                 self.rfile.read(int(self.headers["Content-Length"]))
                 self.reply(201, {})
                 return
+            if int(self.headers["Content-Length"]) < 512:
+                packet = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+                assert packet["events"][0]["control"] is False
+                self.reply(200, {})
+                return
             self.close_connection = True
             sockets.append(self.connection)
             blocked.set()
@@ -183,7 +188,7 @@ def test_changed_transcript(client, endpoint, replace):
         shutil.copyfile(client.path, other)
         other.replace(client.path)
     else:
-        client.path.write_bytes(b"")
+        client.path.write_bytes(client.path.read_bytes().splitlines(keepends=True)[0])
     request(client, 5)
     assert client.wait(rid, "failed")["error"] == "record_unsupported"
     assert client("status", "--run", rid)["error"] == {
@@ -313,3 +318,31 @@ def test_team_replay(tmp_path, provider, root, calls):
     assert "Resume with cubes" in str(events)
     assert {"stopped", "error"} <= {e.get("set", {}).get("status") for e in events}
     assert any(e["op"] == "message" for e in events)
+
+
+def test_start_changed_with_same_file_number(client, endpoint):
+    client.allow()
+    first = client(*ATTACH)["runId"]
+    client.wait(first, "live")
+    number = client.path.stat().st_ino
+    client.path.write_bytes(client.path.read_bytes().replace(b"Count the blocks", b"Count the plates"))
+    assert client.path.stat().st_ino == number
+    assert client.wait(first, "failed")["error"] == "record_unsupported"
+    second = client(*ATTACH)["runId"]
+    assert first != second
+    client.wait(second, "live")
+
+
+def test_hidden_teams_webhook():
+    for host in ("outlook.office.com", "sample.webhook.office.com"):
+        link = f"https://{host}/webhookb2/team/IncomingWebhook/marker/id"
+        assert Redactor()(link) == "[Teams webhook]"
+
+
+def test_dropped_command_does_not_leak_in_action():
+    graph = Swarm()
+    graph.apply(dict(t="call", at=123, start=123, id="old", title="Private command",
+                     agent="main", status="working"))
+    assert graph._agent_node("main")["action"]["text"] == "Private command"
+    graph.call_window = {"latest"}
+    assert not graph._agent_node("main")["action"]

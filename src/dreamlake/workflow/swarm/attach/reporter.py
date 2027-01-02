@@ -43,7 +43,8 @@ def authorize(response, namespace):
 class Destination(LiveSink):
     """Authenticate once per process. Snapshot reconciliation must never create a workflow."""
 
-    def __init__(self, namespace, *, waking=False, api_key=None):
+    def __init__(self, namespace, *, waking=False, api_key=None, timeout=3):
+        self.timeout = timeout
         remote = remote_url()
         try:
             token = api_key or get_token_or_none(remote)
@@ -66,7 +67,7 @@ class Destination(LiveSink):
         delay = 1
         while True:
             try:
-                response = self._client.get(self.remote + "/auth/me", timeout=3)
+                response = self._client.get(self.remote + "/auth/me", timeout=timeout)
                 if not waking or response.status_code not in self.RETRY:
                     break
             except httpx.TransportError:
@@ -119,7 +120,7 @@ class Destination(LiveSink):
             # A workflow may have been renamed. Do not silently recreate the old name.
             authorize(self._client.get(f"{self.base}/{self.session}", timeout=3), self.namespace)
         if not waking:
-            reply = self._client.post(self.base, json={"session": self.session}, timeout=3)
+            reply = self._client.post(self.base, json={"session": self.session}, timeout=self.timeout)
             authorize(reply, self.namespace)
         self.patience = float("inf")
         self._client.event_hooks["response"].append(self.check_login)
@@ -246,7 +247,7 @@ class Reporter(Follower):
         last = max((f.stat().st_mtime_ns // 1_000_000 for f in files if f.exists()), default=0)
         age = time.time() - last / 1000
         self.publish("idle" if age >= IDLE else "live",
-                     agents=len(files), lastEventAt=last, callsDropped=self.dropped, skippedRows=self.reader.state.get("skipped", 0))
+                     agents=len(files), lastEventAt=last if self.facts else 0, callsDropped=self.dropped, skippedRows=self.reader.state.get("skipped", 0))
         if watched and IDLE <= age < END and not self._uploads.pending:
             limit = QUIET if age < QUIET else END
             self.pause(watched, last / 1000 + limit)
@@ -336,6 +337,8 @@ def serve(root, generation, api_key, inherited=None):
                 run.update(url=sink.url, status="starting", agents=1, lastEventAt=0, pid=os.getpid())
                 write(root / (run["runId"] + ".log"), "starting")
                 save(root, run)  # startup acknowledgement precedes cursor loading and all history
+            if not waking:
+                sink.passive()
             folder = private(cache)
             store = Store(folder, program.version)
             with store.lock:
