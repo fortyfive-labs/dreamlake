@@ -108,7 +108,7 @@ call that wrote it. These fields need a server that supports them.
 
 ## Run a function and record it
 
-`agent.record(function)` gives you the same function. Call it as before. Each
+Added in 0.81.0. `agent.record(function)` gives you the same function. Call it as before. Each
 call runs the function and shows its arguments, its result or its error.
 
 ```python

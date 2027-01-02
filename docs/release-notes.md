@@ -1,5 +1,18 @@
 # Release notes
 
+## 0.81.0 — Run a function and record it
+
+[`agent.record(function)`](workflow.md#run-a-function-and-record-it) gives you
+the same function. Each call runs it and shows its arguments, its result or its
+error. It also works with `async` functions, Lakeshore functions and `.remote`.
+
+A function from a pulled bundle shows its bundle, version and method. You no
+longer type them, with `agent.record` or with `agent.udf(function)`. If you
+changed the pulled Python files, the call is recorded without the bundle.
+
+Returned pictures are stored only when you pass `picture=True`. This version
+adds `blake3` as a dependency.
+
 ## 0.80.0 — Ask a person to review an output
 
 Use [`agent.review`](workflow.md#ask-a-person-to-review-an-output) to show an
