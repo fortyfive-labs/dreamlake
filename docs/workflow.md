@@ -106,7 +106,47 @@ Use `text` for the full conclusion. The output belongs to the agent
 unless you pass `producer=program`. Use `made_by` for the successful
 call that wrote it. These fields need a server that supports them.
 
+## Run a function and record it
+
+`agent.record(function)` gives you the same function. Call it as before. Each
+call runs the function and shows its arguments, its result or its error.
+
+```python
+import dreamlake.workflow as wf
+
+def count_wide(widths, limit=640):
+    return sum(width > limit for width in widths)
+
+with wf.session("widths", sink=wf.MemorySink()) as run:
+    with run.agent("Check") as agent:
+        wide = agent.record(count_wide)([800, 480, 640])
+```
+
+**A function from a bundle** needs nothing more. The SDK reads the bundle and
+its version from the folder that `dl bundle pull` or `dl bundle add` made. It
+then compares the Python files there with the published ones. If you changed
+one of them, it records the call without the bundle and logs a warning.
+
+```python
+import sys
+sys.path.insert(0, "picture-tools")  # dl bundle pull your-team/picture-tools@1
+from picture_tools import find_object
+
+box = agent.record(find_object)(photo, "red")  # your-team/picture-tools, version 1
+```
+
+**A Lakeshore function** works in the same way. `agent.record(count_wide)(widths)`
+calls it as you would. `agent.record(count_wide.remote)(widths)` runs it on your
+compute and waits. `submit` and `map` are refused, because they return before the work ends.
+
+- Arrays and pictures show as their size. To store a returned picture, review it
+  and pass `picture=True`, with a `caption` if you want one.
+- An `async` function works too. A generator is refused.
+- An error is recorded and then raised as usual.
+
 ## Record a function result
+
+Use this form when other code runs the function.
 
 In 0.77.0, record each invocation with a new `agent.udf` call.
 The recorder never invokes the function. Finish
@@ -134,7 +174,7 @@ For `agent.udf(render, bundle="your-team/tabletop@1#pick-block:mjlab")`
 the node stores `your-team/tabletop`, `"1"` and `render`. The entry and
 backend select the implementation in the caller and are omitted from
 the node. Supply `method` explicitly for aliases. A title alone never
-implies a bundle.
+implies a bundle. A function from a pulled bundle needs no pin, as described above.
 
 Both forms accept one `result` alongside `data`. Use the same image
 inputs as `agent.image`. Review the pixels first. The recorder redacts

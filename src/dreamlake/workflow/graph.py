@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import functools
+import inspect
+import logging
 import math
 import re
 import secrets
@@ -11,6 +14,7 @@ import time
 from contextlib import contextmanager
 from typing import TYPE_CHECKING, Any, Callable, Iterable, Iterator, Literal, Mapping, Sequence, get_args
 
+from .functions import arguments, bundle_pin, results, target
 from .images import Blob, encode, video
 from .people import Act, Handler, People, Stopped
 from .swarm.calls import bundle_fields, clean, excerpt, parameters, result_data
@@ -20,6 +24,7 @@ from .transport import HttpSink, Outbox, ReadInterrupted, Sink, WorkflowError
 if TYPE_CHECKING:
     from .source import Source
 
+log = logging.getLogger("dreamlake.workflow")
 Relation = Literal["spawned", "inherits", "input", "output", "depends", "reviews"]
 LinkKind = Literal["source", "dash", "artifact", "memo", "bundle", "scene", "thread", "repo", "url"]
 Role = Literal["input", "output"]
@@ -508,11 +513,15 @@ class Agent(Node):
             source: str | None = None, args: Mapping[str, Any] | None = None,
             start: int | None = None, phase: str | None = None, bundle: str | None = None,
             version: str | None = None, method: str | None = None) -> _Invocation:
-        """Record one invocation without running it. Finish with data and/or one reviewed result image."""
+        """Record one invocation without running it. Finish with data and/or one reviewed result image.
+
+        For a function from a pulled bundle, the bundle and its version come from the pulled folder."""
         if callable(title):
-            title = getattr(title, "__name__", None)
+            function, title = title, getattr(target(title), "__name__", None)
             if not title:
                 raise ValueError("supply a title for an unnamed callable")
+            if bundle is None and version is None and method is None:
+                bundle, version = bundle_pin(function) or (None, None)
             if bundle is not None and method is None:
                 method = title
         pin = bundle_fields(Redactor(), bundle, version, method)
@@ -521,6 +530,66 @@ class Agent(Node):
         self.session.connect(self, run, "input")
         self.session.connect(run, self, "input")
         return run
+
+    def record(self, function: Callable[..., Any], *, about: str | None = None, text: str | None = None,
+               picture: bool = False, caption: str | None = None, phase: str | None = None) -> Callable[..., Any]:
+        """The same function, and each call of it is recorded with its arguments, its result or its error.
+
+            count = agent.record(count_cups)
+            cups = count(photo, color="red")             # runs here
+            cups = agent.record(count_cups.remote)(photo)  # runs on your compute, for a Lakeshore function
+
+        A picture that it returns stays out of the recording unless `picture` is set."""
+        plain = target(function)
+        if getattr(function, "__name__", None) in ("submit", "map") and plain is not function:
+            raise ValueError("record a call that returns its result, such as the function or its remote")
+        if not getattr(plain, "__name__", None):
+            raise ValueError("record a function with a name")
+        if inspect.isgeneratorfunction(plain) or inspect.isasyncgenfunction(plain):
+            raise ValueError("a generator has no single result to record")
+
+        def finish(call: _Invocation, status: _Outcome, value: Any = None, **data: Any) -> None:
+            if call.status != "working":  # the agent stopped it
+                return
+            try:
+                if picture and value is not None:
+                    call.finish(status, result=value, caption=caption)
+                else:
+                    call.finish(status, **data)
+            except Exception as error:  # a result that cannot be shown must still reach the caller
+                log.warning("Could not record the result of %s: %s", plain.__name__, type(error).__name__)
+                if call.status == "working":
+                    call.finish(status)
+
+        def failed(call: _Invocation, error: BaseException) -> None:
+            if isinstance(error, Exception):  # Stopped and a cancelled task are not errors
+                finish(call, "error", data={"error": f"{type(error).__name__}: {error}"})
+            else:
+                finish(call, "stopped")
+
+        def returned(call: _Invocation, value: Any) -> Any:
+            finish(call, "done", value, data=results(value))
+            return value
+
+        async def later(call: _Invocation, value: Any) -> Any:
+            try:
+                value = await value
+            except BaseException as error:
+                failed(call, error)
+                raise
+            return returned(call, value)
+
+        @functools.wraps(plain)
+        def recorded(*args: Any, **kwargs: Any) -> Any:
+            call = self.udf(function, about=about, text=text, args=arguments(function, args, kwargs), phase=phase)
+            try:
+                value = function(*args, **kwargs)
+            except BaseException as error:
+                failed(call, error)
+                raise
+            return later(call, value) if inspect.isawaitable(value) else returned(call, value)
+
+        return recorded
 
     def call(self, title: str, *, tool: _Tool = "command", name: str | None = None,
              args: Mapping[str, Any] | None = None, input: str | None = None, runs: _Invocation | None = None,
