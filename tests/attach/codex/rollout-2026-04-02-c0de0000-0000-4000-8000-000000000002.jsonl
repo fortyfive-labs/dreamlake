@@ -1,4 +1,4 @@
-{"timestamp":"2026-04-02T12:00:00Z","type":"session_meta","payload":{"id":"codex-example","session_id":"codex-example","timestamp":"2026-04-02T12:00:00Z","source":"exec"}}
+{"timestamp":"2026-04-02T12:00:00Z","type":"session_meta","payload":{"id":"c0de0000-0000-4000-8000-000000000002","session_id":"c0de0000-0000-4000-8000-000000000002","timestamp":"2026-04-02T12:00:00Z","cwd":"/work/cubes","source":"exec"}}
 {"timestamp":"2026-04-02T12:00:01Z","type":"event_msg","payload":{"type":"task_started","started_at":1775131201}}
 {"timestamp":"2026-04-02T12:00:02Z","type":"event_msg","payload":{"type":"user_message","message":"Measure the cube"}}
 {"timestamp":"2026-04-02T12:00:03Z","type":"event_msg","payload":{"type":"item_completed","item":{"type":"CommandExecution","id":"one","command":["echo piece-marker"],"exit_code":0}}}

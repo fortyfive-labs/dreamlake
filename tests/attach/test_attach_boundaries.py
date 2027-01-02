@@ -15,7 +15,7 @@ from http.server import ThreadingHTTPServer
 from pathlib import Path
 
 import pytest
-from test_attach import ATTACH, MODULE, Client, Endpoint, replay, request, wait_for
+from test_attach import ATTACH, CLAUDE, CODEX, MODULE, Client, Endpoint, replay, request, wait_for
 from test_attach import client as client
 from test_attach import endpoint as endpoint
 
@@ -47,8 +47,8 @@ def test_reset_blocked_pooled_upload(tmp_path, tls):
 
         def do_POST(self):
             if not self.path.endswith("/events"):
-                self.rfile.read(int(self.headers["Content-Length"]))
-                self.reply(201, {})
+                opened = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+                self.reply(201, {"session": {"id": "a" * 24}} if self.path.endswith("/register") else opened)
                 return
             if int(self.headers["Content-Length"]) < 512:
                 packet = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
@@ -120,7 +120,7 @@ def test_local_revocation_offline_and_signed_out(client, endpoint):
     client(*ATTACH)
     client.env["DREAMLAKE_API_KEY"] = "other"
     client.allow("--calls")
-    second = client(*ATTACH[:4], "codex-example", "--calls")["runId"]
+    second = client(*ATTACH[:4], CODEX, "--calls")["runId"]
     del client.env["DREAMLAKE_API_KEY"]
     before = endpoint.requests.count("/auth/me")
     assert set(client("disallow", "sample")["detached"]) == {rid, second}
@@ -150,13 +150,13 @@ def test_bare_keys_and_readable_identifiers(client, endpoint):
 
 def test_conflicting_environment(client):
     client.allow()
-    client.env.update(CODEX_SESSION_ID="codex-example", CODEX_THREAD_ID="missing")
+    client.env.update(CODEX_SESSION_ID=CODEX, CODEX_THREAD_ID="missing")
     client(*ATTACH[:3], error="session_ambiguous")
     other = client.codex.with_name("rollout-other.jsonl")
-    other.write_text(client.codex.read_text().replace("codex-example", "other"))
+    other.write_text(client.codex.read_text().replace(CODEX, "other"))
     client.env["CODEX_THREAD_ID"] = "other"
     client(*ATTACH[:3], error="session_ambiguous")
-    client.env.update(CODEX_THREAD_ID="codex-example", CLAUDE_CODE_SESSION_ID="claude-example")
+    client.env.update(CODEX_THREAD_ID=CODEX, CLAUDE_CODE_SESSION_ID=CLAUDE)
     client(*ATTACH[:3], error="session_ambiguous")
 
 

@@ -276,8 +276,20 @@ If the IDs disagree, the reporter needs proof in the child record that
 the thread belongs to that root. If both providers are set or the root is
 unclear, choose the session yourself.
 
+Since 0.86.0, `attach` first finds your saved session in DreamLake. If there is none, it
+saves one as private, with the working directory, in the namespace that you
+chose. The run then has the readers of that session: at first only you, and later
+the people you share the session with. If it was already saved as public, every
+signed-in person can open the canvas, and the answer has `"public": true`.
+The workflow is always in the namespace of the session. `session_elsewhere` names
+the right `namespace`. `session_unlinked` means that the saved session or the workflow
+is gone or was moved: attach again. Older servers do not know this connection.
+Then attach gives `server_outdated` and sends nothing from the session.
+A recording without a session ID or a working directory gives `record_unsupported`.
+
 Permission covers the signed-in account, server and namespace on this computer.
-People with access to the workflow can read the recording. Only use `allow --yes`
+Permission from before 0.86.0 does not include the saved session, so attach asks once more.
+Only use `allow --yes`
 after the person has explicitly agreed in this conversation. To share the main agent’s
 answers and tool inputs and outputs, ask separately and add `--calls` to **both** `allow` and
 `attach`. This uses a separate run.
@@ -313,7 +325,7 @@ login that started the run. It has nothing from the session. `ended` in the
 answer tells if the canvas shows the end. If not, run `detach` again later. If the current login
 cannot be matched locally, including after logout, `disallow` revokes every
 account for this namespace on this server. Earlier preview grants must be renewed
-because the prompt now includes the title. Stop resets the reporter’s connections
+because the prompt now includes the title and the saved session. Stop resets the reporter’s connections
 and discards unsent data. **Bytes the server already has cannot be recalled**,
 even if the server application reads them later. Data already in transit may
 also arrive. The reporter passes an API key through a private, unnamed file

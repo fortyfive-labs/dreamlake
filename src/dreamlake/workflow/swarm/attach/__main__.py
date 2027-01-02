@@ -21,7 +21,8 @@ from ..reader import digest
 from . import Problem, consent
 from .ending import end
 from .reporter import Destination
-from .source import resolve, sessions
+from .saved import save_session
+from .source import identify, resolve, sessions
 from .state import (
     ACTIVE,
     allowed,
@@ -30,8 +31,10 @@ from .state import (
     held,
     home,
     key,
+    linking,
     load,
     lock,
+    may_link,
     record,
     records,
     reservations,
@@ -197,7 +200,7 @@ def recording_id(root, owner, workflow, base, path):
 
 
 def attach(root, args, sink):
-    if not allowed(root, sink.owner, args.calls):
+    if not allowed(root, sink.owner, args.calls) or not may_link(root, sink.owner):
         raise consent(args.namespace, args.calls)
     program, path = resolve(root, args.session)
     slot = live_id(program, path)
@@ -217,16 +220,19 @@ def attach(root, args, sink):
     else:
         run_id = recording_id(root, sink.owner, workflow, base, path)
         sink.prepare(dict(workflow=workflow, session=run_id))
+        saved = save_session(sink, program.kind, identify(path)[1], path)
         run = launch(root, dict(runId=run_id, sourceId=base, slot=slot, generation=secrets.token_hex(16),
                                 workflow=workflow, namespace=args.namespace, calls=args.calls,
-                                url=sink.url, owner=sink.owner, scope=sink.scope), path)
-    return {field: run[field] for field in ("runId", "url", "status")}
+                                url=sink.url, owner=sink.owner, scope=sink.scope, **saved), path)
+    answer = {field: run[field] for field in ("runId", "url", "status")}
+    return dict(answer, public=True) if run.get("public") else answer
 
 
-def working_under(under, url=None):
+def working_under(under, url=None, public=False):
     """The line an agent shows to the person. Without a link when nothing is shared."""
     kind, path = under.split(":")
-    return f"Working under {kind} {path}." + (f" [Watch this session in DreamLake]({url})" if url else "")
+    return (f"Working under {kind} {path}." + (f" [Watch this session in DreamLake]({url})" if url else "")
+            + (" This session is public: every signed-in person can watch it." if url and public else ""))
 
 
 def revoke(root, namespace):
@@ -253,6 +259,7 @@ def revoke(root, namespace):
     for account in owners:
         for calls in (True, False):
             grant(root, account, calls).unlink(missing_ok=True)
+        linking(root, account).unlink(missing_ok=True)
     for run in active.values():
         (root / run["generation"]).unlink(missing_ok=True)
     for run in active.values():
@@ -292,6 +299,7 @@ def execute(args):
             write(root / (sink.login + ".login"), sink.owner)
             if args.verb == "allow":
                 write(grant(root, sink.owner, False), [sink.owner, False, sink.scope])
+                write(linking(root, sink.owner), [sink.owner, 1])
                 if args.calls:
                     write(grant(root, sink.owner, True), [sink.owner, True, sink.scope])
                 return dict(namespace=namespace, calls=args.calls, allowed=True)
@@ -303,7 +311,7 @@ def execute(args):
             if under:
                 error.data.update(under=under, say=working_under(under, error.data.get("url")))
             raise
-        return dict(answer, under=under, say=working_under(under, answer["url"])) if under else answer
+        return dict(answer, under=under, say=working_under(under, answer["url"], answer.get("public"))) if under else answer
     finally:
         sink.close()
 

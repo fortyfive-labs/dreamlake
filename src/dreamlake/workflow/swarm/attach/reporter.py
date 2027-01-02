@@ -23,6 +23,7 @@ from ...transport import BatchRefused, WorkflowError
 from ..follow import QUIET, Follower, LiveSink, Store, live_id
 from . import Problem, RecordingChanged, consent, idle
 from .limits import check_nodes, checkpoint, preflight
+from .saved import check_link
 from .sharing import shared
 from .source import SessionTitle, identify
 from .state import allowed, grant, home, key, load, lock, private, record, save, write
@@ -92,11 +93,16 @@ class Destination(LiveSink):
 
     failure = None
     batch_id = None
+    linked = None
 
     def check_login(self, response):
         if response.status_code in (401, 403):
             # Also surface authentication failures from background picture uploads.
             self.failure = Problem("not_signed_in" if response.status_code == 401 else "no_write_access")
+            raise self.failure
+        if response.status_code == 404 and self.linked:
+            # Without its saved session nobody can read the run. Do not try for ever.
+            self.failure = Problem("session_unlinked")
             raise self.failure
 
     def _post(self, path, **kwargs):
@@ -115,12 +121,16 @@ class Destination(LiveSink):
 
     def start(self, run, resume, *, waking=False):
         self.source_id = run.get("sourceId", run["runId"])
+        self.linked = run.get("agentSession")
         self.prepare({"workflow": run["workflow"], "session": run["runId"]})
         if resume and not waking:
             # A workflow may have been renamed. Do not silently recreate the old name.
             authorize(self._client.get(f"{self.base}/{self.session}", timeout=3), self.namespace)
         if not waking:
-            reply = self._client.post(self.base, json={"session": self.session}, timeout=self.timeout)
+            reply = self._client.post(self.base, timeout=self.timeout, json={
+                "session": self.session, **({"agentSession": self.linked} if self.linked else {})})
+            if self.linked:
+                check_link(reply, run)
             authorize(reply, self.namespace)
         self.patience = float("inf")
         self._client.event_hooks["response"].append(self.check_login)
