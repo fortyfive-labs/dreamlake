@@ -1,5 +1,20 @@
 # Release notes
 
+## 0.85.0 — An attached session has the readers of its saved session
+
+Before, everyone who could read the workflow could read an attached session. Now
+the [background reporter](workflow.md#attach-in-the-background-provisional)
+saves the session in DreamLake as private and connects the run to it. Only people
+who can read the saved session can open the canvas. When you share the session
+or stop sharing it, the canvas follows.
+
+You must run `allow` again, because this saves the working directory of the session
+with it. A session that is already saved keeps its namespace and its readers: attach it there.
+`public` in the answer tells that every signed-in person can read it.
+A run from an earlier version becomes private when you attach its session again.
+The server must support this. If it does not, attach stops with `server_outdated`
+and sends nothing from the session.
+
 ## 0.84.2 — A detached session shows as stopped
 
 After `detach` or `disallow` the canvas went on to show the run as running. Now

@@ -103,6 +103,18 @@ def allowed(root, owner, calls):
         return False
 
 
+def linking(root, owner):
+    """Consent to save the session itself. Grants from before 0.85 did not ask for it."""
+    return root / (owner + ".session")
+
+
+def may_link(root, owner):
+    try:
+        return load(linking(root, owner)) == [owner, 1]
+    except FileNotFoundError:
+        return False
+
+
 def held(root, run):
     path = root / (run["slot"] + ".lock")
     with lock(path) as acquired:

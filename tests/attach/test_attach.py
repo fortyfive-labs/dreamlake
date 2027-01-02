@@ -29,11 +29,14 @@ from dreamlake.workflow.transport import MemorySink
 pytestmark = pytest.mark.skipif(os.name != "posix", reason="requires flock")
 HERE = Path(__file__).parent
 MODULE = "dreamlake.workflow.swarm.attach"
-ATTACH = ("attach", "--namespace", "sample", "--session", "claude-example")
 
 
 def fixture(provider):
     return next((HERE / provider).glob("*.jsonl"))
+
+
+CLAUDE, CODEX = (path.stem[-36:] for path in map(fixture, ("claude", "codex")))
+ATTACH = ("attach", "--namespace", "sample", "--session", CLAUDE)
 
 
 def replay(path, calls, folder):
@@ -82,6 +85,10 @@ class Endpoint(BaseHTTPRequestHandler):
         self.server.posts.append((self.path, body))
         data = json.loads(body)
         self.server.requests.append(self.path)
+        if self.path == "/terminal-sessions/register":
+            self.server.saves.append(data)
+            self.reply(*self.server.saved)
+            return
         if self.path.endswith("/events"):
             self.server.attempts.append(data["ref"])
             code = self.server.failures.pop(0) if self.server.failures and data["events"][0]["op"] != "beat" else 200
@@ -109,7 +116,8 @@ class Endpoint(BaseHTTPRequestHandler):
         else:
             self.server.opens.append(data)
             self.server.open_gate.wait(15)
-        self.reply(self.server.code, {"message": "piece-marker"})
+        self.reply(self.server.code, {"message": "piece-marker", **self.server.link, **(
+            {"agentSession": data["agentSession"]} if "agentSession" in data and self.server.links else {})})
 
     def reply(self, code, data):
         self.send_response(code)
@@ -126,7 +134,9 @@ def endpoint():
     server.request_queue_size = 64
     server.socket.listen(64)
     server.requests, server.events, server.opens = [], [], []
-    server.posts = []
+    server.posts, server.saves = [], []
+    server.saved = 200, {"session": {"id": "a" * 24, "visibility": "private"}}
+    server.links, server.link = True, {}
     server.missing = set()
     server.snapshots, server.accepted = {}, set()
     server.attempts, server.failures = [], []
@@ -148,7 +158,7 @@ class Client:
                         DREAMLAKE_API_KEY="first", OPENBLAS_NUM_THREADS="1",
                         DREAMLAKE_REMOTE=f"http://127.0.0.1:{endpoint.server_port}",
                         DREAMLAKE_WEB="https://canvas.example", UNRELATED_SECRET="piece-marker")
-        self.path = folder / ".claude/projects/sample/claude-example.jsonl"
+        self.path = folder / ".claude/projects/sample" / f"{CLAUDE}.jsonl"
         self.codex = folder / ".codex/sessions" / fixture("codex").name
         for provider, path in zip(("claude", "codex"), (self.path, self.codex)):
             path.parent.mkdir(parents=True)
@@ -199,7 +209,7 @@ def client(tmp_path, endpoint):
 
 def test_find_current_and_ambiguity(client):
     rows = client("find", "--")["sessions"]
-    assert [r["id"] for r in rows] == ["codex-example", "claude-example"]
+    assert [r["id"] for r in rows] == [CODEX, CLAUDE]
     assert rows[0]["startedAt"] == 1775131200000 and rows[0]["agents"] == 1
     assert client("find", "--provider", "claude", "--", "blocks")["sessions"] == rows[1:]
     assert client("find", "--since", "2026-04-02")["sessions"] == rows[:1]
@@ -208,12 +218,12 @@ def test_find_current_and_ambiguity(client):
     assert [row["title"] for row in rows] == ["Measure the cube", "Count the blocks"]
     choices = client(*args, error="session_ambiguous")["sessions"]
     assert [row["id"] for row in choices] == [row["id"] for row in rows]
-    client.env["CLAUDE_CODE_SESSION_ID"] = "claude-example"
+    client.env["CLAUDE_CODE_SESSION_ID"] = CLAUDE
     assert client(*args)["runId"] == live_id(identify(client.path)[0], client.path)
-    client.env["CODEX_THREAD_ID"] = "codex-example"
+    client.env["CODEX_THREAD_ID"] = CODEX
     client(*args, error="session_ambiguous")
     del client.env["CLAUDE_CODE_SESSION_ID"]
-    client.env.update(CODEX_SESSION_ID="codex-example", CODEX_THREAD_ID="codex-example")
+    client.env.update(CODEX_SESSION_ID=CODEX, CODEX_THREAD_ID=CODEX)
     assert client(*args)["runId"] == live_id(identify(client.codex)[0], client.codex)
     client.env["CODEX_SESSION_ID"] = "not-recorded"
     client(*args, error="session_ambiguous")
@@ -477,7 +487,7 @@ def test_late_consent_check(client, endpoint, monkeypatch):
     monkeypatch.setattr(cli, "launch", revoke)
     with pytest.raises(Problem):
         cli.execute(cli.parse(ATTACH))
-    assert set(endpoint.requests) == {"/auth/me"}
+    assert set(endpoint.requests) == {"/auth/me", "/terminal-sessions/register"}
 
 
 def test_account_scope_and_renamed_workflow(client, endpoint):
@@ -505,7 +515,7 @@ def test_idle_and_several_reporters(client):
     os.utime(client.path, (old, old))
     first = client(*ATTACH)["runId"]
     assert client.wait(first, "idle")["agents"] == 1
-    second = client(*ATTACH[:4], "codex-example", "--calls")["runId"]
+    second = client(*ATTACH[:4], CODEX, "--calls")["runId"]
     assert set(client("disallow", "sample")["detached"]) == {first, second}
     assert {r["status"] for r in client("status")["runs"]} == {"detached"}
 
@@ -533,13 +543,13 @@ def test_child_and_duplicate_are_not_guessed(client, monkeypatch):
     monkeypatch.delenv("CODEX_SESSION_ID", raising=False)
     monkeypatch.setenv("CODEX_THREAD_ID", "child")
     child = client.codex.with_name("rollout-day-child.jsonl")
-    child.write_text(json.dumps(dict(type="session_meta", payload=dict(id="child", session_id="codex-example",
-                    source={"subagent": {"thread_spawn": {"parent_thread_id": "codex-example"}}}))) + "\n")
+    child.write_text(json.dumps(dict(type="session_meta", payload=dict(id="child", session_id=CODEX,
+                    source={"subagent": {"thread_spawn": {"parent_thread_id": CODEX}}}))) + "\n")
     with pytest.raises(Problem, match="session_ambiguous"):
         resolve(client.root, "current")
-    monkeypatch.setenv("CODEX_SESSION_ID", "codex-example")
+    monkeypatch.setenv("CODEX_SESSION_ID", CODEX)
     assert resolve(client.root, "current")[1] == client.codex
-    shutil.copyfile(client.codex, client.codex.with_name("rollout-other-codex-example.jsonl"))
+    shutil.copyfile(client.codex, client.codex.with_name(f"rollout-other-{CODEX}.jsonl"))
     with pytest.raises(Problem, match="session_ambiguous"):
         resolve(client.root, "current")
 
@@ -606,7 +616,7 @@ def test_dl_terminal_and_arguments(client):
     finally:
         os.close(master)
         os.close(slave)
-    client.env["CLAUDE_CODE_SESSION_ID"] = "claude-example"
+    client.env["CLAUDE_CODE_SESSION_ID"] = CLAUDE
     assert client("find", "--provider=claude", "--", "the", "blocks")["sessions"]
     run = client("attach", "--session=current", "--namespace=sample", "--workflow=toy", "--calls", "--")
     option = "--run=" + run["runId"]
@@ -632,10 +642,10 @@ def test_local_titles(client, endpoint):
                                     if "task_started" not in line))
     assert title("codex") == "Measure the cube"
     index = client.codex.parents[1] / "session_index.jsonl"
-    index.write_text('{"id":"codex-example","thread_name":"Old"}\n')
+    index.write_text(json.dumps({"id": CODEX, "thread_name": "Old"}) + "\n")
     assert title("codex") == "Old"
     with index.open("a") as stream:
-        stream.write('{"id":"codex-example","thread_name":"Cube size password=piece-marker"}\n{')
+        stream.write(json.dumps({"id": CODEX, "thread_name": "Cube size password=piece-marker"}) + "\n{")
     assert title("codex", "size").startswith("Cube size")
     assert not endpoint.requests
 
@@ -700,7 +710,9 @@ def test_exact_consent(client, calls):
     flags = ["--calls"] if calls else []
     last = ("The answers of the main agent and tool inputs and outputs are sent too, after secrets are hidden."
             if calls else "The answers of the main agent and tool inputs and outputs are not sent.")
-    expected = ("Show this session in the namespace sample? People with access to the workflow can read it. "
+    expected = ("Show this session in the namespace sample? It is saved there as your private session, with its working directory. "
+                "Only people who can read the saved session can open the canvas: at first only you, and later the people you share it with. "
+                "If the session was already saved as public, every signed-in person can open it. "
                 "DreamLake gets the title of the session, your requests, the names of the agents, their steps, the messages between agents "
                 "and the results of subagents, after secrets are hidden on this computer. " + last)
     for args in (("allow", *flags, "--", "sample"), (*ATTACH, *flags)):
@@ -728,7 +740,12 @@ def check_fields(posts, calls):
     for path, body in posts:
         data = json.loads(body)
         if path.endswith("/live"):
-            assert set(data) == {"session"}
+            assert set(data) == {"session", "agentSession"}
+            continue
+        if path == "/terminal-sessions/register":
+            # The only place for the working directory. No title: it stays on the run.
+            assert set(data) == {"provider", "vendorSessionId", "cwd", "namespace", "visibility"}
+            assert data["visibility"] == "private"
             continue
         assert path.endswith("/events") and set(data) == {"ref", "events"}
         for event in data["events"]:
@@ -799,7 +816,7 @@ def add_private_metadata(client, provider):
         return path
     path = client.codex
     index = path.parents[1] / "session_index.jsonl"
-    add_rows(index, {"id": "codex-example", "thread_name": "Cube check password=piece-marker " + "b" * 90})
+    add_rows(index, {"id": CODEX, "thread_name": "Cube check password=piece-marker " + "b" * 90})
     add_rows(path, {"type": "event_msg", "payload": {"type": "item_completed", "item": {
         "id": "change", "type": "FileChange", "changes": {"/work/tool-file.py": "new"}}}})
     add_rows(path, {"type": "event_msg", "payload": {"type": "item_completed", "item": {
@@ -808,7 +825,7 @@ def add_private_metadata(client, provider):
              {"type": "session_meta", "payload": {"id": "helper", "cwd": "/local-directory",
               "git": {"branch": "local-branch", "repository_url": "local-repo"},
               "source": {"subagent": {"thread_spawn": {"agent_path": "/root/checker",
-                                                        "parent_thread_id": "codex-example"}}}}},
+                                                        "parent_thread_id": CODEX}}}}},
              {"type": "turn_context", "payload": {"model": "local-model"}},
              {"type": "event_msg", "payload": {"type": "task_started"}},
              {"type": "event_msg", "payload": {"type": "turn_aborted", "last_agent_message": "Helper failed"}})
@@ -835,7 +852,7 @@ def test_sent_fields_and_title(client, endpoint, provider, calls):
     if provider == "claude":
         add_rows(path, {"type": "custom-title", "customTitle": "Renamed"})
     else:
-        add_rows(path.parents[1] / "session_index.jsonl", {"id": "codex-example", "thread_name": "Renamed"})
+        add_rows(path.parents[1] / "session_index.jsonl", {"id": CODEX, "thread_name": "Renamed"})
     wait_for(lambda: snapshot["title"] == "Renamed")
     client("detach", "--run", rid)
     snapshot["title"] = "Workflow fallback"

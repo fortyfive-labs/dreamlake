@@ -27,7 +27,7 @@ def recording(path, requests, calls, children=0, start=0):
         def row(i, kind, content, **extra):
             stamp = datetime(2026, 4, 1, 12) + timedelta(milliseconds=i)
             data = dict(type=kind, timestamp=stamp.isoformat() + "Z", uuid=f"row-{start}-{i}",
-                        sessionId=path.stem, message=dict(role=kind, content=content), **extra)
+                        sessionId=path.stem, cwd="/work/blocks", message=dict(role=kind, content=content), **extra)
             stream.write(json.dumps(data) + "\n")
 
         for i in range(start, start + calls):
