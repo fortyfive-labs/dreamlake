@@ -71,6 +71,8 @@ class Endpoint(BaseHTTPRequestHandler):
         if self.path == "/auth/me":
             who = self.headers["Authorization"].split()[-1]
             self.reply(401 if who == "expired" else 200, {"id": "first" if who == "renewed" else who})
+        elif self.path in self.server.missing:
+            self.reply(404, {})
         else:
             self.reply(self.server.snapshot_code, self.server.snapshots.get(self.path, {
                 "nodes": {}, "edges": {}, "messages": [], "status": "running"}))
@@ -125,6 +127,7 @@ def endpoint():
     server.socket.listen(64)
     server.requests, server.events, server.opens = [], [], []
     server.posts = []
+    server.missing = set()
     server.snapshots, server.accepted = {}, set()
     server.attempts, server.failures = [], []
     server.code = server.snapshot_code = 200
@@ -236,6 +239,28 @@ def test_consent_login_and_targets(client, endpoint):
     endpoint.code = 403
     assert client(*ATTACH, error="no_write_access")["namespace"] == "sample"
     assert not endpoint.events
+
+
+def test_names_the_project_once_it_is_confirmed(client, endpoint):
+    under = ("--under", "project:lab/grasp-bowl")
+    page = "/namespaces/lab/projects/grasp-bowl"
+    client(*ATTACH, "--under", "grasp-bowl", error="path_unsupported")
+    assert not endpoint.requests
+    endpoint.missing = {page}
+    unknown = client(*ATTACH, *under, error="path_not_found")
+    assert unknown["under"] == under[1] and "say" not in unknown
+    endpoint.missing = set()
+    # Without consent the person still hears the path. There is no link, and nothing is sent.
+    question = client(*ATTACH, *under, error="consent_required")
+    assert question["say"] == "Working under project lab/grasp-bowl."
+    assert set(endpoint.requests) == {"/auth/me", page} and not endpoint.opens
+    client.allow()
+    run = client(*ATTACH, *under)
+    assert run["under"] == under[1]
+    assert run["say"] == f"Working under project lab/grasp-bowl. [Watch this session in DreamLake]({run['url']})"
+    # Another path keeps the link. Without a path the answer is as before.
+    assert client(*ATTACH, "--under", "project:lab/other")["url"] == run["url"]
+    assert set(client(*ATTACH)) == {"runId", "url", "status"}
 
 
 def test_race_and_death(client, endpoint, tmp_path):
