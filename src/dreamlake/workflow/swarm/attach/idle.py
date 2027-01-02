@@ -19,19 +19,24 @@ def stamp(path):
 
 
 def sleep_until_change(generation, lease, wake):
-    # Leave the second record unread for the next reporter. This anonymous
-    # descriptor is the only credential handoff across exec.
-    with open(int(wake), "rb", closefd=False) as stream:
+    # Close the handoff before sleeping. Keep the credential only in memory.
+    with open(int(wake), "rb") as stream:
         grant, files, deadline = json.loads(stream.readline())
-        os.lseek(int(wake), stream.tell(), os.SEEK_SET)
+        credential = stream.read()
     # Check revocation even during a long pause. Revalidate the login and
     # discover any new agent directories at least every five minutes.
     end = time.monotonic() + 300
     while os.path.exists(generation) and os.path.exists(grant):
         if (time.time() >= deadline or time.monotonic() >= end
                 or any(stamp(path) != previous for path, previous in files.items())):
-            os.execv(sys.executable, [sys.executable, "-I", "-m",
-                     "dreamlake.workflow.swarm.attach.reporter", generation, wake, lease])
+            from tempfile import TemporaryFile
+
+            with TemporaryFile(dir=".") as handoff:
+                handoff.write(credential)
+                handoff.seek(0)
+                os.set_inheritable(handoff.fileno(), True)
+                os.execv(sys.executable, [sys.executable, "-I", "-m",
+                         "dreamlake.workflow.swarm.attach.reporter", generation, str(handoff.fileno()), lease])
         time.sleep(1)
 
 

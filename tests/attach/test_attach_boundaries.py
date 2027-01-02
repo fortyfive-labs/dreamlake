@@ -285,6 +285,16 @@ def test_worker_environment_and_idle_wake(client):
     os.utime(client.path, (time.time() - 3601,) * 2)
     rid = client(*ATTACH)["runId"]
     pid = client.wait(rid, "idle")["pid"]
+    proc = Path(f"/proc/{pid}")
+    wait_for(lambda: b"idle.py" in (proc / "cmdline").read_bytes())
+    # Beyond null stdio, only the session lease should remain open.
+    def sleeping():
+        try:
+            return all(int(fd.name) < 3 or os.readlink(fd).endswith(".lock") for fd in (proc / "fd").iterdir())
+        except FileNotFoundError:
+            return False
+
+    wait_for(sleeping)
     for status in ("idle", "live"):
         if status == "live":
             request(client, 8)

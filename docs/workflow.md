@@ -308,6 +308,11 @@ and discards unsent data. **Bytes the server already has cannot be recalled**,
 even if the server application reads them later. Data already in transit may
 also arrive. The reporter passes an API key through a private, unnamed file
 descriptor and keeps it out of command arguments and the worker environment.
+The idle worker closes that descriptor and holds the key in memory.
+
+Attach requires a direct connection and ignores `HTTP_PROXY` and `HTTPS_PROXY`.
+Resetting the connection to a proxy cannot stop it from forwarding data
+it has already buffered. If you need a proxy, use `recover follow`.
 
 Use `status` without a run ID for local records.
 If a reporter dies, status shows `failed` and `reporter_stopped`. Attach again
