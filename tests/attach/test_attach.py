@@ -665,7 +665,7 @@ def test_exact_consent(client, calls):
 EVENT_KEYS = {
     "node": {"op", "id", "at", "set"}, "edge": {"op", "id", "at", "set"},
     "message": {"op", "id", "at", "from", "to", "text"}, "beat": {"op", "ids", "at"},
-    "session": {"op", "at", "title", "status"}, "remove": {"op", "id", "at"},
+    "session": {"op", "at", "title", "status", "control"}, "remove": {"op", "id", "at"},
 }
 NODE_KEYS = {
     "request": {"kind", "title", "text", "start", "end"},
@@ -829,3 +829,37 @@ def test_title_excludes_tool_replies_and_injected_text(client, endpoint):
     client.wait(rid, "live")
     assert next(iter(endpoint.snapshots.values()))["title"] == "Count the blocks"
     assert not any(word in str(endpoint.posts) for word in ("Injected context", "Mixed reply", "Agent notice", "piece-marker"))
+
+
+def test_passive_on_open_and_resume(client, endpoint):
+    client.allow()
+    rid = client(*ATTACH)["runId"]
+    client.wait(rid, "live")
+    client("detach", "--run", rid)
+    assert client(*ATTACH)["runId"] == rid
+    client.wait(rid, "live")
+    assert len([e for batch in endpoint.events for e in batch if e.get("control") is False]) == 2
+
+
+def test_status_before_first_event(tmp_path):
+    run = dict(runId="id", url="url", status="detached", agents=1, lastEventAt=0)
+    assert state.status(tmp_path, run)["lastEventAt"] is None
+
+
+def test_recover_follow_passive_control(endpoint):
+    from dreamlake.workflow.swarm.follow import LiveSink
+    from dreamlake.workflow.transport import BatchRefused
+
+    sink = LiveSink("sample", token="example", remote=f"http://127.0.0.1:{endpoint.server_port}")
+    try:
+        sink.open({"workflow": "test", "session": "live_example"})
+        assert endpoint.events[0][0]["control"] is False
+        with patch.object(sink, "events", side_effect=BatchRefused("event.other is not a known field")):
+            with pytest.raises(BatchRefused):
+                sink.passive()
+        with patch.object(sink, "events", side_effect=BatchRefused("event.control is not a known field")) as send:
+            sink.passive()
+            sink.passive()
+            assert send.call_count == 1
+    finally:
+        sink.close()

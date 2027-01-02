@@ -293,6 +293,7 @@ class Swarm:
         self._begin(id, at, "Goes on")
         agent["runs"][-1].setdefault("of", len(self.rounds) - 1)
         agent.update(status="working", action={"text": f["text"], "at": at})
+        agent["action_call"] = f.get("id") if f["t"] == "call" else None
 
     def _resume(self) -> None:
         self.interrupted = None
@@ -527,6 +528,9 @@ class Swarm:
         for run in runs:
             run.pop("of", None)
         status, action = agent["status"], agent["action"]
+        if (status == "working" and self.call_window is not None
+                and agent.get("action_call") and agent["action_call"] not in self.call_window):
+            action = None
         if status == "working" and id in self.silent:
             # Its call of a tool has no result yet. A long build looks like this, and also a tool that hangs.
             status, action = "waiting", {"text": f"Waiting for a tool, {_span(self.silent[id] * 60_000)}. Last: {(action or {'text': 'started'})['text']}", "at": self.at}

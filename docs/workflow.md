@@ -332,7 +332,7 @@ If the other nodes alone exceed the limit, attach returns `session_too_large`
 or a running reporter shows `failed` with that code.
 
 If the recording was cut or replaced, detach and attach again. A cut file
-is read from the start. A replacement file starts a new run and leaves the
+is read from the start. A changed first record or file number starts a new run and leaves the
 old run intact. Malformed rows are skipped and counted locally in
 `skippedRows` when nonzero. After damage to a pending batch, the reporter
 compares saved facts with the server’s last confirmed state and sends the

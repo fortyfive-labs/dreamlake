@@ -178,6 +178,9 @@ class Redactor:
         credentials = SECRET + "@" if rest.startswith(SECRET + "@") else ""
         rest = rest.removeprefix(credentials)
         host, _, path = rest.partition("/")
+        if (host.lower().split(":")[0].endswith((".webhook.office.com", ".webhook.office365.com", "outlook.office.com", "outlook.office365.com"))
+                and path.lower().startswith(("webhook/", "webhookb2/"))):
+            return "[Teams webhook]" + end
         if "slack.com" in host:
             return "[Slack link]" + end
         if (host.startswith("[") and ":" in host) or (_IPV4.match(host) and not _LOOPBACK.match(host)):

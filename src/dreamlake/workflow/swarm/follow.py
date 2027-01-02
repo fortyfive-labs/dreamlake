@@ -611,5 +611,20 @@ class Follower:
 
 
 class LiveSink(HttpSink):
+    def open(self, info):
+        super().open(info)
+        self.passive()
+
+    def passive(self):
+        """Reporters cannot accept canvas commands. Probe separately from history."""
+        if getattr(self, "_legacy_control", False):
+            return
+        try:
+            self.events([{"op": "session", "at": int(time.time() * 1000), "control": False}])
+        except BatchRefused as error:
+            if "control is not a known field" not in str(error):
+                raise
+            self._legacy_control = True
+
     def snapshot(self) -> dict[str, Any]:
         return self._get(f"/{self.session}").json()
