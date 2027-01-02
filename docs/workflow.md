@@ -415,6 +415,95 @@ with `sha256sum chart.png >> pictures.txt`. When the list changes, the
 recorder checks the current bytes at up to 1,024 recent paths. After a
 restart it reads the paths again from the local record.
 
+## Show a running embr kernel (provisional)
+
+Install the observer once, before the kernel starts work. This example
+uses two child agents and a simulated clock. It needs the Python kernel,
+no hardware or model. Replace `my-team` with your namespace.
+
+**Proposed consent wording** — Share redacted agent names, event kinds,
+times, status and links between agents with people who can read this workflow?
+
+The observer uses the same basic permission as `attach` for this account,
+server and namespace. Without it the observer sends nothing and prints
+one line. After signing in, run
+`python -I -m dreamlake.workflow.swarm.attach allow my-team` if you agree.
+That command also grants the broader sharing described in its prompt for
+future session attachments. A new login may need another `allow`.
+Use `disallow` in place of `allow` to revoke the grant. The observer checks
+it before each send. Data already sent or in flight cannot be recalled.
+
+```python
+from embr import Kernel, Plugin
+from dreamlake.workflow.embr import workflow_sink
+
+class Job(Plugin):
+    def __init__(self, name, *children):
+        self.name, self.children = name, children
+
+    def apply(self, ctx):
+        for child in self.children:
+            ctx.use(child)
+
+kernel = Kernel()
+sink = workflow_sink(namespace="my-team", workflow="grasp-bowl")
+kernel.use(sink)
+kernel.use(Job("Grasp bowl", Job("Locate"), Job("Lift")))
+kernel.clock.advance_to(1.0)
+kernel.retire("Locate")
+kernel.retire("Lift")
+kernel.retire("Grasp bowl")
+kernel.retire(sink.name)
+sink.wait(5)  # Outside the control loop, give the last batch time to arrive.
+print(sink.url)
+```
+
+Each kernel gets a run. A nested job links to its parent. Delegation
+without a known caller links to Kernel. A flat plugin also appears if it
+registers both a one-shot task with a default label and a trigger at
+activation, and provides no service. This shows a planner while leaving
+out clocks and service providers. A separate inner kernel needs its own
+observer.
+
+Use short, non-sensitive names. Use at most one slash, as in `skill/pd`.
+Words of 16 or more characters get a generic label. The
+observer hides absolute and home paths, file extensions, URLs and names
+that look like secrets. It never shares task labels, payloads, arguments,
+observations, prompts, messages or results. There is no option to enable them.
+
+Retire a child explicitly to mark it Done after a clean end. Retiring
+a parent stops its remaining children. A planned shutdown or revocation
+can still complete the run. A child removed when its parent fails to start
+shows Stopped. A successful retry of the parent also resolves that stop.
+A revised job waits for its dependencies. Only a clean retirement marks it Done.
+
+A failed request, task, trigger or effect marks the run failed. The
+observer uses the callback owner when the kernel supplies one. Older
+kernels provide only labels, which can repeat or change after activation.
+When ownership is unclear, possible owners cannot finish as Done.
+A retry clears a known fault only when the same job (same parent and name)
+later finishes Done. This includes a version restored by rollback. The job
+keeps **Failed** and **Retried** in its steps. Unresolved faults and faults
+with an unknown owner keep the run failed. A clean revision or adjustment
+does not count as an interruption.
+
+The queue holds 4,096 records. The worker groups changes up to four times
+a second and keeps 500 nodes including Kernel and 12 recent steps per
+node. The Kernel title and `sink.dropped` report omissions. During an
+outage the observer merges changes in memory and retries with up to 15
+seconds between attempts. A notice marks gaps in history. A hard kill
+leaves the last heartbeat. Nothing is replayed from disk.
+
+Create the sink before the control loop so imports finish first. Python
+threads and garbage collection can still delay ticks. Measure timing in
+your own simulation. The observer leaves process-wide GC settings alone.
+Retire the observer last. Call `wait` outside the loop. It returns false
+on timeout or an incompatible kernel. A true result means the worker
+exited, including after a permanent delivery error.
+
+The observer, `attach` and `recover follow` tell the canvas that it cannot
+control these runs. Older servers may still show controls.
+
 ## Check delivery
 
 The SDK sends events in the background. A network failure can leave

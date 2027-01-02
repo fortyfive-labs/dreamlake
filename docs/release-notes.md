@@ -1,5 +1,17 @@
 # Release notes
 
+## 0.84.0 — Show a running embr kernel on the live canvas
+
+The provisional [Python observer](workflow.md#show-a-running-embr-kernel-provisional)
+shows agents, their work and links on the canvas. It uses the same permission
+as `attach`. It shares no payloads. A background worker merges frequent events
+and sends the current state when a connection returns.
+
+`attach` and `recover follow` show the report that a background subagent hands
+back in newer versions of Claude Code, and the main session no longer waits for
+agents that have ended. The namespace you share to stays readable when it
+contains your login name.
+
 ## 0.83.0 — Attached sessions are marked as view-only
 
 `attach` and `recover follow` now tell the server that the canvas only shows
@@ -10,6 +22,8 @@ Both reporters hide Microsoft Teams webhook URLs. `attach` starts a new run when
 a recording was deleted and made again, gives `null` as the time of the last
 event before the first one, and leaves out the text of tool calls that it does
 not show.
+
+A foreground subagent now shows Done when its result comes back ([#280](https://github.com/fortyfive-labs/dreamlake/pull/280)).
 
 ## 0.82.1 — Name the Project of a running session
 

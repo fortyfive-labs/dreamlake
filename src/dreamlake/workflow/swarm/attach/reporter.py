@@ -148,6 +148,7 @@ class Reporter(Follower):
     def __init__(self, root, run, lease, *args, waking=False, **kwargs):
         self.lease = lease
         self.root, self.run = root, run
+        kwargs["namespace"] = run.get("namespace", "")
         super().__init__(*args, **kwargs)
         self.pending = self.store.folder / "pending.json"
         self.cursor = self.store.folder / "ack.json"
@@ -163,7 +164,7 @@ class Reporter(Follower):
                 # Store.load resets stale facts without a matching cursor.
                 super().__init__(*args, **kwargs)
         self.reader.tolerant = True
-        self.label = SessionTitle(self.session, self.reader.kind)
+        self.label = SessionTitle(self.session, self.reader.kind, kwargs["namespace"])
         self.facts = list(shared(self.facts, run["calls"]))
         self.swarm.call_window, self.dropped = check_nodes(self.facts)
 

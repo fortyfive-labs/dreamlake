@@ -61,13 +61,13 @@ def _opening_request(row, kind):
     return "" if "<task-notification>" in text else _request_text(text)
 
 
-def scan(file, kind, collect=None, *, child=False, attach=False):
+def scan(file, kind, collect=None, *, child=False, attach=False, namespace=""):
     """Skip large tool results, copied Codex history and unfinished rows."""
     first = last = count = since = 0
     identity, parent, cwd = file.stem, None, ""
     heading = prompt = custom = ""
     topics = set()
-    clean = Redactor()
+    clean = Redactor(namespace=namespace)
     with file.open("rb") as stream:
         for i, raw in enumerate(stream):
             if not raw.endswith(b"\n"):

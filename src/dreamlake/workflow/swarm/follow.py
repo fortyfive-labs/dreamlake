@@ -70,7 +70,12 @@ class Store:
     def load(self, options: Any) -> tuple[list[dict[str, Any]], dict[str, Any] | None]:
         try:
             cursor = json.loads(self.cursor_file.read_text())
-            if cursor["version"] == self.version and cursor["options"] == options:
+            saved = cursor["options"]
+            # 0.83.0 had no namespace exception. Those facts are safe for any
+            # destination. Never reuse newer facts with a different exception.
+            if isinstance(saved, dict) and "namespace" in options and "namespace" not in saved:
+                saved["namespace"] = options["namespace"]
+            if cursor["version"] == self.version and saved == options:
                 with open(self.facts_file, "rb") as stream:
                     facts = [json.loads(row) for row in stream.read(cursor["bytes"]).splitlines()]
                 os.truncate(self.facts_file, cursor["bytes"])
@@ -216,18 +221,21 @@ def _legacy(batch: list[dict[str, Any]]) -> list[dict[str, Any]]:
 
 
 class Follower:
-    def __init__(self, program: type[Reader], session: Path, sink: Sink | FileSink | MemorySink, *, workflow: str, store: Store | None, pictures: Path | None = None,
+    def __init__(self, program: type[Reader], session: Path, sink: Sink | FileSink | MemorySink, *, workflow: str, store: Store | None, namespace: str = "", pictures: Path | None = None,
                  raw: bool = True, hide: Iterable[str] = (), calls: bool = False, question: str | None = None, about: dict[str, str] | None = None,
                  tasks: dict[str, str] | None = None, udfs: list[dict[str, Any]] | None = None, phases: list[dict[str, Any]] | None = None) -> None:
         self.session, self.sink, self.workflow, self.store = session, sink, workflow, store
         self.options: dict[str, Any] = {"raw": raw, "hide": sorted(hide), "full_requests": True, "redaction": 3}
         if calls:
             self.options.update(calls=True, udfs=[{k: v for k, v in u.items() if k != "results"} for u in udfs or []])
+        namespace = namespace.removeprefix("@")
+        if namespace:
+            self.options["namespace"] = digest(namespace)
         if store and calls:
             store.version = program.version + CALL_VERSION
         self.facts, state = store.load(self.options) if store else ([], None)
         details: dict[str, Any] = {"calls": True, "udfs": udfs} if calls else {}
-        self.reader = program(session, Redactor(self.options["hide"]), raw=raw, state=state, **details)
+        self.reader = program(session, Redactor(self.options["hide"], namespace=namespace), raw=raw, state=state, **details)
         self.phases = sorted((p["at"], excerpt(clean(self.reader.redact, p["phase"]))) for p in phases or [])
         # None preserves the original prompt events for sessions without call recording.
         self.tasks = {name.casefold(): excerpt(clean(self.reader.redact, text)) for name, text in (tasks or {}).items()} if calls or tasks else None
