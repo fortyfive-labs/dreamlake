@@ -23,6 +23,16 @@ Usage:
     # Hybrid mode (local + remote): pass both url and root.
 """
 
+# During -m resolution Python loads this package before the attach entry point.
+# Leave interrupts to the OS until that command can clean up an in-flight launch.
+import sys as _sys
+
+if (_sys.argv[0:1] == ["-m"] and "-m" in _sys.orig_argv
+        and _sys.orig_argv[_sys.orig_argv.index("-m") + 1:][:1] == ["dreamlake.workflow.swarm.attach"]):
+    import signal as _signal
+
+    _signal.signal(_signal.SIGINT, _signal.SIG_DFL)
+
 # Other distributions add subpackages here (dreamlake-dash adds `dreamlake.dash`).
 # This finds them when they are installed in another directory, such as an
 # editable checkout. Keep it before the other imports.

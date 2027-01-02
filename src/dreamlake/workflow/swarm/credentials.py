@@ -48,6 +48,8 @@ _HEADERS = frozenset({"authorization", "proxy-authorization", "cookie", "set-coo
 KNOWN = re.compile(r"""(?x)
     (?<![A-Za-z0-9])(?:
         sk-[\w-]{12,} | [sr]k_(?:live|test)_[\w-]{12,}
+      | (?:dckr_pat_|gsk_|xai-|lin_api_|ntn_|tskey-)[\w-]{12,}
+      | dapi[a-fA-F0-9]{16,} | AGE-SECRET-KEY-1[A-Z0-9]{12,}
       | gh[pousr]_\w{16,} | github_pat_\w{16,}
       | gl(?:cbt|dt|ffct|ft|imt|agent|oas|pat|ptt|rt|rtr|soat|wt)-[\w-]{12,}(?:\.[a-z0-9]{9})?
       | glc_[\w+/]{32,}={0,3} | glsa_\w{32}_[a-fA-F0-9]{8}

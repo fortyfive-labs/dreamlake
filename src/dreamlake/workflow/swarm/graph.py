@@ -623,6 +623,26 @@ class Swarm:
 
     # To the canvas.
 
+    def append_request(self) -> list[Event]:
+        """Delta for a fresh sequence of typed requests with no intervening work.
+
+        The previous input moves to the new tail. Older request nodes and
+        dependency edges are immutable, so do not redraw the entire prefix.
+        """
+        previous, current = (r["id"] for r in self.rounds[-2:])
+        old = f"e-{previous}-{MAIN}"
+        del self._sent_edges[old]
+        node = {k: v for k, v in self._request_node(len(self.rounds) - 1).items() if v is not None}
+        self._sent_nodes[current] = node
+        events: list[Event] = [{"op": "remove", "id": old, "at": self.at},
+                               {"op": "node", "id": current, "at": self.at, "set": node}]
+        for source, target, rel in ((previous, current, "depends"), (current, MAIN, "input")):
+            key = f"e-{source}-{target}"
+            fields = {"from": source, "to": target, "rel": rel}
+            self._sent_edges[key] = fields
+            events.append({"op": "edge", "id": key, "at": self.at, "set": {**fields, "at": self.at}})
+        return events
+
     def flush(self, *, defer_picture: bool = False) -> list[Event]:
         """The events since the last call. Each can be sent twice."""
         events: list[Event] = []

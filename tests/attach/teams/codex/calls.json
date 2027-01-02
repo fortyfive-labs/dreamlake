@@ -1,0 +1,352 @@
+[
+  {
+    "op": "node",
+    "id": "main",
+    "at": 1775131201000,
+    "set": {
+      "kind": "agent",
+      "title": "Main session",
+      "status": "waiting",
+      "intent": "",
+      "dash": {
+        "charts": [
+          {
+            "ctype": "table",
+            "rows": {
+              "Tasks": 0,
+              "Tool calls": 0
+            }
+          }
+        ]
+      }
+    }
+  },
+  {
+    "op": "node",
+    "id": "r-0de629775b18",
+    "at": 1775131202000,
+    "set": {
+      "kind": "request",
+      "title": "Check the tower [secret]",
+      "text": "Check the tower [secret]",
+      "start": 1775131202000,
+      "end": 1775131202000
+    }
+  },
+  {
+    "op": "edge",
+    "id": "e-r-0de629775b18-main",
+    "at": 1775131202000,
+    "set": {
+      "from": "r-0de629775b18",
+      "to": "main",
+      "rel": "input",
+      "at": 1775131202000
+    }
+  },
+  {
+    "op": "node",
+    "id": "a-6c35493a2b93",
+    "at": 1775131203000,
+    "set": {
+      "kind": "agent",
+      "title": "Count",
+      "status": "working",
+      "start": 1775131203000,
+      "dash": {
+        "charts": [
+          {
+            "ctype": "table",
+            "rows": {
+              "Tasks": 1,
+              "Works since": "12:00",
+              "Tool calls": 0
+            }
+          }
+        ]
+      }
+    }
+  },
+  {
+    "op": "edge",
+    "id": "e-r-0de629775b18-a-6c35493a2b93",
+    "at": 1775131203000,
+    "set": {
+      "from": "r-0de629775b18",
+      "to": "a-6c35493a2b93",
+      "rel": "input",
+      "at": 1775131203000
+    }
+  },
+  {
+    "op": "node",
+    "id": "a-297e619db5ee",
+    "at": 1775131204000,
+    "set": {
+      "kind": "agent",
+      "title": "Paint",
+      "status": "working",
+      "start": 1775131204000,
+      "dash": {
+        "charts": [
+          {
+            "ctype": "table",
+            "rows": {
+              "Tasks": 1,
+              "Works since": "12:00",
+              "Tool calls": 0
+            }
+          }
+        ]
+      }
+    }
+  },
+  {
+    "op": "edge",
+    "id": "e-r-0de629775b18-a-297e619db5ee",
+    "at": 1775131204000,
+    "set": {
+      "from": "r-0de629775b18",
+      "to": "a-297e619db5ee",
+      "rel": "input",
+      "at": 1775131204000
+    }
+  },
+  {
+    "op": "node",
+    "id": "a-6c35493a2b93",
+    "at": 1775131205000,
+    "set": {
+      "dash": {
+        "charts": [
+          {
+            "ctype": "table",
+            "rows": {
+              "Tasks": 1,
+              "Works since": "12:00",
+              "Tool calls": 1
+            }
+          }
+        ]
+      }
+    }
+  },
+  {
+    "op": "node",
+    "id": "c-c3b248cd0735",
+    "at": 1775131205000,
+    "set": {
+      "start": 1775131205000,
+      "tool": "agent",
+      "title": "Sends a message",
+      "status": "working",
+      "args": {
+        "target": "paint"
+      },
+      "name": "send_message",
+      "kind": "tool",
+      "of": "a-6c35493a2b93"
+    }
+  },
+  {
+    "op": "message",
+    "id": "m-00d8d3f11739",
+    "at": 1775131205000,
+    "from": "a-6c35493a2b93",
+    "to": "a-297e619db5ee",
+    "text": "Encrypted message, text unavailable"
+  },
+  {
+    "op": "node",
+    "id": "a-6c35493a2b93",
+    "at": 1775131205000,
+    "set": {
+      "dash": {
+        "charts": [
+          {
+            "ctype": "table",
+            "rows": {
+              "Tasks": 1,
+              "Works since": "12:00",
+              "Tool calls": 1,
+              "Messages": 1
+            }
+          }
+        ]
+      }
+    }
+  },
+  {
+    "op": "node",
+    "id": "a-297e619db5ee",
+    "at": 1775131205000,
+    "set": {
+      "dash": {
+        "charts": [
+          {
+            "ctype": "table",
+            "rows": {
+              "Tasks": 1,
+              "Works since": "12:00",
+              "Tool calls": 0,
+              "Messages": 1
+            }
+          }
+        ]
+      }
+    }
+  },
+  {
+    "op": "message",
+    "id": "m-6c35493a2b93-1775131206000",
+    "at": 1775131206000,
+    "from": "a-6c35493a2b93",
+    "to": "main",
+    "text": "No blocks found"
+  },
+  {
+    "op": "node",
+    "id": "a-6c35493a2b93",
+    "at": 1775131206000,
+    "set": {
+      "status": "error",
+      "action": {
+        "text": "No blocks found",
+        "at": 1775131206000
+      },
+      "error": "No blocks found",
+      "end": 1775131206000,
+      "dash": {
+        "charts": [
+          {
+            "ctype": "table",
+            "rows": {
+              "Tasks": 1,
+              "Finished work": "0 min",
+              "Tool calls": 1,
+              "Messages": 1
+            }
+          },
+          {
+            "ctype": "html",
+            "title": "Course",
+            "html": "<ul><li><small>12:00</small> Failed: No blocks found</li></ul>"
+          }
+        ]
+      }
+    }
+  },
+  {
+    "op": "node",
+    "id": "a-297e619db5ee",
+    "at": 1775131207000,
+    "set": {
+      "status": "stopped",
+      "action": {
+        "text": "Stopped",
+        "at": 1775131207000
+      },
+      "reason": "The agent was stopped",
+      "end": 1775131207000,
+      "dash": {
+        "charts": [
+          {
+            "ctype": "table",
+            "rows": {
+              "Tasks": 1,
+              "Finished work": "0 min",
+              "Tool calls": 0,
+              "Messages": 1
+            }
+          },
+          {
+            "ctype": "html",
+            "title": "Course",
+            "html": "<ul><li><small>12:00</small> Stopped</li></ul>"
+          }
+        ]
+      }
+    }
+  },
+  {
+    "op": "node",
+    "id": "o-answer",
+    "at": 1775131208000,
+    "set": {
+      "kind": "output",
+      "title": "Answer",
+      "final": true,
+      "view": "data",
+      "text": "Try again",
+      "summary": [
+        "Try again"
+      ]
+    }
+  },
+  {
+    "op": "edge",
+    "id": "e-main-o-answer",
+    "at": 1775131208000,
+    "set": {
+      "from": "main",
+      "to": "o-answer",
+      "rel": "output",
+      "at": 1775131208000
+    }
+  },
+  {
+    "op": "remove",
+    "id": "e-r-0de629775b18-main",
+    "at": 1775131216000
+  },
+  {
+    "op": "node",
+    "id": "r-fee5ab77603e",
+    "at": 1775131216000,
+    "set": {
+      "kind": "request",
+      "title": "Resume with cubes",
+      "text": "Resume with cubes",
+      "start": 1775131216000,
+      "end": 1775131216000
+    }
+  },
+  {
+    "op": "edge",
+    "id": "e-r-0de629775b18-r-fee5ab77603e",
+    "at": 1775131216000,
+    "set": {
+      "from": "r-0de629775b18",
+      "to": "r-fee5ab77603e",
+      "rel": "depends",
+      "at": 1775131216000
+    }
+  },
+  {
+    "op": "edge",
+    "id": "e-r-fee5ab77603e-main",
+    "at": 1775131216000,
+    "set": {
+      "from": "r-fee5ab77603e",
+      "to": "main",
+      "rel": "input",
+      "at": 1775131216000
+    }
+  },
+  {
+    "op": "node",
+    "id": "o-answer",
+    "at": 1775131217000,
+    "set": {
+      "text": "Two cubes",
+      "summary": [
+        "Two cubes"
+      ]
+    }
+  },
+  {
+    "op": "session",
+    "at": 1775304000000,
+    "title": "Check the tower [secret]"
+  }
+]

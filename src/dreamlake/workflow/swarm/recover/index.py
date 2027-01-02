@@ -110,6 +110,8 @@ def scan(file, kind, collect=None, *, child=False, attach=False):
                 row = json.loads(raw)
                 if not isinstance(row, dict):
                     continue
+                if attach and b"\\u" in raw:
+                    json.dumps(row, ensure_ascii=False).encode()
                 if row.get("type") == "turn_context":
                     cwd = row["payload"].get("cwd") or cwd
                 if child and not (image or reply):
@@ -131,7 +133,7 @@ def scan(file, kind, collect=None, *, child=False, attach=False):
                 count += len(files)
                 if collect and (files or reply):
                     collect(at, row, files)
-            except (ValueError, AttributeError, TypeError, KeyError, OverflowError):
+            except (ValueError, AttributeError, TypeError, LookupError, OverflowError, RecursionError, OSError):
                 continue
     return {'id': public_id(identity), 'parent': public_id(parent) if parent else None, 'start': first, 'end': last,
                 'title': " ".join((custom or heading or prompt).split()), 'pictures': count, 'topics': sorted(topics)}
@@ -150,7 +152,7 @@ def files():
 
 
 def inventory(state, only=None, *, attach=False):
-    cache = state / ("index-attach-v3.json" if attach else "index-v11.json") if state else None
+    cache = state / ("index-attach-v4.json" if attach else "index-v12.json") if state else None
     old, new = {}, {}
     if cache and cache.exists():
         try:

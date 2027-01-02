@@ -4,9 +4,12 @@ import logging
 import os
 import re
 import secrets
+import socket
+import struct
 import sys
 import threading
 import time
+from itertools import chain
 from pathlib import Path
 from tempfile import TemporaryFile
 from urllib.parse import urlsplit
@@ -16,9 +19,10 @@ import httpx
 from dreamlake._session import get_token_or_none, remote_url
 from dreamlake.auth.server import OtherServerLogin, server_id
 
-from ...transport import WorkflowError
+from ...transport import BatchRefused, WorkflowError
 from ..follow import QUIET, Follower, LiveSink, Store, live_id
 from . import Problem, consent, idle
+from .limits import check_nodes, checkpoint, preflight
 from .sharing import shared
 from .source import SessionTitle, identify
 from .state import allowed, grant, home, key, load, lock, private, record, save, write
@@ -39,15 +43,23 @@ def authorize(response, namespace):
 class Destination(LiveSink):
     """Authenticate once per process. Snapshot reconciliation must never create a workflow."""
 
-    def __init__(self, namespace, *, waking=False):
+    def __init__(self, namespace, *, waking=False, api_key=None):
         remote = remote_url()
         try:
-            token = get_token_or_none(remote)
+            token = api_key or get_token_or_none(remote)
         except OtherServerLogin:
             token = None
         if not token:
             raise Problem("not_signed_in")
-        super().__init__(namespace, token=token, remote=remote, patience=3)
+        # Install before connect, including every pooled or TLS socket. The OS
+        # discards unsent data even when the watchdog exits during a blocked write.
+        transport = httpx.HTTPTransport(socket_options=[
+            (socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0)),
+        ])
+        super().__init__(namespace, token=token, remote=remote, patience=3, transport=transport)
+        self.api_key = api_key
+        self.scope = key(server_id(remote), namespace)
+        self.login = key(server_id(remote), namespace, token)
         web = urlsplit(self.web)
         if web.scheme not in ("https", "http") or not web.hostname or web.username or web.password or web.query or web.fragment:
             raise Problem("unavailable")
@@ -85,7 +97,12 @@ class Destination(LiveSink):
             body["ref"] = key(self.batch_id, body["events"])[:24]
         if path == "/blobs":
             raise Problem("unavailable")  # attach has no picture consent
-        return super()._post(path, **kwargs)
+        try:
+            return super()._post(path, **kwargs)
+        except BatchRefused as error:
+            if "at most 500 nodes" in str(error):
+                raise Problem("session_too_large") from None
+            raise
 
     def start(self, run, resume, *, waking=False):
         self.prepare({"workflow": run["workflow"], "session": run["runId"]})
@@ -122,20 +139,27 @@ class Reporter(Follower):
         self.lease = lease
         self.root, self.run = root, run
         super().__init__(*args, **kwargs)
+        self.reader.tolerant = True
         self.label = SessionTitle(self.session, self.reader.kind)
         self.facts = list(shared(self.facts, run["calls"]))
+        check_nodes(self.facts)
         self.pending = self.store.folder / "pending.json"
         self.cursor = self.store.folder / "ack.json"
 
     def read(self):
-        return list(shared(super().read(), self.run["calls"]))
+        facts = list(shared(super().read(), self.run["calls"]))
+        checkpoint(self.reader)
+        if facts:
+            check_nodes(chain(self.facts, facts))
+        return facts
 
     def _deliver(self, batches):
         # The recover cursor already includes this read. Preserve its intermediate
         # events too, even if the next login sees a partially updated snapshot.
         batches = list(batches)
         if batches:
-            packet = {"id": secrets.token_hex(16), "batches": batches, "policy": 1}
+            packet = {"id": secrets.token_hex(16), "batches": batches, "policy": 2}
+            packet["checksum"] = key(packet)
             write(self.pending, packet)
             self.deliver_pending(packet)
 
@@ -144,6 +168,8 @@ class Reporter(Follower):
         if self.cursor.exists():
             generation, index = load(self.cursor)
             if generation == packet["id"]:
+                if type(index) is not int or not 0 <= index < len(packet["batches"]):
+                    raise Problem("unavailable")
                 start = index
         try:
             for i, batch in enumerate(packet["batches"]):
@@ -161,14 +187,22 @@ class Reporter(Follower):
     def step(self):
         if self.sink.failure:
             raise self.sink.failure
+        checkpoint(self.reader)
         if self.pending.exists():
             packet = load(self.pending)
-            if packet.get("policy") == 1:
+            if (not isinstance(packet.get("id"), str) or not isinstance(packet.get("batches"), list)
+                    or not packet["batches"] or not all(isinstance(b, list) and b for b in packet["batches"])):
+                raise Problem("unavailable")
+            if packet.get("policy") == 2:
+                if packet.pop("checksum", None) != key(packet):
+                    raise Problem("unavailable")
                 self.deliver_pending(packet)
-            else:
-                # Older preview batches could include pictures or inferred links.
+            elif packet.get("policy") in (None, 1) and "checksum" not in packet:
+                # Older preview batches used weaker redaction or included inferred links.
                 # Reconcile from filtered facts and the actual server snapshot.
                 self.pending.unlink()
+            else:
+                raise Problem("unavailable")
         if not self.connected and self.facts:
             # Reconcile the acknowledged prefix before reading later turns.
             self.connect()
@@ -188,7 +222,7 @@ class Reporter(Follower):
         last = max((f.stat().st_mtime_ns // 1_000_000 for f in files if f.exists()), default=0)
         age = time.time() - last / 1000
         self.publish("idle" if age >= IDLE else "live",
-                     agents=len(files), lastEventAt=last)
+                     agents=len(files), lastEventAt=last, skippedRows=self.reader.state.get("skipped", 0))
         if watched and IDLE <= age < END and not self._uploads.pending:
             limit = QUIET if age < QUIET else END
             self.pause(watched, last / 1000 + limit)
@@ -205,7 +239,8 @@ class Reporter(Follower):
     def pause(self, watched, deadline):
         permission = grant(self.root, self.run["owner"], self.run["calls"])
         with TemporaryFile(dir=self.root) as wake:
-            wake.write(json.dumps([str(permission), watched, deadline]).encode())
+            wake.write(json.dumps([str(permission), watched, deadline]).encode() + b"\n")
+            wake.write(json.dumps(self.sink.api_key).encode())
             wake.seek(0)
             os.set_inheritable(wake.fileno(), True)
             os.set_inheritable(self.lease, True)
@@ -235,7 +270,7 @@ def watch(root, run, done):
         os._exit(0)
 
 
-def serve(root, generation, inherited=None):
+def serve(root, generation, api_key, inherited=None):
     intent = root / generation
     spec = load(intent)
     run = spec["run"]
@@ -257,16 +292,21 @@ def serve(root, generation, inherited=None):
             if not intent.exists():
                 return
             threading.Thread(target=watch, args=(root, run, done), daemon=True).start()
+            if not path.is_file() or path.stat().st_ino != spec["inode"]:
+                raise Problem("record_unsupported")
             program, _ = identify(path)
-            if (live_id(program, path, calls=run["calls"]) != run["runId"]
-                    or path.stat().st_ino != spec["inode"]):
+            if live_id(program, path, calls=run["calls"]) != run["runId"]:
                 raise Problem("session_not_found")
-            sink = Destination(run["namespace"], waking=waking)
+            sink = Destination(run["namespace"], waking=waking, api_key=api_key)
             if sink.owner != run["owner"] or not allowed(root, sink.owner, run["calls"]):
                 raise consent(run["namespace"], run["calls"])
             if not intent.exists():
                 return
             cache = root / key(run["owner"], run["workflow"], run["runId"])
+            if not waking:
+                preflight(program, path, run["calls"])
+            if not intent.exists() or not allowed(root, sink.owner, run["calls"]):
+                raise consent(run["namespace"], run["calls"])
             sink.start(run, resume=cache.exists(), waking=waking)
             if not waking:
                 run.update(url=sink.url, status="starting", agents=1, lastEventAt=0, pid=os.getpid())
@@ -294,7 +334,9 @@ if __name__ == "__main__":
     logging.disable(logging.CRITICAL)
     os.umask(0o077)
     try:
-        if len(sys.argv) in (2, 3) and re.fullmatch("[0-9a-f]{32}", sys.argv[1]):
-            serve(home(), sys.argv[1], int(sys.argv[2]) if len(sys.argv) == 3 else None)
+        if len(sys.argv) in (3, 4) and re.fullmatch("[0-9a-f]{32}", sys.argv[1]):
+            with open(int(sys.argv[2]), "rb") as private_input:
+                credential = json.load(private_input)
+            serve(home(), sys.argv[1], credential, int(sys.argv[3]) if len(sys.argv) == 4 else None)
     except BaseException:
         sys.exit(1)

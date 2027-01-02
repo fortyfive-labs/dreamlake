@@ -121,7 +121,7 @@ class HttpSink:
     RETRY = {408, 425, 429, 500, 502, 503, 504}
 
     def __init__(self, namespace: str, *, remote: str | None = None, token: str | None = None,
-                 web: str | None = None, patience: float = 60.0) -> None:
+                 web: str | None = None, patience: float = 60.0, transport: httpx.BaseTransport | None = None) -> None:
         from dreamlake._session import get_token_or_none, remote_url
 
         self.remote = (remote or remote_url()).rstrip("/")
@@ -140,7 +140,7 @@ class HttpSink:
         self._waiting: tuple[str, queue.Queue[Event | None]] | None = None
         self._closing = threading.Event()
         self._news: News | None = None
-        self._client = httpx.Client(headers={"Authorization": f"Bearer {token}"}, timeout=20)
+        self._client = httpx.Client(headers={"Authorization": f"Bearer {token}"}, timeout=20, transport=transport)
 
     def _post(self, path: str, *, base: str | None = None, retry: bool = True, **kwargs: Any) -> httpx.Response:
         """Retry what a retry can fix. Every call of the protocol is safe to repeat."""

@@ -220,7 +220,7 @@ class Follower:
                  raw: bool = True, hide: Iterable[str] = (), calls: bool = False, question: str | None = None, about: dict[str, str] | None = None,
                  tasks: dict[str, str] | None = None, udfs: list[dict[str, Any]] | None = None, phases: list[dict[str, Any]] | None = None) -> None:
         self.session, self.sink, self.workflow, self.store = session, sink, workflow, store
-        self.options: dict[str, Any] = {"raw": raw, "hide": sorted(hide), "full_requests": True}
+        self.options: dict[str, Any] = {"raw": raw, "hide": sorted(hide), "full_requests": True, "redaction": 2}
         if calls:
             self.options.update(calls=True, udfs=[{k: v for k, v in u.items() if k != "results"} for u in udfs or []])
         if store and calls:
@@ -367,8 +367,16 @@ class Follower:
     def play(self, facts: list[dict[str, Any]]) -> None:
         """In steps, with the times of the transcript: the history of the session then shows how it grew."""
         events: list[dict[str, Any]] = []
+        requests_only = not self.swarm.begun and not self.phases
         for i, fact in enumerate(facts):
+            requests_only = requests_only and not fact.get("sdk") and (
+                fact["t"] == "turn" or fact["t"] == "person" and fact["place"] == "typed")
             self.swarm.apply(fact)
+            if (requests_only and self.swarm.begun and len(self.swarm.rounds) >= 2
+                    and (fact["t"] == "turn" or self.swarm.rounds[-2]["id"] in self.swarm._sent_nodes)):
+                if fact["t"] == "person":
+                    events.extend(self.swarm.append_request())
+                continue
             if fact["t"] != "step" or i == len(facts) - 1:
                 # The last picture in a turn may belong on the answer itself.
                 events += self.swarm.flush(defer_picture=i < len(facts) - 1)
@@ -471,6 +479,7 @@ class Follower:
         """One look at the files. Returns the number of new facts."""
         if not self.codex_pictures and self.reader.calls and self.pictures.allowed:
             self.reader.capture = self._capture
+        skipped = self.reader.state.get("skipped", 0)
         previous = self.reader.state.get("picture_stamp")
         offsets = self.reader.state["offsets"].copy() if self.store and self.codex_pictures else None
         facts = self.read()
@@ -478,7 +487,7 @@ class Follower:
         # A wrapper or an approval change can advance the cursor without
         # producing a public fact. A restart must still respect that boundary.
         advanced = offsets is not None and (offsets != self.reader.state["offsets"] or previous != self.reader.state.get("picture_stamp"))
-        if self.store and (facts or advanced):
+        if self.store and (facts or advanced or self.reader.state.get("skipped", 0) != skipped):
             self.store.save(facts, self.reader.saved(), self.options)
         self.facts += facts
         known = self.connected

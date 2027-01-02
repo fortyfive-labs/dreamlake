@@ -1,0 +1,343 @@
+[
+  {
+    "op": "node",
+    "id": "main",
+    "at": 1775131201000,
+    "set": {
+      "kind": "agent",
+      "title": "Main session",
+      "status": "waiting",
+      "intent": "",
+      "dash": {
+        "charts": [
+          {
+            "ctype": "table",
+            "rows": {
+              "Tasks": 0,
+              "Tool calls": 0
+            }
+          }
+        ]
+      }
+    }
+  },
+  {
+    "op": "node",
+    "id": "r-331b369c046f",
+    "at": 1775131201000,
+    "set": {
+      "kind": "request",
+      "title": "Check the tower [secret]",
+      "text": "Check the tower [secret]",
+      "start": 1775131201000,
+      "end": 1775131201000
+    }
+  },
+  {
+    "op": "edge",
+    "id": "e-r-331b369c046f-main",
+    "at": 1775131201000,
+    "set": {
+      "from": "r-331b369c046f",
+      "to": "main",
+      "rel": "input",
+      "at": 1775131201000
+    }
+  },
+  {
+    "op": "node",
+    "id": "a-890d26132592",
+    "at": 1775131202000,
+    "set": {
+      "kind": "agent",
+      "title": "Count",
+      "status": "working",
+      "prompt": {
+        "summary": "Count the blocks"
+      },
+      "intent": "Count the blocks",
+      "start": 1775131202000,
+      "dash": {
+        "charts": [
+          {
+            "ctype": "table",
+            "rows": {
+              "Tasks": 1,
+              "Works since": "12:00",
+              "Tool calls": 0
+            }
+          }
+        ]
+      }
+    }
+  },
+  {
+    "op": "edge",
+    "id": "e-r-331b369c046f-a-890d26132592",
+    "at": 1775131202000,
+    "set": {
+      "from": "r-331b369c046f",
+      "to": "a-890d26132592",
+      "rel": "input",
+      "at": 1775131202000
+    }
+  },
+  {
+    "op": "node",
+    "id": "a-9bb08d92f8c9",
+    "at": 1775131203000,
+    "set": {
+      "kind": "agent",
+      "title": "Paint",
+      "status": "working",
+      "prompt": {
+        "summary": "Color the blocks"
+      },
+      "intent": "Color the blocks",
+      "start": 1775131203000,
+      "dash": {
+        "charts": [
+          {
+            "ctype": "table",
+            "rows": {
+              "Tasks": 1,
+              "Works since": "12:00",
+              "Tool calls": 0
+            }
+          }
+        ]
+      }
+    }
+  },
+  {
+    "op": "edge",
+    "id": "e-r-331b369c046f-a-9bb08d92f8c9",
+    "at": 1775131203000,
+    "set": {
+      "from": "r-331b369c046f",
+      "to": "a-9bb08d92f8c9",
+      "rel": "input",
+      "at": 1775131203000
+    }
+  },
+  {
+    "op": "message",
+    "id": "m-00d8d3f11739",
+    "at": 1775131204000,
+    "from": "a-890d26132592",
+    "to": "a-9bb08d92f8c9",
+    "text": "Wait for a count"
+  },
+  {
+    "op": "node",
+    "id": "a-890d26132592",
+    "at": 1775131204000,
+    "set": {
+      "dash": {
+        "charts": [
+          {
+            "ctype": "table",
+            "rows": {
+              "Tasks": 1,
+              "Works since": "12:00",
+              "Tool calls": 0,
+              "Messages": 1
+            }
+          }
+        ]
+      }
+    }
+  },
+  {
+    "op": "node",
+    "id": "a-9bb08d92f8c9",
+    "at": 1775131204000,
+    "set": {
+      "dash": {
+        "charts": [
+          {
+            "ctype": "table",
+            "rows": {
+              "Tasks": 1,
+              "Works since": "12:00",
+              "Tool calls": 0,
+              "Messages": 1
+            }
+          }
+        ]
+      }
+    }
+  },
+  {
+    "op": "message",
+    "id": "m-5782b18687e6",
+    "at": 1775131205000,
+    "from": "a-9bb08d92f8c9",
+    "to": "a-890d26132592",
+    "text": "Waiting"
+  },
+  {
+    "op": "node",
+    "id": "a-890d26132592",
+    "at": 1775131205000,
+    "set": {
+      "dash": {
+        "charts": [
+          {
+            "ctype": "table",
+            "rows": {
+              "Tasks": 1,
+              "Works since": "12:00",
+              "Tool calls": 0,
+              "Messages": 2
+            }
+          }
+        ]
+      }
+    }
+  },
+  {
+    "op": "node",
+    "id": "a-9bb08d92f8c9",
+    "at": 1775131205000,
+    "set": {
+      "dash": {
+        "charts": [
+          {
+            "ctype": "table",
+            "rows": {
+              "Tasks": 1,
+              "Works since": "12:00",
+              "Tool calls": 0,
+              "Messages": 2
+            }
+          }
+        ]
+      }
+    }
+  },
+  {
+    "op": "message",
+    "id": "m-890d26132592-1775131206000",
+    "at": 1775131206000,
+    "from": "a-890d26132592",
+    "to": "main",
+    "text": "No blocks found"
+  },
+  {
+    "op": "node",
+    "id": "a-890d26132592",
+    "at": 1775131206000,
+    "set": {
+      "status": "error",
+      "action": {
+        "text": "No blocks found",
+        "at": 1775131206000
+      },
+      "error": "No blocks found",
+      "end": 1775131206000,
+      "dash": {
+        "charts": [
+          {
+            "ctype": "table",
+            "rows": {
+              "Tasks": 1,
+              "Finished work": "0 min",
+              "Tool calls": 0,
+              "Messages": 2
+            }
+          },
+          {
+            "ctype": "html",
+            "title": "Course",
+            "html": "<ul><li><small>12:00</small> Failed: No blocks found</li></ul>"
+          }
+        ]
+      }
+    }
+  },
+  {
+    "op": "message",
+    "id": "m-9bb08d92f8c9-1775131207000",
+    "at": 1775131207000,
+    "from": "a-9bb08d92f8c9",
+    "to": "main",
+    "text": "Painting cancelled"
+  },
+  {
+    "op": "node",
+    "id": "a-9bb08d92f8c9",
+    "at": 1775131207000,
+    "set": {
+      "status": "stopped",
+      "action": {
+        "text": "Painting cancelled",
+        "at": 1775131207000
+      },
+      "reason": "Painting cancelled",
+      "end": 1775131207000,
+      "dash": {
+        "charts": [
+          {
+            "ctype": "table",
+            "rows": {
+              "Tasks": 1,
+              "Finished work": "0 min",
+              "Tool calls": 0,
+              "Messages": 2
+            }
+          },
+          {
+            "ctype": "html",
+            "title": "Course",
+            "html": "<ul><li><small>12:00</small> Stopped: Painting cancelled</li></ul>"
+          }
+        ]
+      }
+    }
+  },
+  {
+    "op": "remove",
+    "id": "e-r-331b369c046f-main",
+    "at": 1775131215000
+  },
+  {
+    "op": "node",
+    "id": "r-7e3839ad9f8c",
+    "at": 1775131215000,
+    "set": {
+      "kind": "request",
+      "title": "Resume with cubes",
+      "text": "Resume with cubes",
+      "start": 1775131215000,
+      "end": 1775131215000
+    }
+  },
+  {
+    "op": "edge",
+    "id": "e-r-331b369c046f-r-7e3839ad9f8c",
+    "at": 1775131215000,
+    "set": {
+      "from": "r-331b369c046f",
+      "to": "r-7e3839ad9f8c",
+      "rel": "depends",
+      "at": 1775131215000
+    }
+  },
+  {
+    "op": "edge",
+    "id": "e-r-7e3839ad9f8c-main",
+    "at": 1775131215000,
+    "set": {
+      "from": "r-7e3839ad9f8c",
+      "to": "main",
+      "rel": "input",
+      "at": 1775131215000
+    }
+  },
+  {
+    "op": "session",
+    "at": 1775304000000,
+    "title": "Check the tower [secret]"
+  }
+]

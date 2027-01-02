@@ -1,6 +1,6 @@
 # Attach reader fixtures
 
-Both recordings are made up. Each directory holds one complete UTF-8 JSONL
+All recordings are made up. The two basic fixtures each use one UTF-8 JSONL
 transcript. Read it once from the start with redaction on, no approved pictures
 and no saved cursor. Use UTC and a clock at 1775304000000 ms. Treat the file
 as just written. Compare the ordered event array before transport (no batch
@@ -10,6 +10,13 @@ reference, sequence, heartbeat or session close).
 | --- | --- | --- |
 | Claude Code | [events](claude/events.json) | [calls](claude/calls.json) |
 | Codex | [events](codex/events.json) | [calls](codex/calls.json) |
+
+For the team cases, start at [team.jsonl](teams/claude/team.jsonl) or
+[rollout-group.jsonl](teams/codex/rollout-group.jsonl). Load the two child
+records from the same fixture tree. Compare with the adjacent `events.json`
+and `calls.json`. Both examples resume on the same root after a completed
+turn and cover messages, a failed task and a cancelled task. The planted
+fake credential must be hidden in both modes.
 
 A TypeScript test can use the same files. Parse the JSONL lines, pass them to
 the reader with calls off and on, then compare each result with the corresponding
@@ -41,11 +48,10 @@ Code and Codex. Each row follows a sentence in the prompt.
 | --- | --- |
 | Show this session in a namespace | Account lookup uses the saved credential. After permission, the namespace and workflow go in the URL. The open body contains only the derived `session` ID. |
 | People with workflow access can read it | The existing workflow controls access. The reporter creates no share or reader grant. |
-| Requests, agent names, steps, messages and subagent results | Redacted requests, agent labels, task summaries, step labels, progress, timings, counts, agent messages and subagent reports including errors. Claude can supply task outlines and message summaries. Codex can supply agent commentary and placeholders for encrypted messages. |
+| Title, requests, agent names, steps, messages and subagent results | Redacted session title, requests, agent labels, task summaries, step labels, progress, timings, counts, agent messages and subagent reports including errors. Claude can supply task outlines and message summaries. Codex can supply agent commentary and placeholders for encrypted messages. |
 | Default | No main answer or tool arguments, inputs, outputs or error text from tools. A step may say that an agent ran tests. |
 | With `--calls` | Also the redacted main answer, its summary, and tool calls including arguments, input, result, exit code and failure or denial reason. |
 
-**Title exception.** The prompt does not explicitly mention a session title.
 After the write check, attach sends the redacted title from local `find`
 (up to 80 characters) and follows renames. The first request can supply it.
 

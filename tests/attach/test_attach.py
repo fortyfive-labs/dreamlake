@@ -38,9 +38,10 @@ def fixture(provider):
 
 def replay(path, calls, folder):
     program, _ = identify(path)
-    source = folder / path.name
-    shutil.copyfile(path, source)
-    os.utime(source, (1775304000, 1775304000))
+    source = folder / "input" / path.name
+    shutil.copytree(path.parent, source.parent)
+    for file in source.parent.rglob("*.jsonl"):
+        os.utime(file, (1775304000, 1775304000))
     sink = MemorySink()
     sink.failure = sink.remote_title = None
     store = Store(folder, program.version)
@@ -206,7 +207,7 @@ def test_find_current_and_ambiguity(client):
     client.env["CODEX_THREAD_ID"] = "codex-example"
     client(*args, error="session_ambiguous")
     del client.env["CLAUDE_CODE_SESSION_ID"]
-    client.env.update(CODEX_SESSION_ID="codex-example", CODEX_THREAD_ID="child")
+    client.env.update(CODEX_SESSION_ID="codex-example", CODEX_THREAD_ID="codex-example")
     assert client(*args)["runId"] == live_id(identify(client.codex)[0], client.codex)
     client.env["CODEX_SESSION_ID"] = "not-recorded"
     client(*args, error="session_ambiguous")
@@ -293,16 +294,16 @@ def test_revoke_while_starting(client, endpoint):
     client.allow()
     endpoint.open_gate.clear()
     with ThreadPoolExecutor(2) as pool:
-        attach = pool.submit(client, *ATTACH)
+        attach = pool.submit(client, *ATTACH, error="consent_required")
         end = time.monotonic() + 6
         while not endpoint.opens and time.monotonic() < end:
             time.sleep(0.02)
         assert endpoint.opens
         revoke = pool.submit(client, "disallow", "sample")
-        time.sleep(0.5)
+        rid, = revoke.result(timeout=4)["detached"]
+        assert not endpoint.events
         endpoint.open_gate.set()
-        rid = attach.result()["runId"]
-        assert revoke.result()["detached"] == [rid]
+        attach.result()
     assert client("status", "--run", rid)["status"] == "detached"
     client(*ATTACH, error="consent_required")
 
@@ -489,7 +490,7 @@ def test_dl_terminal_and_arguments(client):
             assert proc.returncode == 0 and len(out.splitlines()) == 1
             assert json.loads(out) == {"allowed": True, "calls": True, "namespace": "sample"}
             prompt = os.read(master, 4096)
-            assert b"DreamLake gets your requests" in prompt and b"[y/N]" in prompt
+            assert b"DreamLake gets the title of the session, your requests" in prompt and b"[y/N]" in prompt
     finally:
         os.close(master)
         os.close(slave)
@@ -588,7 +589,7 @@ def test_exact_consent(client, calls):
     last = ("The answers of the main agent and tool inputs and outputs are sent too, after secrets are hidden."
             if calls else "The answers of the main agent and tool inputs and outputs are not sent.")
     expected = ("Show this session in the namespace sample? People with access to the workflow can read it. "
-                "DreamLake gets your requests, the names of the agents, their steps, the messages between agents "
+                "DreamLake gets the title of the session, your requests, the names of the agents, their steps, the messages between agents "
                 "and the results of subagents, after secrets are hidden on this computer. " + last)
     for args in (("allow", *flags, "--", "sample"), (*ATTACH, *flags)):
         assert client(*args, error="consent_required")["text"] == expected

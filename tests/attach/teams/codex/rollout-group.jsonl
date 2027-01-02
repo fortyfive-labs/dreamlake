@@ -1,0 +1,7 @@
+{"timestamp":"2026-04-02T12:00:00Z","type":"session_meta","payload":{"id":"group","session_id":"group","timestamp":"2026-04-02T12:00:00Z","source":"cli"}}
+{"timestamp":"2026-04-02T12:00:01Z","type":"event_msg","payload":{"type":"task_started","started_at":1775131201}}
+{"timestamp":"2026-04-02T12:00:02Z","type":"event_msg","payload":{"type":"user_message","message":"Check the tower gsk_MadeUp123MadeUp123MadeUp123MadeUp123"}}
+{"timestamp":"2026-04-02T12:00:08Z","type":"event_msg","payload":{"type":"task_complete","last_agent_message":"Try again"}}
+{"timestamp":"2026-04-02T12:00:15Z","type":"event_msg","payload":{"type":"task_started","started_at":1775131215}}
+{"timestamp":"2026-04-02T12:00:16Z","type":"event_msg","payload":{"type":"user_message","message":"Resume with cubes"}}
+{"timestamp":"2026-04-02T12:00:17Z","type":"event_msg","payload":{"type":"task_complete","last_agent_message":"Two cubes"}}

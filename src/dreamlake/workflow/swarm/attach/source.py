@@ -33,7 +33,7 @@ def thread_names():
                     name = row["thread_name"]
                     if isinstance(row["id"], str) and isinstance(name, str) and name.strip():
                         names[public_id(row["id"])] = clean(name)
-                except (KeyError, TypeError, ValueError):
+                except (KeyError, TypeError, ValueError, RecursionError):
                     continue
     except OSError:
         pass
@@ -41,7 +41,7 @@ def thread_names():
 
 
 def short_title(text):
-    return " ".join(text.split())[:80]
+    return " ".join(text.split())[:80].encode(errors="replace").decode()
 
 
 class SessionTitle:
@@ -114,7 +114,7 @@ def identify(path):
                 break
             try:
                 row = json.loads(raw)
-            except ValueError:
+            except (ValueError, RecursionError):
                 continue
             if not isinstance(row, dict):
                 continue
@@ -136,6 +136,26 @@ def identify(path):
     raise Problem("record_unsupported", provider="codex" if path.name.startswith("rollout-") else "claude")
 
 
+def _belongs_to(thread, root_id):
+    # An inner Codex command may inherit the outer process's SESSION_ID.
+    # Accept different values only with an unambiguous child record.
+    found = False
+    for kind, path, _ in files():
+        if kind != "codex" or not (path.stem == thread or path.stem.endswith("-" + thread)):
+            continue
+        try:
+            with path.open("rb") as stream:
+                meta = json.loads(stream.readline(2 * 1024 * 1024))["payload"]
+            spawn = meta["source"]["subagent"]["thread_spawn"]
+            if (found or meta["id"] != thread or meta.get("session_id", root_id) != root_id
+                    or spawn["parent_thread_id"] != root_id):
+                return False
+            found = True
+        except (OSError, LookupError, TypeError, ValueError, RecursionError):
+            return False
+    return found
+
+
 def resolve(root, given):
     provider = None
     current = given == "current"
@@ -144,7 +164,7 @@ def resolve(root, given):
             claude = os.environ.get("CLAUDE_CODE_SESSION_ID")
             thread = os.environ.get("CODEX_THREAD_ID")
             codex = os.environ.get("CODEX_SESSION_ID") or thread
-            if bool(claude) == bool(codex):
+            if bool(claude) == bool(codex) or (thread and codex != thread and not _belongs_to(thread, codex)):
                 raise Problem("session_ambiguous")
             given = claude or codex
             provider = "claude" if claude else "codex"

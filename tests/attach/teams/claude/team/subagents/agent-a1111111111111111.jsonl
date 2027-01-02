@@ -1,0 +1,1 @@
+{"timestamp":"2026-04-02T12:00:04Z","type":"assistant","message":{"content":[{"type":"tool_use","id":"mail","name":"SendMessage","input":{"to":"Paint","message":"Wait for a count"}}]}}

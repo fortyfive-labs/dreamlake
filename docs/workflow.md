@@ -267,7 +267,9 @@ on this computer. Treat its output as private.
 Inside an agent command, omit `--session` to use the current session.
 The recorder checks `CLAUDE_CODE_SESSION_ID` or the Codex root
 `CODEX_SESSION_ID` and falls back to `CODEX_THREAD_ID` for a root thread.
-If it cannot identify one root, choose the session yourself.
+If the IDs disagree, the reporter needs proof in the child record that
+the thread belongs to that root. If both providers are set or the root is
+unclear, choose the session yourself.
 
 Permission covers the signed-in account, server and namespace on this computer.
 People with access to the workflow can read the recording. Only use `allow --yes`
@@ -276,8 +278,7 @@ answers and tool inputs and outputs, ask separately and add `--calls` to **both*
 `attach`. This uses a separate run.
 
 After permission and a successful write check, the reporter sends the same
-redacted title that `find` prints. **The consent prompt does not explicitly
-mention this title.** It also sends your requests, agent names, steps, times,
+redacted title that `find` prints. It also sends your requests, agent names, steps, times,
 messages between agents and subagent results, including failure reports.
 It omits author and model metadata, pictures (even ones approved for recovery),
 commit details and links extracted from the recording. The redactor hides
@@ -299,11 +300,32 @@ and read any new lines.
 Only one reporter follows a session at a time. Detach before changing the
 target or calls setting. Detaching leaves the agent and the remote history
 alone. To stop all reporters for this account and namespace and revoke both
-permissions, run `disallow`. Use `status` without a run ID for local records.
+permissions, run `disallow`. Both commands work offline. If the current login
+cannot be matched locally, including after logout, `disallow` revokes every
+account for this namespace on this server. Earlier preview grants must be renewed
+because the prompt now includes the title. Stop resets the reporter’s connections
+and discards unsent data. **Bytes the server already has cannot be recalled**,
+even if the server application reads them later. Data already in transit may
+also arrive. The reporter passes an API key through a private, unnamed file
+descriptor and keeps it out of command arguments and the worker environment.
+
+Use `status` without a run ID for local records.
 If a reporter dies, status shows `failed` and `reporter_stopped`. Attach again
 to resume. Keep the local state private. The recorder stores redacted facts,
 cursors, pending batches and consent under `$XDG_STATE_HOME/dreamlake-workflow/attach`
 (default `~/.local/state/dreamlake-workflow/attach`).
+
+The live graph holds up to 500 nodes, including the main agent, and up to
+300 tool calls. An oversized history returns `session_too_large`. A run that
+outgrows the limit shows `failed` with that code. Keep the original recording.
+A truncated or replaced recording can fail with `record_unsupported`. Malformed
+rows are skipped and counted locally in `skippedRows` when nonzero. A damaged
+pending batch can give `unavailable`. Check the local files before retrying.
+
+Interrupting the Python command with Ctrl-C or SIGTERM can leave stdout empty.
+The shell reports 130 or 143 respectively. During import, the process can
+terminate directly on the signal. A reporter that has already started runs
+independently. Use `status` and `detach` to check and stop it.
 
 ### Add details
 

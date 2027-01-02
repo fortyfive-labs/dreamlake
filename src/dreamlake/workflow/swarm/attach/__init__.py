@@ -9,7 +9,7 @@ MESSAGES = {
     "already_attached": "This session already has a reporter with different settings.",
     "run_not_found": "No such local run.",
     "record_unsupported": "This recording format is not supported.",
-    "session_too_large": "This recording is too large.",
+    "session_too_large": "This recording exceeds the live limit of 500 nodes, 300 tool calls or the transcript size limit.",
     "busy": "The reporter is busy. Try again.",
     "reporter_stopped": "The reporter stopped unexpectedly.",
     "unavailable": "Check the connection and private state directory, then try again.",
@@ -26,7 +26,7 @@ def consent(namespace, calls):
     last = "The answers of the main agent and tool inputs and outputs are " + (
         "sent too, after secrets are hidden." if calls else "not sent.")
     text = (f"Show this session in the namespace {namespace}? People with access to the workflow can read it. "
-            f"DreamLake gets your requests, the names of the agents, their steps, the messages between agents and the results of subagents, "
+            f"DreamLake gets the title of the session, your requests, the names of the agents, their steps, the messages between agents and the results of subagents, "
             f"after secrets are hidden on this computer. {last}")
     return Problem("consent_required", namespace=namespace, text=text,
                    command=f"dl workflow allow {namespace}" + (" --calls" if calls else ""))

@@ -5,10 +5,15 @@ import logging
 import os
 import re
 import secrets
+import signal
 import subprocess
 import sys
 import time
 from datetime import date
+from tempfile import TemporaryFile
+
+from dreamlake._session import get_token_or_none, remote_url
+from dreamlake.auth.server import server_id
 
 from ..follow import live_id
 from ..reader import digest
@@ -21,9 +26,12 @@ from .state import (
     grant,
     held,
     home,
+    key,
+    load,
     lock,
     record,
     records,
+    reservations,
     save,
     status,
     stop,
@@ -92,21 +100,28 @@ def launch(root, run, path):
     # Publish a cancellable reservation before spawn. If this launcher dies,
     # detach/disallow still know which worker may be about to start.
     run.update(status="starting", agents=1, lastEventAt=0)
-    save(root, run)
-    write(intent, dict(path=str(path), inode=path.stat().st_ino, run=run))
+    # Never make revocation queue behind a network request or history scan.
+    with lock(root / "permissions", wait=10):
+        if not allowed(root, run["owner"], run["calls"]):
+            raise consent(run["namespace"], run["calls"])
+        save(root, run)
+        write(intent, dict(path=str(path), inode=path.stat().st_ino, run=run))
     env = {k: os.environ[k] for k in ("HOME", "DREAMLAKE_CONFIG_DIR", "DREAMLAKE_REMOTE",
-           "DREAMLAKE_WEB", "DREAMLAKE_API_KEY", "SSL_CERT_FILE", "SSL_CERT_DIR") if k in os.environ}
+           "DREAMLAKE_WEB", "SSL_CERT_FILE", "SSL_CERT_DIR") if k in os.environ}
     if os.environ.get("CODEX_HOME"):
         env["CODEX_HOME"] = os.path.abspath(os.environ["CODEX_HOME"])
     if env.get("DREAMLAKE_CONFIG_DIR"):
         env["DREAMLAKE_CONFIG_DIR"] = os.path.abspath(env["DREAMLAKE_CONFIG_DIR"])
     env.update(XDG_STATE_HOME=str(root.parent.parent), OPENBLAS_NUM_THREADS="1", OMP_NUM_THREADS="1")
     try:
-        child = subprocess.Popen(
-            [sys.executable, "-I", "-m", __package__ + ".reporter", run["generation"]],
-            cwd=root, env=env, start_new_session=True, close_fds=True,
-            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-        )
+        with TemporaryFile(dir=root) as credential:
+            credential.write(json.dumps(os.environ.get("DREAMLAKE_API_KEY")).encode())
+            credential.seek(0)
+            child = subprocess.Popen(
+                [sys.executable, "-I", "-m", __package__ + ".reporter", run["generation"], str(credential.fileno())],
+                cwd=root, env=env, start_new_session=True, close_fds=True, pass_fds=(credential.fileno(),),
+                stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            )
         deadline = time.monotonic() + 7
         while time.monotonic() < deadline:
             ended = child.poll() is not None
@@ -124,6 +139,8 @@ def launch(root, run, path):
                     if current["status"] == "ended" or ("pid" in current and held(root, current)):
                         return current
             if ended:
+                if not allowed(root, run["owner"], run["calls"]):
+                    raise consent(run["namespace"], run["calls"])
                 break
             time.sleep(0.03)
         raise Problem("unavailable")
@@ -154,8 +171,39 @@ def attach(root, args, sink):
     else:
         run = launch(root, dict(runId=run_id, slot=slot, generation=secrets.token_hex(16),
                                 workflow=workflow, namespace=args.namespace, calls=args.calls,
-                                url=sink.url, owner=sink.owner), path)
+                                url=sink.url, owner=sink.owner, scope=sink.scope), path)
     return {field: run[field] for field in ("runId", "url", "status")}
+
+
+def revoke(root, namespace):
+    """No auth request. Resolve a previously verified login from local state."""
+    remote = remote_url()
+    scope = key(server_id(remote), namespace)
+    try:
+        token = get_token_or_none(remote)
+        owner = load(root / (key(server_id(remote), namespace, token) + ".login")) if token else None
+    except Exception:
+        owner = None
+    owners = set()
+    for path in (*root.glob("*.basic"), *root.glob("*.calls")):
+        try:
+            grant_scope = load(path)[2]
+        except (OSError, ValueError, TypeError, LookupError, Problem):
+            continue
+        if grant_scope == scope and (not owner or path.stem == owner):
+            owners.add(path.stem)
+    # Include reservations even if a permission file or public record is damaged.
+    active = {r["generation"]: r for r in reservations(root)
+              if r.get("scope") == scope and (not owner or r["owner"] == owner)}
+    owners.update(r["owner"] for r in active.values())
+    for account in owners:
+        for calls in (True, False):
+            grant(root, account, calls).unlink(missing_ok=True)
+    for run in active.values():
+        (root / run["generation"]).unlink(missing_ok=True)
+    for run in active.values():
+        stop(root, run)
+    return dict(namespace=namespace, allowed=False, detached=[r["runId"] for r in active.values()])
 
 
 def execute(args):
@@ -165,7 +213,7 @@ def execute(args):
     if args.verb == "find":
         return {"sessions": list(sessions(root, args.words, args.since, args.provider, titles=True))}
     if args.verb in ("status", "detach"):
-        with lock(root / "control", wait=10):
+        with lock(root / "permissions", wait=10):
             if not args.run:
                 return {"runs": [status(root, run) for run in records(root)]}
             run = record(root, args.run)
@@ -174,28 +222,22 @@ def execute(args):
             stop(root, run)
             return dict(runId=args.run, status="detached")
     namespace = args.namespace
+    if args.verb == "disallow":
+        with lock(root / "permissions", wait=10):
+            return revoke(root, namespace)
     sink = Destination(namespace)
     try:
         if args.verb == "allow":
             confirm(args)
-        with lock(root / "control", wait=10):
-            if args.verb == "attach":
-                return attach(root, args, sink)
+        with lock(root / "permissions", wait=10):
+            write(root / (sink.login + ".login"), sink.owner)
             if args.verb == "allow":
-                write(grant(root, sink.owner, False), [sink.owner, False])
+                write(grant(root, sink.owner, False), [sink.owner, False, sink.scope])
                 if args.calls:
-                    write(grant(root, sink.owner, True), [sink.owner, True])
+                    write(grant(root, sink.owner, True), [sink.owner, True, sink.scope])
                 return dict(namespace=namespace, calls=args.calls, allowed=True)
-            for calls in (True, False):
-                grant(root, sink.owner, calls).unlink(missing_ok=True)
-            active = []
-            for run in records(root):
-                if run["owner"] != sink.owner or run["status"] not in ACTIVE:
-                    continue
-                if held(root, run) or (root / run["generation"]).exists():
-                    active.append(run)
-                    stop(root, run)
-            return dict(namespace=namespace, allowed=False, detached=[r["runId"] for r in active])
+        with lock(root / "control", wait=10):
+            return attach(root, args, sink)
     finally:
         sink.close()
 
@@ -209,12 +251,28 @@ def main(argv=None):
     except Exception:
         failure = Problem("unavailable").data
     else:
-        print(payload)
-        return 0
-    print(json.dumps({"error": failure}, separators=(",", ":")))
-    return 1
+        return reply(payload, 0)
+    return reply(json.dumps({"error": failure}, separators=(",", ":")), 1)
+
+
+def reply(payload, code):
+    if __name__ == "__main__" and hasattr(signal, "pthread_sigmask"):
+        # Once a result exists, finish the single line without interruption.
+        signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGINT, signal.SIGTERM})
+    print(payload)
+    return code
 
 
 if __name__ == "__main__":
     logging.disable(logging.CRITICAL)
-    sys.exit(main())
+    def interrupted(signum, frame):
+        raise SystemExit(128 + signum)
+
+    signal.signal(signal.SIGINT, interrupted)
+    signal.signal(signal.SIGTERM, interrupted)
+    try:
+        result_code = main()
+        sys.stdout.flush()
+    except BrokenPipeError:
+        os._exit(1)
+    os._exit(result_code)

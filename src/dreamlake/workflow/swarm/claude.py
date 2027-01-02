@@ -88,7 +88,8 @@ class ClaudeReader(Reader):
             agent = MAIN if file == self.session else file.stem[6:]
             for row in self._rows(file):
                 if row.get("type") in ("user", "assistant", "attachment", "system", "pr-link", "ai-title", "agent-name"):
-                    yield from self._facts(agent, row)
+                    with self.row_errors():
+                        yield from self._facts(agent, row)
         by_call = {a["call"]: id for id, a in self.state["agents"].items()}
         for call, fact in list(self.state["waiting"].items()):
             if call in by_call:

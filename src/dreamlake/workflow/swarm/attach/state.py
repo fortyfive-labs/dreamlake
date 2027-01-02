@@ -9,7 +9,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 
-from . import Problem
+from . import MESSAGES, Problem
 
 ACTIVE = ("starting", "live", "idle")
 
@@ -95,7 +95,10 @@ def grant(root, owner, calls):
 
 def allowed(root, owner, calls):
     try:
-        return load(grant(root, owner, calls)) == [owner, calls]
+        value = load(grant(root, owner, calls))
+        # Older grants had no local scope or consent for sharing the title.
+        return (isinstance(value, list) and len(value) == 3 and value[:2] == [owner, calls]
+                and isinstance(value[2], str) and len(value[2]) == 64)
     except FileNotFoundError:
         return False
 
@@ -111,7 +114,24 @@ def held(root, run):
 
 def records(root):
     for path in sorted(root.glob("live_*.json")):
-        yield record(root, path.stem)
+        try:
+            yield record(root, path.stem)
+        except Problem:
+            continue  # a damaged record must not block unrelated sessions
+
+
+def reservations(root):
+    # A reporter's private launch intent survives a damaged public run file.
+    for path in root.iterdir():
+        if re.fullmatch("[0-9a-f]{32}", path.name):
+            try:
+                run = load(path)["run"]
+                if (run["generation"] == path.name and re.fullmatch("live_[0-9a-f]{16}", run["slot"])
+                        and re.fullmatch("live_[0-9a-f]{16}", run["runId"])
+                        and re.fullmatch("[a-f0-9]{64}", run["owner"])):
+                    yield run
+            except (OSError, Problem, KeyError, TypeError, ValueError, RecursionError):
+                continue
 
 
 def record(root, run_id):
@@ -123,9 +143,18 @@ def record(root, run_id):
                 or not re.fullmatch("[0-9a-f]{32}", run["generation"])
                 or not re.fullmatch("[0-9a-f]{64}", run["owner"])):
             raise Problem("unavailable")
+        if (run["status"] not in (*ACTIVE, "detached", "failed", "ended")
+                or not isinstance(run["url"], str) or type(run["agents"]) is not int
+                or type(run["lastEventAt"]) is not int
+                or run["status"] == "failed" and run.get("error") not in MESSAGES):
+            raise Problem("unavailable")
         return run
+    except (KeyError, TypeError, ValueError, RecursionError):
+        raise Problem("unavailable") from None
     except FileNotFoundError:
         raise Problem("run_not_found") from None
+    except OSError:
+        raise Problem("unavailable") from None
 
 
 def save(root, run):
@@ -134,6 +163,8 @@ def save(root, run):
 
 def status(root, run):
     result = {field: run[field] for field in ("runId", "url", "status", "agents", "lastEventAt")}
+    if type(run.get("skippedRows")) is int and run["skippedRows"]:
+        result["skippedRows"] = run["skippedRows"]
     if run["status"] in ACTIVE and not held(root, run):
         result.update(status="failed", error=Problem("reporter_stopped").data)
     elif run["status"] == "failed":
@@ -149,6 +180,11 @@ def stop(root, run):
         if time.monotonic() > deadline:
             raise Problem("busy")
         time.sleep(0.03)
-    current = record(root, run["runId"])
+    try:
+        current = record(root, run["runId"])
+    except Problem:
+        current = run
+    if current["generation"] != run["generation"]:
+        return
     current["status"] = "detached"
     save(root, current)
