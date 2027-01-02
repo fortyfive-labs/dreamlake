@@ -2,6 +2,72 @@
 
 Use `client.providers` to store provider configuration and associate your Slurm enrollment. This API requires a server with [workspace PR #321](https://github.com/dreamlake-ai/dreamlake-workspace/pull/321) and was added in Python package 0.11.0. The corresponding CLI commands are in 0.14.0.
 
+## Inspect live queues
+
+Install `dreamlake>=0.85.1` and sign in with `dl login` or
+`python -m dreamlake login`. Save the example and run
+`python inspect_queues.py team` with your namespace. To inspect one connection,
+pass its slug or ID as a second argument.
+
+```python
+# inspect_queues.py
+from argparse import ArgumentParser
+
+from dreamlake import DreamLakeClient
+
+parser = ArgumentParser()
+parser.add_argument("namespace")
+parser.add_argument("connection", nargs="?")
+parser.add_argument("--team", action="store_true")
+args = parser.parse_args()
+client = DreamLakeClient()
+ns, conn = args.namespace, args.connection
+
+for mount in client.queues.connections(ns):
+    print(mount["slug"], mount["id"], mount["status"])
+for provider in client.providers.list(ns)["providers"]:
+    print(provider["name"], provider["id"], provider["kind"])
+
+for group in client.queues.list(ns, conn):
+    print(group["connection"])
+    if "error" in group:
+        print(group["error"])
+        continue
+    for queue in group["queues"]:
+        print(queue["name"], queue["state"], queue.get("providerRef"))
+
+for group in client.queues.workers(ns, conn):
+    if "error" in group:
+        print(group["connection"], group["error"])
+        continue
+    for worker in group["workers"]:
+        if worker.get("compute_node") and worker.get("claimJobs") and worker["state"] == "active":
+            sandbox = worker.get("sandbox") or {}
+            print(group["connection"], worker["id"], sandbox.get("queue"), sandbox.get("free"))
+
+scope = "team" if args.team else "mine"
+for group in client.queues.jobs(ns, conn, limit=10, scope=scope):
+    if "error" in group:
+        print(group["connection"], group["error"])
+        continue
+    page = group["jobs"]
+    for job in page if isinstance(page, list) else page["invocations"]:
+        print(group["connection"], job["id"], job["queueName"], job["state"])
+```
+
+The script lists connections and provider declarations, then reads queues,
+worker capacity and recent jobs. Each call reads fresh data without changing
+the selected connection or launching work. A query across connections keeps
+errors in their own groups. A named connection raises its errors directly.
+
+Job limits and offsets apply to each connection. Personal jobs require a
+server that confirms the ownership filter. Only add `--team` to include all
+jobs you can access. Team scope accepts legacy job listings.
+
+Two connections can point to the same `default` queue. Membership counts
+include offline registrations. Check worker freshness and free capacity for
+each job's requirements. A missing `providerRef` leaves the provider unconfirmed.
+
 ## Register and associate
 
 Replace the namespace, cluster, partition and paths with your values. Credential references name Vault entries; do not include credential contents in declarations.
