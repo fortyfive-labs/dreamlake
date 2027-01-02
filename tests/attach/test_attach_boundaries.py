@@ -189,12 +189,17 @@ def test_changed_transcript(client, endpoint, replace):
     assert client("status", "--run", rid)["error"] == {
         "code": "record_unsupported", "message": "The recording was cut or replaced. Attach the session again."
     }
-    assert client(*ATTACH)["runId"] == rid
-    client.wait(rid, "live")
+    client("detach", "--run", rid)
+    resumed = client(*ATTACH)["runId"]
+    assert (resumed != rid) == replace
+    client.wait(resumed, "live")
     request(client, 6)
     wait_for(lambda: "Check number 6" in str(endpoint.events))
     assert "Check number 5" in str(endpoint.events)
-    assert len(endpoint.snapshots) == 1
+    assert len(endpoint.snapshots) == 1 + int(replace)
+    client("detach", "--run", resumed)
+    assert client(*ATTACH)["runId"] == resumed
+    client.wait(resumed, "live")
 
 
 def test_node_limit_before_open_and_while_live(client, endpoint):
@@ -240,9 +245,38 @@ def test_malformed_rows_and_state(client, endpoint):
     run = state.record(client.root, rid)
     cache = client.root / state.key(run["owner"], run["workflow"], rid)
     (cache / "pending.json").write_text("{")
-    reply = subprocess.run([sys.executable, "-I", "-m", MODULE, *ATTACH], env=client.env, capture_output=True)
-    assert not reply.stderr
-    assert client.wait(rid, "failed")["error"] == "unavailable"
+    request(client, 10)
+    assert client(*ATTACH)["runId"] == rid
+    client.wait(rid, "live")
+    assert "Check number 10" in str(endpoint.events)
+    assert not (cache / "pending.json").exists()
+
+
+@pytest.mark.parametrize("damage", ["truncated", "checksum", "ack"])
+def test_recover_partial_batch(client, endpoint, damage):
+    client.allow()
+    rid = client(*ATTACH)["runId"]
+    run = client.wait(rid, "live")
+    endpoint.failures = [200, 401]
+    request(client, *range(1, 146))
+    client.wait(rid, "failed")
+    client("detach", "--run", rid)
+    cache = client.root / state.key(run["owner"], run["workflow"], rid)
+    pending = cache / "pending.json"
+    if damage == "checksum":
+        packet = state.load(pending)
+        packet["checksum"] = ""
+        state.write(pending, packet)
+    else:
+        (pending if damage == "truncated" else cache / "ack.json").write_text("{")
+    request(client, 146)
+    client.env["DREAMLAKE_API_KEY"] = "renewed"
+    assert client(*ATTACH)["runId"] == rid
+    client.wait(rid, "live")
+    texts = [e["set"]["text"] for batch in endpoint.events for e in batch
+             if e.get("set", {}).get("kind") == "request"]
+    assert texts == ["Count the blocks", *(f"Check number {i}" for i in range(1, 147))]
+    assert not pending.exists()
 
 
 @pytest.mark.skipif(sys.platform != "linux", reason="uses procfs")

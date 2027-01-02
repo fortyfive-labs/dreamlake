@@ -105,6 +105,7 @@ class Destination(LiveSink):
             raise
 
     def start(self, run, resume, *, waking=False):
+        self.source_id = run.get("sourceId", run["runId"])
         self.prepare({"workflow": run["workflow"], "session": run["runId"]})
         if resume and not waking:
             # A workflow may have been renamed. Do not silently recreate the old name.
@@ -117,7 +118,7 @@ class Destination(LiveSink):
 
     def open(self, info):
         # Already opened by start(). On a retry only read the existing run.
-        if info["session"] != self.session:
+        if info["session"] != self.source_id:
             raise Problem("unavailable")
 
     def snapshot(self):
@@ -177,11 +178,13 @@ class Reporter(Follower):
     def deliver_pending(self, packet):
         start = 0
         if self.cursor.exists():
-            generation, index = load(self.cursor)
-            if generation == packet["id"]:
-                if type(index) is not int or not 0 <= index < len(packet["batches"]):
-                    raise Problem("unavailable")
-                start = index
+            try:
+                generation, index = load(self.cursor)
+                if generation == packet["id"] and type(index) is int and 0 <= index < len(packet["batches"]):
+                    start = index
+            except (Problem, ValueError, TypeError, RecursionError):
+                # Reusing the original refs makes resending an acknowledged batch safe.
+                pass
         try:
             for i, batch in enumerate(packet["batches"]):
                 if i < start:
@@ -200,20 +203,22 @@ class Reporter(Follower):
             raise self.sink.failure
         checkpoint(self.reader)
         if self.pending.exists():
-            packet = load(self.pending)
-            if (not isinstance(packet.get("id"), str) or not isinstance(packet.get("batches"), list)
-                    or not packet["batches"] or not all(isinstance(b, list) and b for b in packet["batches"])):
-                raise Problem("unavailable")
-            if packet.get("policy") == 3:
-                if packet.pop("checksum", None) != key(packet):
-                    raise Problem("unavailable")
+            try:
+                packet = load(self.pending)
+                valid = (isinstance(packet, dict) and packet.get("policy") == 3
+                         and isinstance(packet.get("id"), str) and isinstance(packet.get("batches"), list)
+                         and packet["batches"] and all(isinstance(b, list) and b for b in packet["batches"])
+                         and packet.pop("checksum", None) == key(packet))
+            except (Problem, ValueError, TypeError, RecursionError):
+                valid = False
+            if valid:
                 self.deliver_pending(packet)
-            elif packet.get("policy") in (None, 1, 2):
-                # Older preview batches used weaker redaction or included inferred links.
-                # Reconcile from filtered facts and the actual server snapshot.
-                self.pending.unlink()
             else:
-                raise Problem("unavailable")
+                # The reader saved the redacted facts before queuing the batch.
+                # Reconstruct missing changes against the confirmed snapshot.
+                self.pending.unlink()
+                self.cursor.unlink(missing_ok=True)
+                self.connected = False
         if not self.connected and self.facts:
             # Reconcile the acknowledged prefix before reading later turns.
             self.connect()
@@ -306,7 +311,7 @@ def serve(root, generation, api_key, inherited=None):
             if not path.is_file() or path.stat().st_ino != spec["inode"]:
                 raise RecordingChanged()
             program, _ = identify(path)
-            if live_id(program, path, calls=run["calls"]) != run["runId"]:
+            if live_id(program, path, calls=run["calls"]) != run.get("sourceId", run["runId"]):
                 raise Problem("session_not_found")
             sink = Destination(run["namespace"], waking=waking, api_key=api_key)
             if sink.owner != run["owner"] or not allowed(root, sink.owner, run["calls"]):

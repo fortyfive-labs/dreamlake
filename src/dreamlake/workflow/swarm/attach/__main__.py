@@ -39,7 +39,6 @@ from .state import (
     write,
 )
 
-
 START_TIMEOUT = 7
 
 
@@ -157,14 +156,37 @@ def launch(root, run, path):
         raise
 
 
+def recording_id(root, owner, workflow, base, path):
+    """A replacement at the same path must not overwrite the previous run."""
+    marker = root / (key(owner, workflow, base) + ".source")
+    info = path.stat()
+    identity = [info.st_dev, info.st_ino]
+    previous = identity
+    if marker.exists():
+        previous, current = load(marker)
+        if previous == identity:
+            if not re.fullmatch("live_[0-9a-f]{16}", current):
+                raise Problem("unavailable")
+            return current
+    else:
+        # Earlier previews kept the file identity only in the reader cursor.
+        cursor = root / key(owner, workflow, base) / "cursor.json"
+        if cursor.exists():
+            saved = load(cursor)["reader"].get("files", {}).get(path.name)
+            if saved:
+                previous = saved[:2]
+    current = base if previous == identity else "live_" + secrets.token_hex(8)
+    write(marker, [identity, current])
+    return current
+
+
 def attach(root, args, sink):
     if not allowed(root, sink.owner, args.calls):
         raise consent(args.namespace, args.calls)
     program, path = resolve(root, args.session)
     slot = live_id(program, path)
-    run_id = live_id(program, path, calls=args.calls)
+    base = live_id(program, path, calls=args.calls)
     workflow = args.workflow or f"{program.kind}-{digest(path.stem)}"
-    sink.prepare(dict(workflow=workflow, session=run_id))
     for run in records(root):
         if run["slot"] != slot:
             continue
@@ -173,11 +195,13 @@ def attach(root, args, sink):
             continue
         if "pid" not in run or run["status"] not in ACTIVE:
             raise Problem("busy")
-        if (run["owner"], run["workflow"], run["runId"]) != (sink.owner, workflow, run_id):
+        if (run["owner"], run["workflow"], run["calls"]) != (sink.owner, workflow, args.calls):
             raise Problem("already_attached", runId=run["runId"], url=run["url"])
         break
     else:
-        run = launch(root, dict(runId=run_id, slot=slot, generation=secrets.token_hex(16),
+        run_id = recording_id(root, sink.owner, workflow, base, path)
+        sink.prepare(dict(workflow=workflow, session=run_id))
+        run = launch(root, dict(runId=run_id, sourceId=base, slot=slot, generation=secrets.token_hex(16),
                                 workflow=workflow, namespace=args.namespace, calls=args.calls,
                                 url=sink.url, owner=sink.owner, scope=sink.scope), path)
     return {field: run[field] for field in ("runId", "url", "status")}
