@@ -465,7 +465,7 @@ class _Graph:
         # diagnostics or when there is no agent to display. Once visible it stays.
         kernel_id = self.nodes[""][0]
         if kernel_id not in self.sent:
-            if total or self.outage or self.unknown_fault or len(self.nodes) == 1:
+            if total or self.outage or self.unknown_fault or (closing and len(self.nodes) == 1):
                 self.dirty.add("")
             else:
                 self.dirty.discard("")

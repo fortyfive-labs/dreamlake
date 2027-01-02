@@ -459,8 +459,8 @@ print(sink.url)
 ```
 
 Each kernel gets a run. A nested job links to its parent. The Kernel card
-appears if there are no agents to show, events were left out, the connection
-was interrupted or a fault has no known owner. Once visible, it stays and
+appears if events were left out, the connection was interrupted, a fault has no
+known owner, or the run ended without any agent. Once visible, it stays and
 shows links to jobs delegated without a known caller.
 
 A flat plugin also appears if it

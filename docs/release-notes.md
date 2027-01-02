@@ -5,8 +5,8 @@
 The [embr observer](workflow.md#show-a-running-embr-kernel-provisional)
 marks the current step as in progress. Failed steps, rollbacks and stops
 no longer show a green tick. The Kernel card appears only to report missing
-events, a connection gap or an unattributed fault, or when there are no
-agents to show. Job and run outcomes are unchanged.
+events, a connection gap or an unattributed fault, or at the end of a
+run that had no agents. Job and run outcomes are unchanged.
 
 ## 0.84.0 — Show a running embr kernel on the live canvas
 

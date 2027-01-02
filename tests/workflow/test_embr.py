@@ -232,7 +232,13 @@ def test_kernel_visibility_and_heartbeat(reason):
     if reason == "empty":
         graph.apply("trigger/fired", "", None, 0)
         events.extend(graph.events(0, beat=True))
-        assert nodes(events)["a0"]["plan"][-1]["text"] == "Wake"
+        # Agents can still be loading. Only a finished run without any shows Kernel.
+        assert "a0" not in nodes(events)
+        alone = embr._Graph()
+        alone.apply("trigger/fired", "", None, 0)
+        final = alone.events(0, closing=True)
+        assert "Wake" in [step["text"] for step in nodes(final)["a0"]["plan"]]
+        assert final[-1]["status"] == "completed"
     graph.apply("agent/delegate", "Job", None, 1)
     events.extend(graph.events(0, beat=True))
     graph.apply("fiber/active", "Job", (), 2)
@@ -244,7 +250,7 @@ def test_kernel_visibility_and_heartbeat(reason):
         graph.apply("task/error", "callback", "Job" if reason == "known" else None, 3)
     events.extend(graph.events(dropped, beat=True))
     visible = check_display(events)
-    show = reason not in ("known", "healthy")
+    show = reason not in ("empty", "known", "healthy")
     assert ("a0" in visible) == show
     assert set(events[-1]["ids"]) == {
         ident for ident, node in visible.items() if node["status"] in ("working", "waiting")
