@@ -68,7 +68,7 @@ class _Run:
         self.kernel = weakref.ref(kernel) if kernel is not None else None
         self.rows = deque(maxlen=_CAPACITY)
         self.dropped = self.omitted = 0
-        self.retired = self.failed = self.closed = False
+        self.retired = self.lost_fault = self.closed = False
         self.url = None
         self.incompatible = False
 
@@ -76,13 +76,13 @@ class _Run:
         """Single producer. Never keep the log, event, payload or arbitrary objects."""
         if self.closed:
             return
+        fault = False
         try:
             kind = event.kind
             if type(kind) is not str or len(kind) > 32 or kind not in _KINDS:
                 return
             name, parent = "", None
-            if kind in _FAULTS:
-                self.failed = True
+            fault = kind in _FAULTS
             if kind == "trigger/fired":
                 if type(event.key) is not str or not event.key.startswith("wake:"):
                     return
@@ -101,8 +101,8 @@ class _Run:
                     return
                 if kind == "fiber/insert":
                     parent = event.payload.get("parent") if type(event.payload) is dict else None
-                    if type(parent) is not str:
-                        return  # unrelated top-level services
+                    if parent is not None and type(parent) is not str:
+                        return
                 if kind == "fiber/active" and type(event.payload) is dict:
                     labels = event.payload.get("effects")
                     if type(labels) is list:
@@ -122,8 +122,13 @@ class _Run:
                 self.dropped += 1
                 return
             self.rows.append((kind, name, parent, stamp))
+            fault = False
         except Exception:  # noqa: BLE001 - isolate observer failures from the kernel
             self.dropped += 1
+        finally:
+            # Only an unqueued fault has no chance of being matched to a retry.
+            if fault:
+                self.lost_fault = True
 
     def retire(self):
         self.retired = True
@@ -150,14 +155,18 @@ class _Graph:
         self.nodes = {}
         self.edges = {}
         self.dirty = set()
-        self.retrying = set()
+        self.unresolved: set[tuple[str, str]] = set()
         self.live: dict[str, _Life] = {}
         self.titles = set()
         self.interrupted = self.uncertain = self.outage = False
         self.dropped = 0
         self.loss = 0
-        self.failed = False
+        self.unknown_fault = False
         self.agent("", "working", "Started")
+
+    @property
+    def failed(self):
+        return self.unknown_fault or bool(self.unresolved)
 
     def title(self, name):
         safe = self.redact(name)
@@ -198,7 +207,13 @@ class _Graph:
         steps = node["plan"]
         if not steps or steps[-1]["text"] != step:
             steps.append({"text": step, "start": self.at, "status": "done"})
-            del steps[:-12]
+            if len(steps) > 12:
+                # Keep the most recent failure and retry even after many updates.
+                keep = {}
+                for i, item in enumerate(steps):
+                    if item["text"] in ("Failed", "Retried"):
+                        keep[item["text"]] = i
+                del steps[next(i for i in range(len(steps)) if i not in keep.values())]
         steps[-1]["end"] = self.at
         if status in ("done", "error", "stopped"):
             node["end"] = self.at
@@ -208,7 +223,6 @@ class _Graph:
         return ident
 
     def _fault(self, kind, name, owner):
-        self.failed = True
         self.agent("", "error", "Failed")
         if kind in _LABEL_ERRORS:
             if owner:
@@ -220,22 +234,37 @@ class _Graph:
                 current = [n for n, f in self.live.items() if f.ran]
                 matches = [n for n in current if prefix + name in self.live[n].labels]
                 if len(matches) != 1 or (kind == "task/error" and len(current) > 1):
+                    self.unknown_fault = True
                     for n in current:
                         self.live[n].uncertain = True
                     return
                 name = matches[0]
         life = self.live.get(name)
         if life:
+            job = (life.parent, name)
+            if not life.ran and not life.failed and job in self.unresolved and name in self.nodes:
+                # An attempt can fail in apply, before its activation event.
+                self.agent(name, "working", "Retried")
             life.failed = True
+            if len(self.unresolved) < 500 or job in self.unresolved:
+                self.unresolved.add(job)
+            else:
+                self.unknown_fault = True  # bounded even across repeated reparenting
+        else:
+            self.unknown_fault = True
         if name in self.nodes:
-            self.retrying.add(name)
             self.agent(name, "error", "Failed")
         elif len(self.nodes) == 500:
             self.dropped += 1
 
     def _end(self, name, life):
         self.live.pop(name, None)
-        if name not in self.nodes or life.failed:
+        # Revisions and rollbacks reinsert at the top level. The job still
+        # belongs to the original parent, even if apply fails before activation.
+        if life.ending in ("revise", "rollback"):
+            self.live[name] = _Life(life.parent)
+        job = (life.parent, name)
+        if life.failed or (name not in self.nodes and job not in self.unresolved):
             return
         # Children leave before their parent's unload notification. Walk
         # outstanding retirement intents, including those of grandparents.
@@ -248,7 +277,14 @@ class _Graph:
         revoked = (life.ending or inherited) == "revoke"
         clean = life.ran and (not life.paused or inherited) and not (life.uncertain or self.uncertain)
         if clean and life.ending in ("retire", "revise"):
-            self.agent(name, "done", "Finished")
+            if job in self.unresolved:
+                self.unresolved.remove(job)
+                if not self.failed:
+                    self.agent("", "working", "Recovered")
+            if name in self.nodes:
+                self.agent(name, "done", "Finished")
+        elif name not in self.nodes:
+            return
         elif not revoked:
             self.agent(name, "stopped", "Stopped")
             if not (clean and inherited):
@@ -266,7 +302,16 @@ class _Graph:
         if kind in _GLOBAL:
             self.agent("", "error" if self.failed else "working", _GLOBAL[kind])
             return
+        if kind == "fiber/insert" and parent is None:
+            # A top-level job may fail before activation. Keep its identity
+            # locally without drawing infrastructure or replacing a revision.
+            if len(self.live) < 1000:
+                self.live.setdefault(name, _Life())
+            return
         if kind in ("agent/delegate", "fiber/insert"):
+            if kind == "agent/delegate" and name in self.live:
+                # A delegate request alone cannot replace a running lifetime.
+                return
             parent = parent or ""
             if parent == name:
                 self.dropped += 1
@@ -298,6 +343,7 @@ class _Graph:
                 self.dropped += 1
                 return
             life = self.live.setdefault(name, _Life())
+            retry = not life.ran and (life.parent, name) in self.unresolved
             life.ran = True
             life.paused = False
             life.labels = labels
@@ -308,8 +354,7 @@ class _Graph:
             ):
                 return
             if not life.failed:
-                self.agent(name, "working", "Retry" if name in self.retrying else "Started")
-                self.retrying.discard(name)
+                self.agent(name, "working", "Retried" if retry else "Started")
             return
         if name not in self.nodes and name not in self.live:
             if len(self.nodes) == 500:
@@ -321,8 +366,8 @@ class _Graph:
         if kind == "fiber/remove":
             self._end(name, life)
             return
-        if kind == "fiber/revise":
-            life.ending = "revise"
+        if kind in ("fiber/revise", "fiber/rollback"):
+            life.ending = kind.removeprefix("fiber/")
         elif kind == "agent/revoke":
             life.ending = "revoke"
         elif kind == "fiber/retire":
@@ -525,7 +570,7 @@ def _send(run):
                     graph.apply(*run.rows.popleft())
                     if i % 32 == 31 and len(run.rows) > 128:
                         time.sleep(0)
-                graph.failed |= run.failed
+                graph.unknown_fault |= run.lost_fault
                 run.omitted = graph.dropped
             now = time.monotonic()
             if pending is not None and not replies.empty():

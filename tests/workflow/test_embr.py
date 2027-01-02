@@ -213,7 +213,7 @@ def test_retry_failure_and_restart(server):
     k.retire()
     events = wire(server)
     assert events[-1]["status"] == "error" and "private-marker" not in str(events)
-    assert "Retry" in [p["text"] for p in nodes(events)["a1"]["plan"]]
+    assert "Retried" in [p["text"] for p in nodes(events)["a1"]["plan"]]
     k.use(s)
     k.retire()
     other, second = start()
@@ -545,6 +545,150 @@ def test_request_failure(server):
     assert events[-1]["status"] == "error"
 
 
+def test_retry_after_fault_was_sent(server):
+    allow()
+    k, _ = start()
+    k.emit("fiber/active", "Parent")
+    for attempt in range(2):
+        k.emit("fiber/insert", "Job", parent="Parent")
+        k.emit("fiber/active", "Job", effects=["requester:callback"])
+        if not attempt:
+            k.emit("request/error", "callback")
+        else:
+            for _ in range(15):
+                k.emit("agent/adjust", "Job")
+                k.emit("fiber/update", "Job")
+        k.emit("fiber/retire", "Job")
+        k.emit("fiber/remove", "Job")
+        if not attempt:
+            deadline = time.monotonic() + 3
+            while nodes(wire(server)).get("a2", {}).get("status") != "error":
+                assert time.monotonic() < deadline
+                time.sleep(0.01)
+    k.emit("fiber/retire", "Parent")
+    k.emit("fiber/remove", "Parent")
+    k.retire()
+    events = wire(server)
+    job = nodes(events)["a2"]
+    steps = [s["text"] for s in job["plan"]]
+    assert steps.index("Failed") < steps.index("Retried") < steps.index("Finished")
+    assert job["status"] == "done"
+    assert events[-1]["status"] == "completed"
+
+
+@pytest.mark.parametrize(
+    "attempts, result",
+    [
+        ("A! A!", "error"),
+        ("A! A! A", "completed"),
+        ("A! A-", "error"),
+        ("A! B", "error"),
+        ("A! B! A", "error"),
+        ("A! B! A B", "completed"),
+        ("A? A", "error"),
+        ("A! A+", "error"),
+    ],
+)
+def test_same_name_different_jobs(attempts, result):
+    graph = embr._Graph()
+    for parent in "AB":
+        graph.apply("agent/delegate", parent, None, 0)
+        graph.apply("fiber/active", parent, (), 0)
+    for attempt in attempts.split():
+        graph.apply("fiber/insert", "Job", attempt[0], 1)
+        graph.apply("fiber/active", "Job", ("tick",), 1)
+        if attempt.endswith("!"):
+            graph.apply("task/error", "tick", "Job", 2)
+        elif attempt.endswith("?"):
+            graph.apply("task/error", "tick", None, 2)
+        elif attempt.endswith("-"):
+            graph.apply("agent/revoke", "Job", None, 2)
+        elif attempt.endswith("+"):
+            break  # retry still open
+        graph.apply("fiber/retire", "Job", None, 3)
+        graph.apply("fiber/remove", "Job", None, 3)
+    for parent in "AB":
+        graph.apply("fiber/retire", parent, None, 4)
+        graph.apply("fiber/remove", parent, None, 4)
+    events = graph.events(0, closing=True)
+    assert events[-1]["status"] == result
+    if attempts == "A! B":
+        assert "Retried" not in str(events)
+
+
+@pytest.mark.parametrize("end, result", [("retire", "completed"), ("fault", "error"), ("revoke", "error")])
+def test_rollback_needs_clean_end(end, result):
+    graph = embr._Graph()
+    graph.apply("fiber/active", "Parent", (), 0)
+    graph.apply("fiber/insert", "Job", "Parent", 0)
+    for kind in (
+        "active",
+        "revise",
+        "inactive",
+        "remove",
+        "insert",
+        "failed",
+        "rollback",
+        "remove",
+        "insert",
+        "active",
+    ):
+        graph.apply("fiber/" + kind, "Job", None, 1)
+    assert graph.failed
+    if end == "fault":
+        graph.apply("effect/error", "Job", None, 2)
+    elif end == "revoke":
+        graph.apply("agent/revoke", "Job", None, 2)
+    for name in ("Job", "Parent"):
+        graph.apply("fiber/retire", name, None, 3)
+        graph.apply("fiber/remove", name, None, 3)
+    events = graph.events(0, closing=True)
+    steps = [s["text"] for s in nodes(events)["a2"]["plan"]]
+    assert steps.index("Failed") < steps.index("Roll back") < steps.index("Retried")
+    assert events[-1]["status"] == result
+
+
+def test_failed_apply_then_failed_retry():
+    graph = embr._Graph()
+    for _ in range(2):
+        graph.apply("agent/delegate", "Job", None, 0)
+        graph.apply("fiber/insert", "Job", None, 0)
+        graph.apply("fiber/failed", "Job", None, 1)
+        graph.apply("fiber/remove", "Job", None, 2)
+    events = graph.events(0, closing=True)
+    steps = [s["text"] for s in nodes(events)["a1"]["plan"] if s["text"] in ("Failed", "Retried")]
+    assert steps == ["Failed", "Retried", "Failed"]
+    assert events[-1]["status"] == "error"
+
+
+def test_same_lifetime_cannot_solve_its_fault():
+    graph = embr._Graph()
+    for kind in (
+        "agent/delegate",
+        "fiber/active",
+        "effect/error",
+        "fiber/inactive",
+        "agent/delegate",
+        "fiber/active",
+        "fiber/retire",
+        "fiber/remove",
+    ):
+        graph.apply(kind, "Job", None, 1)
+    events = graph.events(0, closing=True)
+    assert "Retried" not in str(events)
+    assert events[-1]["status"] == "error"
+
+
+def test_unqueued_fault_cannot_be_recovered(server):
+    allow()
+    k, _ = start()
+    k.emit("fiber/failed", "x" * 129)
+    for kind in ("agent/delegate", "fiber/active", "fiber/retire", "fiber/remove"):
+        k.emit(kind, "Job")
+    k.retire()
+    assert wire(server)[-1]["status"] == "error"
+
+
 def test_random_fiber_trees():
     """Compare the projection with outcomes computed from tree operations, independent of log order."""
     import random
@@ -558,27 +702,37 @@ def _check_tree(rng, case):
     graph = embr._Graph()
     parents = {"Root": None}
     expected = {}
-    failed = False
+    # Only a Done or a fault changes a job's last decisive outcome.
+    jobs = {"Root": (None, "Root")}
+    outcomes = {}
 
     def emit(kind, name, data=None):
         graph.apply(kind, name, data, 1)
 
     def end(name, op):
-        nonlocal failed
+        job = jobs[name]
         if op == "fault":
-            failed = True
+            outcomes[job] = "error"
             emit("task/error", "tick", name)
         if op == "revoke":
             emit("agent/revoke", name)
+        replacing = op in ("revise", "rollback")
         if op != "cascade":
-            emit("fiber/revise" if op == "revise" else "fiber/retire", name)
+            emit("fiber/revise" if replacing else "fiber/retire", name)
         for child in [n for n, p in parents.items() if p == name]:
             end(child, "cascade")
         emit("fiber/inactive", name)
         emit("fiber/remove", name)
         del parents[name]
-        if op == "revise":
+        if op == "retire" or replacing:
+            outcomes[job] = "done"
+        if replacing:
             parents[name] = None
+            if op == "rollback":
+                outcomes[job] = "error"
+                for kind in ("insert", "failed", "rollback", "remove"):
+                    emit("fiber/" + kind, name)
+            emit("fiber/insert", name)
             emit("fiber/active", name, ("tick",))
         else:
             expected[name] = {
@@ -591,13 +745,20 @@ def _check_tree(rng, case):
     emit("fiber/active", "Root", ())
     for i in range(rng.randint(3, 12)):
         parent = rng.choice(list(parents))
-        child = f"Job{i}"
+        available = [job for job in outcomes if job[1] not in parents]
+        if available and rng.random() < 0.8:
+            previous, child = rng.choice(available)
+            if previous in parents and rng.random() < 0.65:
+                parent = previous
+        else:
+            child = f"Job{i}"
+        jobs[child] = (parent, child)
         parents[child] = parent
         emit("fiber/insert", child, parent)
         emit("fiber/active", child, ("tick",))
         if rng.random() < 0.65:
-            name = rng.choice(list(parents))
-            op = rng.choice(["adjust", "revise", "retire", "revoke", "fault"])
+            name = child if rng.random() < 0.5 else rng.choice(list(parents))
+            op = rng.choice(["adjust", "revise", "rollback", "retire", "revoke", "fault", "fault"])
             if op == "adjust":
                 emit("agent/adjust", name)
                 emit("fiber/update", name)
@@ -608,7 +769,7 @@ def _check_tree(rng, case):
     events = graph.events(0, closing=True)
     actual = {n["title"]: n["status"] for n in nodes(events).values() if n["title"] != "Kernel"}
     assert actual == expected, case
-    assert events[-1]["status"] == ("error" if failed else "completed"), case
+    assert events[-1]["status"] == ("error" if "error" in outcomes.values() else "completed"), case
 
 
 def test_late_parent_keeps_earlier_fault():

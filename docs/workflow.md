@@ -474,8 +474,11 @@ A failed request, task, trigger or effect marks the run failed. The
 observer uses the callback owner when the kernel supplies one. Older
 kernels provide only labels, which can repeat or change after activation.
 When ownership is unclear, possible owners cannot finish as Done.
-A successful retry can finish the new job. The run retains the earlier
-failure. A clean revision or adjustment does not count as an interruption.
+A retry clears a known fault only when the same job (same parent and name)
+later finishes Done. This includes a version restored by rollback. The job
+keeps **Failed** and **Retried** in its steps. Unresolved faults and faults
+with an unknown owner keep the run failed. A clean revision or adjustment
+does not count as an interruption.
 
 The queue holds 4,096 records. The worker groups changes up to four times
 a second and keeps 500 nodes including Kernel and 12 recent steps per
