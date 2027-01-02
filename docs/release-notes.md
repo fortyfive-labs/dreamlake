@@ -7,6 +7,11 @@ shows agents, their work and links on the canvas. It uses the same permission
 as `attach`. It shares no payloads. A background worker merges frequent events
 and sends the current state when a connection returns.
 
+`attach` and `recover follow` show the report that a background subagent hands
+back in newer versions of Claude Code, and the main session no longer waits for
+agents that have ended. The namespace you share to stays readable when it
+contains your login name.
+
 ## 0.83.0 — Attached sessions are marked as view-only
 
 `attach` and `recover follow` now tell the server that the canvas only shows
