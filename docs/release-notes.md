@@ -1,13 +1,18 @@
 # Release notes
 
-## 0.82.0 — Unreleased
+## 0.82.0 — Show a running session in the background
 
 The [background reporter](workflow.md#attach-in-the-background-provisional)
-can follow Claude Code and Codex sessions after the command exits.
+shows a running Claude Code or Codex session on the live canvas and goes on
+after the command ends. It sends nothing before you allow the namespace, and
+`disallow` stops it again. It is provisional: names and options can change.
 
-Attach and `recover follow` now hide additional bare credentials, including
-keys with unfamiliar prefixes. The same filter protects session titles.
-This change does not remove text already sent to a workflow.
+It runs on Linux. It is written for macOS too, but not tested there. Windows
+and proxies are not supported.
+
+It and `recover follow` now hide more kinds of keys, also in titles. If you
+showed a session with an earlier version, check it: text that was already sent
+does not change.
 
 ## 0.81.0 — Run a function and record it
 
