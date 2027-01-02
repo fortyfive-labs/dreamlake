@@ -1,5 +1,13 @@
 # Release notes
 
+## 0.82.1 — Name the Project of a running session
+
+The [background reporter](workflow.md#attach-in-the-background-provisional)
+accepts `--under project:<namespace>/<project>`. It checks that you can open the
+Project, then returns a line with the path and the link for the agent to show.
+Without permission to share, the line has only the path and nothing about the
+session is sent. Sources and Dash paths are not supported yet.
+
 ## 0.82.0 — Show a running session in the background
 
 The [background reporter](workflow.md#attach-in-the-background-provisional)

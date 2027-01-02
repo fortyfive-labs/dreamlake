@@ -63,6 +63,7 @@ def parse(argv):
     attach.add_argument("--namespace", required=True)
     attach.add_argument("--workflow")
     attach.add_argument("--calls", action="store_true")
+    attach.add_argument("--under")
     commands.add_parser("status").add_argument("--run")
     commands.add_parser("detach").add_argument("--run", required=True)
     allow = commands.add_parser("allow")
@@ -80,6 +81,9 @@ def parse(argv):
             parser.error("")
     if getattr(args, "workflow", None) is not None and not re.fullmatch("[a-z0-9][a-z0-9._-]{0,63}", args.workflow):
         parser.error("")
+    if getattr(args, "under", None) is not None and not re.fullmatch(
+            "project:[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}/[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}", args.under):
+        raise Problem("path_unsupported")
     if getattr(args, "run", None) is not None and not re.fullmatch("live_[0-9a-f]{16}", args.run):
         raise Problem("run_not_found")
     return args
@@ -207,6 +211,12 @@ def attach(root, args, sink):
     return {field: run[field] for field in ("runId", "url", "status")}
 
 
+def working_under(under, url=None):
+    """The line an agent shows to the person. Without a link when nothing is shared."""
+    kind, path = under.split(":")
+    return f"Working under {kind} {path}." + (f" [Watch this session in DreamLake]({url})" if url else "")
+
+
 def revoke(root, namespace):
     """No auth request. Resolve a previously verified login from local state."""
     remote = remote_url()
@@ -261,6 +271,9 @@ def execute(args):
     try:
         if args.verb == "allow":
             confirm(args)
+        under = getattr(args, "under", None)
+        if under:
+            sink.check_path(under)
         with lock(root / "permissions", wait=10):
             write(root / (sink.login + ".login"), sink.owner)
             if args.verb == "allow":
@@ -268,8 +281,15 @@ def execute(args):
                 if args.calls:
                     write(grant(root, sink.owner, True), [sink.owner, True, sink.scope])
                 return dict(namespace=namespace, calls=args.calls, allowed=True)
-        with lock(root / "control", wait=10):
-            return attach(root, args, sink)
+        try:
+            with lock(root / "control", wait=10):
+                answer = attach(root, args, sink)
+        except Problem as error:
+            # The path is known even when the session may not be shown, or not now.
+            if under:
+                error.data.update(under=under, say=working_under(under, error.data.get("url")))
+            raise
+        return dict(answer, under=under, say=working_under(under, answer["url"])) if under else answer
     finally:
         sink.close()
 

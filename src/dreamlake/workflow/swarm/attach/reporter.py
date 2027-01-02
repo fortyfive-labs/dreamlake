@@ -81,6 +81,14 @@ class Destination(LiveSink):
             raise Problem("not_signed_in")
         self.owner = key(server_id(self.remote), account, namespace)
 
+    def check_path(self, under):
+        """Ask before an agent repeats the path. A typing error must not reach the person as a fact."""
+        namespace, project = under.removeprefix("project:").split("/")
+        reply = self._client.get(f"{self.remote}/namespaces/{namespace}/projects/{project}", timeout=3)
+        if reply.status_code in (403, 404):
+            raise Problem("path_not_found", under=under)
+        authorize(reply, self.namespace)
+
     failure = None
     batch_id = None
 
