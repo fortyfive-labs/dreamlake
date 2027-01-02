@@ -1,5 +1,11 @@
 # Release notes
 
+## 0.85.2 — Check waiting jobs and free resources
+
+Use [client.queues.stats](providers.md#check-waiting-jobs-and-free-resources)
+for a queue-wide waiting count. Compare it with each active worker's reported
+free CPU, RAM and GPU capacity before requesting a GPU.
+
 ## 0.85.1 — Inspect live queues across connections
 
 Use [client.queues](providers.md#inspect-live-queues) to discover connections,

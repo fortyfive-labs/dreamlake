@@ -101,3 +101,35 @@ def test_unverified_personal_results_are_never_returned(marker):
     assert queues.jobs("team", "box", scope="team")[0]["jobs"]["count"] == 1
     with pytest.raises(ValueError, match="Expected scope"):
         queues.jobs("team", scope="all")
+
+
+def test_stats_read_queue_wide_count_directly():
+    mount = {"slug": "box", "lakeshoreNs": "pool"}
+
+    def get(request):
+        path = request.url.raw_path.split(b"?")[0]
+        if path.endswith(b"/lakeshores"):
+            return httpx.Response(200, json={"lakeshores": [mount]})
+        if path.endswith(b"/123"):
+            return httpx.Response(200, json=mount)
+        assert not request.url.params
+        if path.endswith(b"/box/proxy/v1/namespaces/pool/queues/default/stats"):
+            return httpx.Response(200, json={"pending_invocations": 0})
+        assert path.endswith(b"/123/proxy/v1/namespaces/pool/queues/gpu%20%231/stats")
+        return httpx.Response(200, json={"pending_invocations": 1250})
+
+    queues = client(get)
+    assert queues.stats("team") == [{"connection": "box", "stats": {"pending_invocations": 0}}]
+    assert queues.stats("team", "123", "gpu #1")[0]["stats"]["pending_invocations"] == 1250
+    with pytest.raises(ValueError):
+        queues.stats("team", queue="..")
+
+
+@pytest.mark.parametrize("pending", [None, -1, True, "0"])
+def test_unknown_waiting_count_is_not_zero(pending):
+    def get(request):
+        if request.url.path.endswith("/lakeshores"):
+            return httpx.Response(200, json={"lakeshores": [{"slug": "box", "lakeshoreNs": "pool"}]})
+        return httpx.Response(200, json={"pending_invocations": pending})
+
+    assert client(get).stats("team") == [{"connection": "box", "error": "Could not load stats"}]
