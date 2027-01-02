@@ -1,16 +1,15 @@
 # Release notes
 
-## 0.83.0 — Show a running kernel on the live canvas
+## 0.83.0 — Attached sessions are marked as view-only
 
-The provisional [Python observer](workflow.md#show-a-running-embr-kernel-provisional)
-shows agents, their work and links on the canvas. It uses the same permission
-as `attach`. It shares no payloads. A background worker merges frequent events
-and sends the current state when a connection returns.
+`attach` and `recover follow` now tell the server that the canvas only shows
+the session. The canvas then has no Pause, Stop or message field for it, because
+nothing on the canvas reaches the agent. Older servers ignore this.
 
-The observer, `attach` and `recover follow` mark runs as view-only on servers
-that support it. Both session reporters hide Teams webhook URLs. Attach
-checks the start of a recording for replacements, reports a null event time
-before the first event and omits action text from calls outside the window.
+Both reporters hide Microsoft Teams webhook URLs. `attach` starts a new run when
+a recording was deleted and made again, gives `null` as the time of the last
+event before the first one, and leaves out the text of tool calls that it does
+not show.
 
 ## 0.82.1 — Name the Project of a running session
 
