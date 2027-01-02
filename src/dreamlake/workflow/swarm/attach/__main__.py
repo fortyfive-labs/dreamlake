@@ -15,7 +15,20 @@ from ..reader import digest
 from . import Problem, consent
 from .reporter import Destination
 from .source import resolve, sessions
-from .state import ACTIVE, allowed, grant, held, home, lock, record, records, save, status, stop, write
+from .state import (
+    ACTIVE,
+    allowed,
+    grant,
+    held,
+    home,
+    lock,
+    record,
+    records,
+    save,
+    status,
+    stop,
+    write,
+)
 
 
 class Parser(argparse.ArgumentParser):
@@ -148,7 +161,7 @@ def execute(args):
         raise Problem("unavailable", message="Workflow attach requires Linux or macOS.")
     root = home()
     if args.verb == "find":
-        return {"sessions": sessions(root, args.words, args.since, args.provider)}
+        return {"sessions": list(sessions(root, args.words, args.since, args.provider, titles=True))}
     if args.verb in ("status", "detach"):
         with lock(root / "control", wait=10):
             if not args.run:

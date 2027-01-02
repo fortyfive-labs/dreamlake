@@ -23,10 +23,10 @@ class Problem(Exception):
 
 
 def consent(namespace, calls):
-    last = ("Tool inputs and outputs are sent too, after secrets are hidden." if calls
-            else "Tool inputs and outputs are not sent.")
+    last = "The answers of the main agent and tool inputs and outputs are " + (
+        "sent too, after secrets are hidden." if calls else "not sent.")
     text = (f"Show this session in the namespace {namespace}? People with access to the workflow can read it. "
-            f"DreamLake gets the names of the agents, their steps, messages and results, "
+            f"DreamLake gets your requests, the names of the agents, their steps, the messages between agents and the results of subagents, "
             f"after secrets are hidden on this computer. {last}")
     return Problem("consent_required", namespace=namespace, text=text,
                    command=f"dl workflow allow {namespace}" + (" --calls" if calls else ""))

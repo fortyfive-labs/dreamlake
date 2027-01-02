@@ -254,6 +254,14 @@ class Follower:
         self._uploads.poll(self.pictures.blobs)
         if not self._uploads.live:
             self._uploads.drain()
+        self._deliver(self._batches(events))
+        self.sent += len(events)
+
+    def _deliver(self, batches: Iterable[list[dict[str, Any]]]) -> None:
+        for batch in batches:
+            self._post(batch)
+
+    def _batches(self, events: list[dict[str, Any]]) -> Iterator[list[dict[str, Any]]]:
         batch: list[dict[str, Any]] = []
         size = 0
         for event in self._uploads.ready(events):
@@ -261,13 +269,12 @@ class Follower:
                 continue
             n = len(json.dumps(event).encode())
             if batch and (len(batch) >= MAX_BATCH or size + n > MAX_BYTES):
-                self._post(batch)
+                yield batch
                 batch, size = [], 0
             batch.append(event)
             size += n
         if batch:
-            self._post(batch)
-        self.sent += len(events)
+            yield batch
 
     def _post(self, batch: list[dict[str, Any]]) -> None:
         if self._missing:

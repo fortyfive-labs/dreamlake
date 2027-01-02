@@ -9,7 +9,9 @@ import subprocess
 import sys
 import threading
 import time
+from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from unittest.mock import patch
@@ -57,15 +59,34 @@ class Endpoint(BaseHTTPRequestHandler):
         self.server.requests.append(self.path)
         if self.path == "/auth/me":
             who = self.headers["Authorization"].split()[-1]
-            self.reply(401 if who == "expired" else 200, {"id": who})
+            self.reply(401 if who == "expired" else 200, {"id": "first" if who == "renewed" else who})
         else:
-            self.reply(self.server.snapshot_code, {"nodes": {}, "edges": {}, "messages": [], "status": "running"})
+            self.reply(self.server.snapshot_code, self.server.snapshots.get(self.path, {
+                "nodes": {}, "edges": {}, "messages": [], "status": "running"}))
 
     def do_POST(self):
         data = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         self.server.requests.append(self.path)
         if self.path.endswith("/events"):
-            self.server.events.append(data["events"])
+            self.server.attempts.append(data["ref"])
+            code = self.server.failures.pop(0) if self.server.failures and data["events"][0]["op"] != "beat" else 200
+            if code in (401, 503):
+                self.reply(code, {})
+                return
+            if data["ref"] not in self.server.accepted:
+                self.server.accepted.add(data["ref"])
+                self.server.events.append(data["events"])
+                snapshot = self.server.snapshots.setdefault(self.path.removesuffix("/events"), {
+                    "nodes": {}, "edges": {}, "messages": [], "status": "running"})
+                for event in data["events"]:
+                    if event["op"] in ("node", "edge"):
+                        snapshot[event["op"] + "s"].setdefault(event["id"], {}).update(event["set"])
+                    elif event["op"] == "session":
+                        snapshot.update(event)
+                    elif event["op"] == "message":
+                        snapshot["messages"].append(event)
+            if code == "lost":
+                return  # committed but no HTTP response
             self.server.release.wait(15)
         else:
             self.server.opens.append(data)
@@ -87,6 +108,8 @@ def endpoint():
     server.request_queue_size = 64
     server.socket.listen(64)
     server.requests, server.events, server.opens = [], [], []
+    server.snapshots, server.accepted = {}, set()
+    server.attempts, server.failures = [], []
     server.code = server.snapshot_code = 200
     server.release = threading.Event()
     server.open_gate = threading.Event()
@@ -115,7 +138,9 @@ class Client:
         reply = subprocess.run([sys.executable, "-I", "-m", MODULE, *args], env=self.env,
                                stdin=subprocess.DEVNULL, capture_output=True, timeout=25)
         assert not any(v in reply.stdout + reply.stderr for v in
-                       (b"Traceback", b"piece-marker", b"Count the blocks", b"Measure the cube", os.fsencode(self.path)))
+                       (b"Traceback", b"piece-marker", os.fsencode(self.path)))
+        if args[0] != "find":
+            assert not any(v in reply.stdout for v in (b"Count the blocks", b"Measure the cube"))
         assert reply.returncode == (code if code else int(bool(error))), reply.stdout
         if code == 2:
             assert reply.stderr and not reply.stdout
@@ -160,7 +185,9 @@ def test_find_current_and_ambiguity(client):
     assert client("find", "--since", "2026-04-02")["sessions"] == rows[:1]
     client.allow()
     args = ATTACH[:3]
-    assert client(*args, error="session_ambiguous")["sessions"] == rows
+    assert [row["title"] for row in rows] == ["Measure the cube", "Count the blocks"]
+    choices = client(*args, error="session_ambiguous")["sessions"]
+    assert [row["id"] for row in choices] == [row["id"] for row in rows]
     client.env["CLAUDE_CODE_SESSION_ID"] = "claude-example"
     assert client(*args)["runId"] == live_id(identify(client.path)[0], client.path)
     client.env["CODEX_THREAD_ID"] = "codex-example"
@@ -176,7 +203,7 @@ def test_consent_login_and_targets(client, endpoint):
     client("allow", "sample", error="consent_required")
     question = client(*ATTACH, error="consent_required")
     assert question["command"] == "dl workflow allow sample"
-    assert question["text"].endswith("Tool inputs and outputs are not sent.")
+    assert question["text"].endswith("The answers of the main agent and tool inputs and outputs are not sent.")
     client.allow()
     client.env["DREAMLAKE_API_KEY"] = "expired"
     client(*ATTACH, error="not_signed_in")
@@ -280,11 +307,15 @@ def test_old_session_completes_and_big_history_is_async(client, endpoint):
     endpoint.release.set()
     client.wait(run["runId"], "live")
     client("detach", "--run", run["runId"])
-    old = time.time() - 4000
+    old = time.time() - 86410
     os.utime(client.codex, (old, old))
     rid = client(*ATTACH[:4], str(client.codex))["runId"]
     client.wait(rid, "ended")
     assert any(e.get("status") == "completed" for batch in endpoint.events for e in batch)
+    os.utime(client.codex)
+    assert client(*ATTACH[:4], str(client.codex))["runId"] == rid
+    client.wait(rid, "live")
+    assert any(e.get("status") == "running" for batch in endpoint.events for e in batch)
 
 
 def test_fail_closed(client, monkeypatch, capsys, tmp_path):
@@ -431,3 +462,108 @@ def test_full_disk_prevents_start(client, endpoint, monkeypatch):
         with pytest.raises(OSError):
             cli.execute(cli.parse(ATTACH))
     assert not endpoint.opens and not endpoint.events
+
+
+def test_dl_terminal_and_arguments(client):
+    import pty
+
+    master, slave = pty.openpty()
+    try:
+        with subprocess.Popen([sys.executable, "-I", "-m", MODULE, "allow", "--calls", "--", "sample"],
+                              stdin=slave, stderr=slave, stdout=subprocess.PIPE, env=client.env) as proc:
+            os.write(master, b"yes\n")
+            out, _ = proc.communicate(timeout=10)
+            assert proc.returncode == 0 and len(out.splitlines()) == 1
+            assert json.loads(out) == {"allowed": True, "calls": True, "namespace": "sample"}
+            prompt = os.read(master, 4096)
+            assert b"DreamLake gets your requests" in prompt and b"[y/N]" in prompt
+    finally:
+        os.close(master)
+        os.close(slave)
+    client.env["CLAUDE_CODE_SESSION_ID"] = "claude-example"
+    assert client("find", "--provider=claude", "--", "the", "blocks")["sessions"]
+    run = client("attach", "--session=current", "--namespace=sample", "--workflow=toy", "--calls", "--")
+    option = "--run=" + run["runId"]
+    assert client("status", option, "--")["url"] == run["url"]
+    assert client("detach", option, "--")["status"] == "detached"
+    assert not client("disallow", "--", "sample")["allowed"]
+
+
+def test_local_titles(client, endpoint):
+    def title(provider, *words):
+        return client("find", "--provider=" + provider, "--", *words)["sessions"][0]["title"]
+
+    client.path.write_text(client.path.read_text().replace("Count the blocks", "Count password=piece-marker " + "blocks " * 30))
+    assert title("claude").startswith("Count") and len(title("claude")) <= 80
+    with client.path.open("a") as stream:
+        stream.write('{"type":"ai-title","aiTitle":"Stack blocks"}\n')
+    assert title("claude") == "Stack blocks"
+    with client.path.open("a") as stream:
+        stream.write('{"type":"custom-title","customTitle":"Test tower password=piece-marker"}\n')
+        stream.write('{"type":"ai-title","aiTitle":"New suggestion"}\n')
+    assert title("claude", "tower").startswith("Test tower")
+    client.codex.write_text("".join(line for line in client.codex.read_text().splitlines(True)
+                                    if "task_started" not in line))
+    assert title("codex") == "Measure the cube"
+    index = client.codex.parents[1] / "session_index.jsonl"
+    index.write_text('{"id":"codex-example","thread_name":"Old"}\n')
+    assert title("codex") == "Old"
+    with index.open("a") as stream:
+        stream.write('{"id":"codex-example","thread_name":"Cube size password=piece-marker"}\n{')
+    assert title("codex", "size").startswith("Cube size")
+    assert not endpoint.requests
+
+
+def request(client, *numbers):
+    start = datetime(2026, 4, 1, 12, 1)
+    rows = [{"type": "user", "uuid": f"new-{n}", "origin": {"kind": "human"},
+             "timestamp": (start + timedelta(seconds=n)).isoformat() + "Z",
+             "message": {"role": "user", "content": f"Check number {n}"}} for n in numbers]
+    with client.path.open("a") as stream:
+        stream.write("".join(json.dumps(row) + "\n" for row in rows))
+
+
+def wait_for(check, timeout=12):
+    end = time.monotonic() + timeout
+    while not check():
+        assert time.monotonic() < end
+        time.sleep(0.05)
+
+
+def test_idle_wake_and_retry(client, endpoint):
+    client.allow()
+    os.utime(client.path, (time.time() - 7200,) * 2)
+    rid = client(*ATTACH)["runId"]
+    run = client.wait(rid, "idle")
+    time.sleep(1.1)
+    assert state.held(client.root, run)
+    assert client(*ATTACH)["status"] == "idle"
+    endpoint.failures = [503, 503, 503, 503]
+    request(client, 1)
+    wait_for(lambda: "Check number 1" in str(endpoint.events))
+    assert client.wait(rid, "live")["pid"] == run["pid"]
+    assert len(endpoint.opens) == 1
+    assert max(Counter(endpoint.attempts).values()) == 5
+
+
+@pytest.mark.parametrize("lost", [False, True])
+def test_expired_login_resumes_once(client, endpoint, lost):
+    client.allow()
+    rid = client(*ATTACH)["runId"]
+    client.wait(rid, "live")
+    # Expire in the middle of a multi-batch read, after the first 200 events.
+    total = 145 if lost else 1
+    endpoint.failures = [200, "lost", 401] if lost else [401]
+    request(client, *range(1, total + 1))
+    client.wait(rid, "failed")
+    assert client("status", "--run=" + rid, "--")["error"]["code"] == "not_signed_in"
+    retry = endpoint.attempts[-1]
+    request(client, total + 1)
+    client.env["DREAMLAKE_API_KEY"] = "renewed"
+    assert client(*ATTACH)["runId"] == rid
+    client.wait(rid, "live")
+    assert endpoint.attempts.count(retry) == (3 if lost else 2)
+    requests = [e["set"]["text"] for batch in endpoint.events for e in batch
+                if e.get("set", {}).get("kind") == "request"]
+    assert requests == ["Count the blocks", *(f"Check number {i}" for i in range(1, total + 2))]
+    assert not list(client.root.rglob("pending.json"))

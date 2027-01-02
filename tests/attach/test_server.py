@@ -54,3 +54,68 @@ def test_live_server(tmp_path):
                     command("detach", "--run", rid)
         finally:
             command("disallow", namespace)
+
+
+@pytest.mark.skipif(not os.environ.get("ATTACH_TEST_URL"), reason="requires local workflow service")
+def test_expiry_after_commit(tmp_path):
+    """Lose a real commit's response, then reject its retry until login."""
+    import threading
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+    from test_attach import ATTACH, Client, request
+
+    remote = os.environ["ATTACH_TEST_URL"]
+    assert urlsplit(remote).hostname in ("localhost", "127.0.0.1", "::1")
+    namespace = os.environ["ATTACH_TEST_NAMESPACE"]
+    name = os.environ["ATTACH_TEST_WORKFLOW"]
+    expired = False
+
+    class Proxy(BaseHTTPRequestHandler):
+        def log_message(self, *args):
+            pass
+
+        def forward(self):
+            nonlocal expired
+            data = self.rfile.read(int(self.headers.get("Content-Length", "0")))
+            if expired and self.headers["Authorization"].endswith("first"):
+                self.send_response(401)
+                self.end_headers()
+                return
+            response = upstream.request(self.command, remote + self.path, content=data,
+                                        headers={"Content-Type": "application/json"})
+            if self.path.endswith("/events") and b"Check number 1" in data and response.is_success and not expired:
+                expired = True
+                return
+            self.send_response(response.status_code)
+            self.end_headers()
+            self.wfile.write(response.content)
+
+        do_GET = do_POST = forward
+
+    with (httpx.Client(headers={"Authorization": "Bearer " + os.environ["ATTACH_TEST_KEY"]}) as upstream,
+          ThreadingHTTPServer(("127.0.0.1", 0), Proxy) as proxy):
+        threading.Thread(target=proxy.serve_forever, daemon=True).start()
+        local = Client(tmp_path, proxy)
+        local.path = local.path.with_name("expiry.jsonl")
+        source = next((Path(__file__).parent / "claude").glob("*.jsonl"))
+        local.path.write_text(source.read_text().replace(ATTACH[-1], "expiry"))
+        args = ("attach", "--namespace=" + namespace, "--workflow=" + name, "--session=expiry", "--")
+        try:
+            local("allow", "--yes", "--", namespace)
+            rid = local(*args)["runId"]
+            local.wait(rid, "live")
+            request(local, 1)
+            assert local.wait(rid, "failed")["error"] == "not_signed_in"
+            request(local, 2)
+            local.env["DREAMLAKE_API_KEY"] = "renewed"
+            assert local(*args)["runId"] == rid
+            local.wait(rid, "live")
+            target = f"{remote}/namespaces/{namespace}/workflows/{name}/live/{rid}/history"
+            history = upstream.get(target).raise_for_status().json()
+            requests = [e["set"]["text"] for batch in history["batches"] for e in batch["events"]
+                        if e.get("set", {}).get("kind") == "request"]
+            assert requests == ["Count the blocks", "Check number 1", "Check number 2"]
+        finally:
+            local.env["DREAMLAKE_API_KEY"] = "renewed"
+            local("disallow", "--", namespace)
+            proxy.shutdown()

@@ -62,11 +62,15 @@ def load(path):
 
 
 @contextmanager
-def lock(path, *, wait=0):
+def lock(path, *, wait=0, inherited=None):
     import fcntl
 
-    fd = os.open(path, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600)
+    fd = inherited if inherited is not None else os.open(path, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600)
     try:
+        if inherited is not None:
+            os.set_inheritable(fd, False)
+            if not os.path.samestat(os.fstat(fd), path.lstat()):
+                raise Problem("unavailable")
         check(os.fstat(fd), stat.S_IFREG | 0o600)
         deadline = time.monotonic() + wait
         while True:

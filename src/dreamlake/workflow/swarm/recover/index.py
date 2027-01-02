@@ -42,11 +42,11 @@ def title(row):
     return ""
 
 
-def scan(file, kind, collect=None, *, child=False):
+def scan(file, kind, collect=None, *, child=False, attach=False):
     """Skip large tool results, copied Codex history and unfinished rows."""
     first = last = count = since = 0
     identity, parent, cwd = file.stem, None, ""
-    heading = prompt = ""
+    heading = prompt = custom = ""
     topics = set()
     clean = Redactor()
     with file.open("rb") as stream:
@@ -65,10 +65,14 @@ def scan(file, kind, collect=None, *, child=False):
                         child = True
                         parent = sub["thread_spawn"]["parent_thread_id"]
                     identity, cwd = meta["id"], meta.get("cwd") or ""
+                    if attach and isinstance(meta.get("thread_name"), str):
+                        heading = clean(meta["thread_name"])
                     at = millis(meta.get("timestamp")) or at
                     since = at // 1000
                 elif since:
-                    if b'"task_started"' not in head or json.loads(raw)["payload"].get("started_at", 0) < since:
+                    # Some Codex versions have a dated request but no task_started.
+                    request = attach and b'"user_message"' in head and at >= first
+                    if not request and (b'"task_started"' not in head or json.loads(raw)["payload"].get("started_at", 0) < since):
                         continue
                     since = 0
                 if at:
@@ -92,13 +96,18 @@ def scan(file, kind, collect=None, *, child=False):
                 if child and not (image or reply):
                     continue
                 name = row.get("customTitle") or row.get("aiTitle") or row.get("agentName")
-                if name and not child:
+                if attach and kind == "claude" and not child:
+                    if row.get("customTitle"):
+                        custom = clean(row["customTitle"]).strip()
+                    elif row.get("aiTitle"):
+                        heading = clean(row["aiTitle"]).strip()
+                elif not attach and name and not child:
                     heading = line(clean(name), 100)
                 text = "" if child else request_text(title(row) or "")
                 if text:
                     topics.update(_TOPICS.findall(text[:4000].lower()))
                     if not prompt:
-                        prompt = line(clean.prompt(text), 100)
+                        prompt = line(clean.prompt(text), 80 if attach else 100)
                 files = paths(row, row.get("cwd") or cwd) if image else []
                 count += len(files)
                 if collect and (files or reply):
@@ -106,7 +115,7 @@ def scan(file, kind, collect=None, *, child=False):
             except (ValueError, AttributeError, TypeError, KeyError, OverflowError):
                 continue
     return {'id': public_id(identity), 'parent': public_id(parent) if parent else None, 'start': first, 'end': last,
-                'title': " ".join((heading or prompt).split()), 'pictures': count, 'topics': sorted(topics)}
+                'title': " ".join((custom or heading or prompt).split()), 'pictures': count, 'topics': sorted(topics)}
 
 
 def files():
@@ -121,8 +130,8 @@ def files():
             yield "codex", file, None
 
 
-def inventory(state, only=None, *, timestamps=False):
-    cache = state / "index-v11.json" if state else None
+def inventory(state, only=None, *, attach=False):
+    cache = state / ("index-attach-v2.json" if attach else "index-v11.json") if state else None
     old, new = {}, {}
     if cache and cache.exists():
         try:
@@ -143,7 +152,7 @@ def inventory(state, only=None, *, timestamps=False):
             stamp = [stat.st_size, stat.st_mtime_ns, stat.st_ino]
             info = old.get(key, {})
             if info.get("stamp") != stamp:
-                info = dict(scan(file, kind, child=bool(parent)), stamp=stamp)
+                info = dict(scan(file, kind, child=bool(parent), attach=attach), stamp=stamp)
             new[key] = info
             if not info["start"]:
                 continue
@@ -174,15 +183,17 @@ def inventory(state, only=None, *, timestamps=False):
         start = info["start"]
         date = datetime.fromtimestamp(start / 1000, UTC).isoformat(timespec="seconds")
         yield file, {'kind': kind, 'id': info["id"], 'date': date,
-                         **({"startedAt": start} if timestamps else {}), 'length': (max(entries[p]["end"] for p in group) - start) // 1000,
+                         **({"startedAt": start} if attach else {}), 'length': (max(entries[p]["end"] for p in group) - start) // 1000,
                          'bytes': sum(entries[p]["stamp"][0] for p in group), 'agents': len(group),
                          'pictures': sum(entries[p]["pictures"] for p in group), 'title': info["title"]}, info["topics"]
 
 
-def find(state, words=(), since=None, kind=None, *, timestamps=False):
-    for file, info, topics in inventory(state, kind, timestamps=timestamps):
+def find(state, words=(), since=None, kind=None, *, attach=False, thread_names=None):
+    for file, info, topics in inventory(state, kind, attach=attach):
         if since and info["date"][:10] < since.isoformat():
             continue
+        if thread_names and info["kind"] == "codex" and info["id"] in thread_names:
+            info["title"] = thread_names[info["id"]]
         terms = " ".join([info["title"], *topics]).casefold()
         if all(word.casefold() in terms or info["id"].casefold().startswith(word.casefold()) for word in words):
             yield file, info

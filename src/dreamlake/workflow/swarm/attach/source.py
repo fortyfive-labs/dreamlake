@@ -10,17 +10,43 @@ from ..codex import CodexReader
 from ..reader import digest
 from ..recover import find
 from ..recover.index import files, public_id
+from ..redact import Redactor
 from . import Problem
 
 MAX_SIZE = 512 * 1024 * 1024
 
 
-def sessions(root, words=(), since=None, provider=None, limit=50):
-    rows = find(root, words, since, provider, timestamps=True)
-    # Recover's heading may be an excerpt of the opening prompt. Search it locally only.
-    return [dict(id=row["id"], provider=row["kind"], agents=row["agents"],
-                 title=f"{row['kind'].capitalize()} session · {row['date']}",
-                 startedAt=row["startedAt"]) for _, row in islice(rows, limit)]
+def thread_names():
+    # Renames are appended independently of the Codex rollout and its mtime.
+    folder = Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex")
+    names = {}
+    clean = Redactor()
+    try:
+        with (folder / "session_index.jsonl").open("rb") as stream:
+            for raw in stream:
+                try:
+                    row = json.loads(raw)
+                    name = row["thread_name"]
+                    if isinstance(row["id"], str) and isinstance(name, str) and name.strip():
+                        names[public_id(row["id"])] = clean(name)
+                except (KeyError, TypeError, ValueError):
+                    continue
+    except OSError:
+        pass
+    return names
+
+
+def sessions(root, words=(), since=None, provider=None, limit=50, *, titles=False):
+    names = thread_names() if titles and provider != "claude" else None
+    rows = find(root, words, since, provider, attach=True, thread_names=names)
+    for _, row in islice(rows, limit):
+        # Only explicit local find may print a redacted excerpt, never an error.
+        title = f"{row['kind'].capitalize()} session · {row['date']}"
+        if titles:
+            title = " ".join(row["title"].split())[:80]
+        yield dict(id=row["id"], provider=row["kind"], agents=row["agents"],
+                   title=title,
+                   startedAt=row["startedAt"])
 
 
 def identify(path):
@@ -98,5 +124,5 @@ def resolve(root, given):
         raise Problem("session_ambiguous" if current or matches else "session_not_found")
     except Problem as error:
         if error.data["code"] == "session_ambiguous":
-            raise Problem("session_ambiguous", sessions=sessions(root, limit=5)) from None
+            raise Problem("session_ambiguous", sessions=list(sessions(root, limit=5))) from None
         raise
