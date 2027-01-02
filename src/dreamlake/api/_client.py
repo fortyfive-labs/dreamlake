@@ -177,6 +177,12 @@ class DreamLakeClient:
         return Ownership(self)
 
     @property
+    def queues(self):
+        """Read queues, workers and jobs on one or all Lakeshore connections."""
+        from .queues import Queues
+        return Queues(self)
+
+    @property
     def providers(self):
         """Provider declarations, owned associations and recovery receipts."""
         from .providers import Providers

@@ -276,7 +276,7 @@ If the IDs disagree, the reporter needs proof in the child record that
 the thread belongs to that root. If both providers are set or the root is
 unclear, choose the session yourself.
 
-Since 0.85.0, `attach` first finds your saved session in DreamLake. If there is none, it
+Since 0.86.0, `attach` first finds your saved session in DreamLake. If there is none, it
 saves one as private, with the working directory, in the namespace that you
 chose. The run then has the readers of that session: at first only you, and later
 the people you share the session with. If it was already saved as public, every
@@ -288,7 +288,7 @@ Then attach gives `server_outdated` and sends nothing from the session.
 A recording without a session ID or a working directory gives `record_unsupported`.
 
 Permission covers the signed-in account, server and namespace on this computer.
-Permission from before 0.85.0 does not include the saved session, so attach asks once more.
+Permission from before 0.86.0 does not include the saved session, so attach asks once more.
 Only use `allow --yes`
 after the person has explicitly agreed in this conversation. To share the main agent’s
 answers and tool inputs and outputs, ask separately and add `--calls` to **both** `allow` and

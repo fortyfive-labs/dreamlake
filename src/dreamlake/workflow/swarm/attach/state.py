@@ -104,7 +104,7 @@ def allowed(root, owner, calls):
 
 
 def linking(root, owner):
-    """Consent to save the session itself. Grants from before 0.85 did not ask for it."""
+    """Consent to save the session itself. Grants from before 0.86 did not ask for it."""
     return root / (owner + ".session")
 
 

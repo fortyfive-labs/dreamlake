@@ -1,6 +1,6 @@
 # Release notes
 
-## 0.85.0 — An attached session has the readers of its saved session
+## 0.86.0 — An attached session has the readers of its saved session
 
 Before, everyone who could read the workflow could read an attached session. Now
 the [background reporter](workflow.md#attach-in-the-background-provisional)
@@ -14,6 +14,19 @@ with it. A session that is already saved keeps its namespace and its readers: at
 A run from an earlier version becomes private when you attach its session again.
 The server must support this. If it does not, attach stops with `server_outdated`
 and sends nothing from the session.
+
+## 0.85.2 — Check waiting jobs and free resources
+
+Use [client.queues.stats](providers.md#check-waiting-jobs-and-free-resources)
+for a queue-wide waiting count. Compare it with each active worker's reported
+free CPU, RAM and GPU capacity before requesting a GPU.
+
+## 0.85.1 — Inspect live queues across connections
+
+Use [client.queues](providers.md#inspect-live-queues) to discover connections,
+compare queues, inspect worker capacity and list your jobs. A failed connection
+leaves results from the others visible. Personal listings require server-confirmed
+filtering. Pass `scope="team"` to request all accessible jobs.
 
 ## 0.84.2 — A detached session shows as stopped
 
