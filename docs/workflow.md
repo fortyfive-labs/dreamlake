@@ -245,7 +245,7 @@ Use `show --dry-run` for local counts.
 
 ### Attach in the background (provisional)
 
-The Python 0.82.0 preview can follow a local Claude Code or Codex session
+Added in 0.82.0. The reporter can follow a local Claude Code or Codex session
 after the command exits. Use Linux or macOS and Python 3.11 or later. Sign in
 with `dl login`. Check what will be shared with `recover show --output` first.
 
