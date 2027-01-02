@@ -20,6 +20,7 @@ from .redact import line, outline
 _INTERRUPTED = re.compile(r"\[Request interrupted by user(?: for tool use)?\]", re.IGNORECASE)
 _NOTE = re.compile(r"<task-id>(a[0-9a-f]{16})</task-id>.*?<status>(\w+)</status>", re.DOTALL)
 _RESULT = re.compile(r"<result>(.*?)(?:</result>|\Z)", re.DOTALL)
+_HANDED_BACK = re.compile(r"\A\s*This agent's report was delivered to you as a message\b.*\bSubagentHandback call\b", re.DOTALL)
 
 
 _LOCAL_COMMANDS = frozenset({
@@ -95,6 +96,11 @@ class ClaudeReader(Reader):
             if call in by_call:
                 yield {**fact, "id": by_call[call], **{k: v for k, v in self.state["agents"][by_call[call]].items() if k in ("name", "model")}}
                 del self.state["waiting"][call]
+        # The notification can come before the file of the subagent is read, so its report is looked up last.
+        for stop in self.state.pop("handed_back", []):
+            report = next((r for r in reversed(self.state.get("reports", {}).get(stop["agent"], [])) if r["at"] <= stop["at"]), None)
+            if self._new("stop", stop["agent"], stop["status"], report["id"] if report else ""):
+                yield {"t": "stop", **stop, **({k: report[k] for k in ("text", "media", "uses")} if report else {"text": "", "media": [], "uses": []})}
 
     def _wanted(self, raw: bytes) -> bool:
         return b'"type":"api-request' not in raw[:400] and b'"type":"api-request' not in raw[-400:]  # they repeat other lines
@@ -207,6 +213,9 @@ class ClaudeReader(Reader):
         for part in text.split("<task-notification>")[1:]:
             note, result = _NOTE.search(part), _RESULT.search(part)
             report = result[1] if result else ""
+            if note and _HANDED_BACK.match(report):
+                self.state.setdefault("handed_back", []).append({"at": at, "agent": note[1], "to": agent, "status": note[2]})
+                continue
             if not note or not self._new("stop", note[1], note[2], report or at):
                 continue
             stopped = note[1]
@@ -245,6 +254,13 @@ class ClaudeReader(Reader):
                 fact["spawn"] = digest(f"{agent}/{id}")
             self.state["waiting"][id] = fact
             return
+        if name == "SubagentHandback" and isinstance(given.get("message"), str):
+            report = given["message"]
+            self.state.setdefault("reports", {}).setdefault(agent, []).append(
+                {"at": at, "id": digest(id), "text": self.redact.report(report), "media": media(report), "uses": uses(report)})
+            yield from self._links(agent, at, report)
+            yield {"t": "step", "at": at, "agent": agent, "text": "Hands back its report"}
+            return
         if name == "SendMessage" and isinstance(given.get("message"), str):
             to = given.get("to", "")
             text = line(self.redact(given.get("summary") or given["message"]), 160)
@@ -280,6 +296,9 @@ class ClaudeReader(Reader):
         if not helper or not failed and meta.get("status") != "completed":
             return  # another tool, or a subagent that only started in the background
         report = output if failed else _text(meta.get("content"))
+        if not failed and _HANDED_BACK.match(report):
+            self.state.setdefault("handed_back", []).append({"at": at, "agent": helper, "to": agent, "status": "completed"})
+            return
         if not self._new("stop", helper, "error" if failed else "completed", report or at):
             return
         yield {"t": "stop", "at": at, "agent": helper, "to": agent, "status": "error" if failed else "completed",
