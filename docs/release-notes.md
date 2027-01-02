@@ -1,5 +1,12 @@
 # Release notes
 
+## 0.85.1 — Inspect live queues across connections
+
+Use [client.queues](providers.md#inspect-live-queues) to discover connections,
+compare queues, inspect worker capacity and list your jobs. A failed connection
+leaves results from the others visible. Personal listings require server-confirmed
+filtering. Pass `scope="team"` to request all accessible jobs.
+
 ## 0.84.2 — A detached session shows as stopped
 
 After `detach` or `disallow` the canvas went on to show the run as running. Now
