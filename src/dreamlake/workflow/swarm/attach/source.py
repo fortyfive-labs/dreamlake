@@ -21,10 +21,10 @@ def codex_index():
     return folder / "session_index.jsonl"
 
 
-def thread_names():
+def thread_names(namespace=""):
     # Renames are appended independently of the Codex rollout and its mtime.
     names = {}
-    clean = Redactor()
+    clean = Redactor(namespace=namespace)
     try:
         with codex_index().open("rb") as stream:
             for raw in stream:
@@ -47,7 +47,8 @@ def short_title(text):
 class SessionTitle:
     """Use find's single-file scanner after open. Don't scan all sessions on attach."""
 
-    def __init__(self, path, kind):
+    def __init__(self, path, kind, namespace=""):
+        self.namespace = namespace
         self.path, self.kind = path, kind
         self.index = codex_index() if kind == "codex" else None
         self.offset = 0
@@ -73,8 +74,8 @@ class SessionTitle:
                             changed = True
                             break
         if changed:
-            info = scan(self.path, self.kind, attach=True)
-            names = thread_names() if self.index else {}
+            info = scan(self.path, self.kind, attach=True, namespace=self.namespace)
+            names = thread_names(self.namespace) if self.index else {}
             self.name = short_title(names.get(info["id"], info["title"]))
             self.index_stamp = stamp
             self.offset = size

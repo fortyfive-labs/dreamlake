@@ -133,7 +133,8 @@ def main(argv=None):
             with store.lock:
                 if not store.take():
                     parser.error("this session already has a follower")
-                recorder = Follower(program, session, sink, workflow=workflow, store=store, pictures=pictures,
+                recorder = Follower(program, session, sink, workflow=workflow, store=store,
+                                    namespace=args.namespace, pictures=pictures,
                                     raw=False, calls=args.calls, **options)
                 recorder.step()
                 print(json.dumps({"url": sink.url}) if args.json else sink.url, flush=True)

@@ -84,17 +84,48 @@ def _tokens(text: str) -> str:
 class Redactor:
     """`people` and `agents` grow while a transcript is read, `hide` are more words that must not appear."""
 
-    def __init__(self, hide: Iterable[str] = (), *, local: bool = True) -> None:
+    def __init__(self, hide: Iterable[str] = (), *, local: bool = True, namespace: str = "") -> None:
         self.people: set[str] = set()
         self.agents: dict[str, str] = {}
         words = set(hide)
         self.account = getpass.getuser() if local else ""
+        self._login = self._mention = self._target_url = None
         if local:
             words.add(socket.gethostname())
-            if self.account.casefold() not in _COMMON_ACCOUNTS:
+            login = rf"(?ia:\b{re.escape(self.account)}\b)"
+            namespace = namespace.removeprefix("@")
+            if namespace and re.search(login, namespace):
+                # Only the local login filter gets an exception. Match the exact
+                # target after credentials, paths, people and explicit hides.
+                target = re.escape(namespace)
+                self._login = re.compile(login)
+                mention = rf"@{target}(?=/)" if namespace.casefold() == self.account.casefold() else (
+                    rf"@?{target}(?![\w@+\\-]|\.\w|:[\w/])"
+                )
+                self._mention = re.compile(rf"(?<![\w.@+~/\\-])({mention})|{login}")
+                self._target_url = re.compile(
+                    rf"(?i:https?://(?:(?:www\.|app\.)?dreamlake\.ai/|api\.dreamlake\.ai/namespaces/))"
+                    rf"@?{target}(?=/|$)"
+                )
+            elif self.account.casefold() not in _COMMON_ACCOUNTS:
                 words.add(self.account)
         names = "|".join(map(re.escape, sorted(words, key=len, reverse=True)))
         self._hide = re.compile(rf"(?ia)\b(?:{names})\b") if words else None
+
+    def _hide_names(self, text: str, *, url: bool = False) -> str:
+        if self._hide:
+            text = self._hide.sub("[name]", text)
+        if not self._login:
+            return text
+        if url:
+            # Only the namespace segment of a DreamLake link is public.
+            match = self._target_url.match(text)
+            start = match.end() if match else 0
+            return text[:start] + self._login.sub("[name]", text[start:])
+        # Even short credentials must not qualify as public mentions.
+        text = re.sub(r"(?ia)\b(?:bearer|basic)[ \t]+\S+",
+                      lambda m: self._login.sub("[name]", m[0]), text)
+        return self._mention.sub(lambda m: m[1] or "[name]", text)
 
     def _account(self, text: str) -> str:
         # A common login also names variables, directories and ordinary objects.
@@ -252,9 +283,8 @@ class Redactor:
         text = _PATH.sub(path, text)
         if not key:
             text = _tokens(text)
-        if self._hide:
-            text = self._hide.sub("[name]", text)
-        text = re.sub(r"\x00(\d+)\x00", lambda m: self._hide.sub("[name]", kept[int(m[1])]) if self._hide else kept[int(m[1])], text)
+        text = self._hide_names(text)
+        text = re.sub(r"\x00(\d+)\x00", lambda m: self._hide_names(kept[int(m[1])], url=True), text)
         if verbatim:
             return text
         return re.sub(r"\n{3,}", "\n\n", text).strip()

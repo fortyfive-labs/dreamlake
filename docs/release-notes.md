@@ -18,6 +18,8 @@ a recording was deleted and made again, gives `null` as the time of the last
 event before the first one, and leaves out the text of tool calls that it does
 not show.
 
+A foreground subagent now shows Done when its result comes back ([#280](https://github.com/fortyfive-labs/dreamlake/pull/280)).
+
 ## 0.82.1 — Name the Project of a running session
 
 The [background reporter](workflow.md#attach-in-the-background-provisional)
