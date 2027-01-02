@@ -258,6 +258,11 @@ python -I -m dreamlake.workflow.swarm.attach detach --run RUN_ID
 python -I -m dreamlake.workflow.swarm.attach disallow acme
 ```
 
+Since 0.82.1, `attach --under project:acme/grasp-bowl` checks the Project and adds
+`under` and `say` to the answer. An agent can show `say` to the person: it names
+the Project and links to the canvas. `path_not_found` means that the Project does
+not exist or that you cannot open it. The path is not stored on the run.
+
 Use the exact ID from `find` or the path to the root transcript. **Find prints
 a title from your session.** It uses the Claude custom title, then the AI title,
 or the Codex thread name. Without a name it prints the first words of the first
