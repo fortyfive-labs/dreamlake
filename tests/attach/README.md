@@ -31,3 +31,41 @@ hours ago. Wait for `idle`, then sample the worker PIDs for 60 seconds, first
 with one and then ten at once. Sum CPU runtime deltas from `/proc/PID/schedstat`
 and RSS and PSS from `/proc/PID/smaps_rollup`. This measures quiet time between
 the five-minute login checks. Disallow the test namespace when done.
+
+## Consent and fields on the wire
+
+The two prompts are pinned in `test_exact_consent`. The table covers Claude
+Code and Codex. Each row follows a sentence in the prompt.
+
+| What the person agrees to | What the reporter sends |
+| --- | --- |
+| Show this session in a namespace | Account lookup uses the saved credential. After permission, the namespace and workflow go in the URL. The open body contains only the derived `session` ID. |
+| People with workflow access can read it | The existing workflow controls access. The reporter creates no share or reader grant. |
+| Requests, agent names, steps, messages and subagent results | Redacted requests, agent labels, task summaries, step labels, progress, timings, counts, agent messages and subagent reports including errors. Claude can supply task outlines and message summaries. Codex can supply agent commentary and placeholders for encrypted messages. |
+| Default | No main answer or tool arguments, inputs, outputs or error text from tools. A step may say that an agent ran tests. |
+| With `--calls` | Also the redacted main answer, its summary, and tool calls including arguments, input, result, exit code and failure or denial reason. |
+
+**Title exception.** The prompt does not explicitly mention a session title.
+After the write check, attach sends the redacted title from local `find`
+(up to 80 characters) and follows renames. The first request can supply it.
+
+The fixed lists in `test_attach.py` check actual HTTP bodies from both readers
+in both modes, including updates and reattachment. The event envelope is
+`ref` and `events`. Events use `op`, `at` and, where needed, a derived `id`.
+
+| Event or node | Allowed fields |
+| --- | --- |
+| Session, heartbeat, removal | Session `title` and `status`, beat `ids`, removal `id` |
+| Message | `from`, `to`, `text` |
+| Edge `set` | `from`, `to`, `rel`, `at` |
+| Request `set` | `kind`, `title`, `text`, `start`, `end` |
+| Agent `set` | `kind`, `title`, `status`, `action`, `error`, `reason`, `intent`, `prompt`, `start`, `end`, `plan`, `dash` |
+| Agent details | Action text and time, prompt summary, detail and ownWords, plan text, status and times, table counts and durations, course HTML |
+| Tool `set`, calls only | `kind`, `title`, `tool`, `name`, `of`, `agent`, `status`, `start`, `end`, `args` (named scalar values), `input`, `output`, `exit`, `reason` |
+| Answer `set`, calls only | `kind`, `title`, `final`, `view`, `text`, `summary` |
+
+Neither mode sends picture blobs or references, raw transcript paths, author
+or model metadata, working directories, branch, repository or commit metadata,
+or extracted links. Redacted text can still mention a name, file, relative
+path, branch, repository or URL. The redactor is not a guarantee of anonymity.
+Use only made-up examples here.

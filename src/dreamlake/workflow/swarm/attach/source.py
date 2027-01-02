@@ -9,20 +9,24 @@ from ..claude import ClaudeReader
 from ..codex import CodexReader
 from ..reader import digest
 from ..recover import find
-from ..recover.index import files, public_id
+from ..recover.index import files, public_id, scan
 from ..redact import Redactor
-from . import Problem
+from . import Problem, idle
 
 MAX_SIZE = 512 * 1024 * 1024
 
 
+def codex_index():
+    folder = Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex")
+    return folder / "session_index.jsonl"
+
+
 def thread_names():
     # Renames are appended independently of the Codex rollout and its mtime.
-    folder = Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex")
     names = {}
     clean = Redactor()
     try:
-        with (folder / "session_index.jsonl").open("rb") as stream:
+        with codex_index().open("rb") as stream:
             for raw in stream:
                 try:
                     row = json.loads(raw)
@@ -36,6 +40,53 @@ def thread_names():
     return names
 
 
+def short_title(text):
+    return " ".join(text.split())[:80]
+
+
+class SessionTitle:
+    """Use find's single-file scanner after open. Don't scan all sessions on attach."""
+
+    def __init__(self, path, kind):
+        self.path, self.kind = path, kind
+        self.index = codex_index() if kind == "codex" else None
+        self.offset = 0
+        self.name = self.index_stamp = None
+
+    def current(self):
+        size = self.path.stat().st_size
+        stamp = idle.stamp(self.index) if self.index else None
+        changed = self.name is None or stamp != self.index_stamp or size < self.offset
+        if not changed and size != self.offset:
+            if not self.name:
+                changed = True
+            elif not self.index:
+                # Claude appends renames to the transcript. Leave partial rows
+                # for the next poll and rescan only on a title change.
+                with self.path.open("rb") as stream:
+                    stream.seek(self.offset)
+                    for row in stream:
+                        if not row.endswith(b"\n"):
+                            break
+                        self.offset += len(row)
+                        if b'"customTitle"' in row or b'"aiTitle"' in row:
+                            changed = True
+                            break
+        if changed:
+            info = scan(self.path, self.kind, attach=True)
+            names = thread_names() if self.index else {}
+            self.name = short_title(names.get(info["id"], info["title"]))
+            self.index_stamp = stamp
+            self.offset = size
+            # A title may be half written during the initial scan.
+            if size and not self.index:
+                with self.path.open("rb") as stream:
+                    stream.seek(size - 1)
+                    if stream.read(1) != b"\n":
+                        self.offset = 0
+        return self.name
+
+
 def sessions(root, words=(), since=None, provider=None, limit=50, *, titles=False):
     names = thread_names() if titles and provider != "claude" else None
     rows = find(root, words, since, provider, attach=True, thread_names=names)
@@ -43,7 +94,7 @@ def sessions(root, words=(), since=None, provider=None, limit=50, *, titles=Fals
         # Only explicit local find may print a redacted excerpt, never an error.
         title = f"{row['kind'].capitalize()} session · {row['date']}"
         if titles:
-            title = " ".join(row["title"].split())[:80]
+            title = short_title(row["title"])
         yield dict(id=row["id"], provider=row["kind"], agents=row["agents"],
                    title=title,
                    startedAt=row["startedAt"])

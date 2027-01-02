@@ -29,7 +29,6 @@
       "kind": "request",
       "title": "Count the blocks",
       "text": "Count the blocks",
-      "who": "User",
       "start": 1775044800000,
       "end": 1775044800000
     }
@@ -143,5 +142,10 @@
         "at": 1775044804000
       }
     }
+  },
+  {
+    "op": "session",
+    "at": 1775304000000,
+    "title": "Count the blocks"
   }
 ]

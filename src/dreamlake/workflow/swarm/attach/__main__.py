@@ -96,6 +96,8 @@ def launch(root, run, path):
     write(intent, dict(path=str(path), inode=path.stat().st_ino, run=run))
     env = {k: os.environ[k] for k in ("HOME", "DREAMLAKE_CONFIG_DIR", "DREAMLAKE_REMOTE",
            "DREAMLAKE_WEB", "DREAMLAKE_API_KEY", "SSL_CERT_FILE", "SSL_CERT_DIR") if k in os.environ}
+    if os.environ.get("CODEX_HOME"):
+        env["CODEX_HOME"] = os.path.abspath(os.environ["CODEX_HOME"])
     if env.get("DREAMLAKE_CONFIG_DIR"):
         env["DREAMLAKE_CONFIG_DIR"] = os.path.abspath(env["DREAMLAKE_CONFIG_DIR"])
     env.update(XDG_STATE_HOME=str(root.parent.parent), OPENBLAS_NUM_THREADS="1", OMP_NUM_THREADS="1")

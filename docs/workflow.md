@@ -273,8 +273,16 @@ Permission covers the signed-in account, server and namespace on this computer.
 People with access to the workflow can read the recording. Only use `allow --yes`
 after the person has explicitly agreed in this conversation. To share the main agent’s
 answers and tool inputs and outputs, ask separately and add `--calls` to **both** `allow` and
-`attach`. This uses a separate run. The same local redaction and picture
-approval rules as `recover follow` apply.
+`attach`. This uses a separate run.
+
+After permission and a successful write check, the reporter sends the same
+redacted title that `find` prints. **The consent prompt does not explicitly
+mention this title.** It also sends your requests, agent names, steps, times,
+messages between agents and subagent results, including failure reports.
+It omits author and model metadata, pictures (even ones approved for recovery),
+commit details and links extracted from the recording. The redactor hides
+known secrets. File names, relative paths, branches and repository names can
+still appear in shared text, including tool arguments and output with `--calls`.
 
 The command returns JSON with the run ID and canvas URL. Use `--workflow`
 to choose the workflow name. The reporter sends history while the status is

@@ -29,7 +29,6 @@
       "kind": "request",
       "title": "Measure the cube",
       "text": "Measure the cube",
-      "who": "Started by a script",
       "start": 1775131202000,
       "end": 1775131202000
     }
@@ -44,5 +43,10 @@
       "rel": "input",
       "at": 1775131202000
     }
+  },
+  {
+    "op": "session",
+    "at": 1775304000000,
+    "title": "Measure the cube"
   }
 ]

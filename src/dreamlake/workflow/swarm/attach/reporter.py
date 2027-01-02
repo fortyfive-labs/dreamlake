@@ -19,7 +19,8 @@ from dreamlake.auth.server import OtherServerLogin, server_id
 from ...transport import WorkflowError
 from ..follow import QUIET, Follower, LiveSink, Store, live_id
 from . import Problem, consent, idle
-from .source import identify
+from .sharing import shared
+from .source import SessionTitle, identify
 from .state import allowed, grant, home, key, load, lock, private, record, save, write
 
 IDLE = 600
@@ -83,8 +84,7 @@ class Destination(LiveSink):
             body = kwargs["json"]
             body["ref"] = key(self.batch_id, body["events"])[:24]
         if path == "/blobs":
-            # Only the upload thread waits. Keep retrying a temporary outage.
-            kwargs["retry"] = True
+            raise Problem("unavailable")  # attach has no picture consent
         return super()._post(path, **kwargs)
 
     def start(self, run, resume, *, waking=False):
@@ -112,7 +112,9 @@ class Destination(LiveSink):
             authorize(reply, self.namespace)
         if not reply.is_success:
             raise WorkflowError("Snapshot unavailable")
-        return reply.json()
+        snapshot = reply.json()
+        self.remote_title = snapshot.get("title")
+        return snapshot
 
 
 class Reporter(Follower):
@@ -120,15 +122,20 @@ class Reporter(Follower):
         self.lease = lease
         self.root, self.run = root, run
         super().__init__(*args, **kwargs)
+        self.label = SessionTitle(self.session, self.reader.kind)
+        self.facts = list(shared(self.facts, run["calls"]))
         self.pending = self.store.folder / "pending.json"
         self.cursor = self.store.folder / "ack.json"
+
+    def read(self):
+        return list(shared(super().read(), self.run["calls"]))
 
     def _deliver(self, batches):
         # The recover cursor already includes this read. Preserve its intermediate
         # events too, even if the next login sees a partially updated snapshot.
         batches = list(batches)
         if batches:
-            packet = {"id": secrets.token_hex(16), "batches": batches}
+            packet = {"id": secrets.token_hex(16), "batches": batches, "policy": 1}
             write(self.pending, packet)
             self.deliver_pending(packet)
 
@@ -155,7 +162,13 @@ class Reporter(Follower):
         if self.sink.failure:
             raise self.sink.failure
         if self.pending.exists():
-            self.deliver_pending(load(self.pending))
+            packet = load(self.pending)
+            if packet.get("policy") == 1:
+                self.deliver_pending(packet)
+            else:
+                # Older preview batches could include pictures or inferred links.
+                # Reconcile from filtered facts and the actual server snapshot.
+                self.pending.unlink()
         if not self.connected and self.facts:
             # Reconcile the acknowledged prefix before reading later turns.
             self.connect()
@@ -163,6 +176,12 @@ class Reporter(Follower):
         # Sample before reading so an append during the last read also wakes us.
         watched = self.watch_files() if self.age() >= IDLE else None
         count = super().step()
+        # Open checks write access without the title. A session event also
+        # corrects previously opened runs and follows local renames.
+        title = self.label.current()
+        if title and title != self.sink.remote_title:
+            self.send([{"op": "session", "at": int(time.time() * 1000), "title": title}])
+            self.sink.remote_title = title
         if self.sink.failure:
             raise self.sink.failure
         files = self.reader.files()
@@ -176,11 +195,11 @@ class Reporter(Follower):
         return count
 
     def watch_files(self):
-        paths = [*self.reader.files(), self.pictures.allowed]
+        paths = self.reader.files()
         if self.reader.kind == "claude":
             paths.append(self.reader.folder)
         else:
-            paths.append(self.session.parent)
+            paths.extend([self.session.parent, self.label.index])
         return {str(path): idle.stamp(path) for path in paths}
 
     def pause(self, watched, deadline):
@@ -257,7 +276,6 @@ def serve(root, generation, inherited=None):
             store = Store(folder, program.version)
             with store.lock:
                 recorder = Reporter(root, run, lease, program, path, sink, store=store, workflow=run["workflow"],
-                                    pictures=root.parent / program.kind / "pictures.txt",
                                     raw=False, calls=run["calls"])
                 recorder.follow(idle_exit=END, complete=True)
             sink.close()

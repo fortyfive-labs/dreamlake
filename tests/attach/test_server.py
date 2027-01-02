@@ -47,6 +47,7 @@ def test_live_server(tmp_path):
                         assert time.monotonic() < deadline
                     first = client.get(f"{target}/{rid}").raise_for_status().json()
                     assert "main" in first["nodes"]
+                    assert first["title"] == ("Count the blocks" if kind == "claude" else "Measure the cube")
                     assert ("piece-marker" in str(first)) == bool(flags)
                     command("detach", "--run", rid)
                     assert command(*args, *flags)["runId"] == rid

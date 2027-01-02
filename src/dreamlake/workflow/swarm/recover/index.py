@@ -9,7 +9,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 
-from ..claude import _text
+from ..claude import _request_text, _text
 from ..reader import digest, millis, request_text
 from ..redact import Redactor, line
 from .pictures import paths
@@ -40,6 +40,25 @@ def title(row):
     if item.get("type") == "UserMessage":
         return _text(item.get("content"))
     return ""
+
+
+def _opening_request(row, kind):
+    """A shared title must not come from tool replies or injected context."""
+    if kind == "codex":
+        return title(row)
+    if row.get("type") == "user":
+        content = (row.get("message") or {}).get("content")
+        if (row.get("isSidechain") or row.get("sourceToolAssistantUUID") or row.get("toolUseResult")
+                or row.get("rowSource") == "harness" or row.get("isMeta") or row.get("isCompactSummary")
+                or (row.get("origin") or {}).get("kind") not in (None, "human", "sdk")
+                or isinstance(content, list) and any(isinstance(b, dict) and b.get("type") == "tool_result" for b in content)):
+            return ""
+        text = _text(content)
+    elif row.get("type") == "attachment":
+        text = title(row)
+    else:
+        return ""
+    return "" if "<task-notification>" in text else _request_text(text)
 
 
 def scan(file, kind, collect=None, *, child=False, attach=False):
@@ -103,7 +122,7 @@ def scan(file, kind, collect=None, *, child=False, attach=False):
                         heading = clean(row["aiTitle"]).strip()
                 elif not attach and name and not child:
                     heading = line(clean(name), 100)
-                text = "" if child else request_text(title(row) or "")
+                text = "" if child else request_text((_opening_request(row, kind) if attach else title(row)) or "")
                 if text:
                     topics.update(_TOPICS.findall(text[:4000].lower()))
                     if not prompt:
@@ -131,7 +150,7 @@ def files():
 
 
 def inventory(state, only=None, *, attach=False):
-    cache = state / ("index-attach-v2.json" if attach else "index-v11.json") if state else None
+    cache = state / ("index-attach-v3.json" if attach else "index-v11.json") if state else None
     old, new = {}, {}
     if cache and cache.exists():
         try:

@@ -1,5 +1,6 @@
 """Black-box contract, subprocess lifetime and offline reader parity."""
 import errno
+import hashlib
 import json
 import os
 import shutil
@@ -20,8 +21,9 @@ import pytest
 
 from dreamlake.workflow.swarm.attach import Problem, state
 from dreamlake.workflow.swarm.attach import __main__ as cli
+from dreamlake.workflow.swarm.attach.reporter import Reporter
 from dreamlake.workflow.swarm.attach.source import identify, resolve
-from dreamlake.workflow.swarm.follow import Follower, live_id
+from dreamlake.workflow.swarm.follow import Store, live_id
 from dreamlake.workflow.transport import MemorySink
 
 pytestmark = pytest.mark.skipif(os.name != "posix", reason="requires flock")
@@ -34,19 +36,27 @@ def fixture(provider):
     return next((HERE / provider).glob("*.jsonl"))
 
 
-def replay(path, calls):
+def replay(path, calls, folder):
+    program, _ = identify(path)
+    source = folder / path.name
+    shutil.copyfile(path, source)
+    os.utime(source, (1775304000, 1775304000))
     sink = MemorySink()
-    with patch("time.time", return_value=1775304000), patch("time.localtime", time.gmtime):
-        Follower(identify(path)[0], path, sink, store=None, workflow="sample", raw=False, calls=calls).step()
+    sink.failure = sink.remote_title = None
+    store = Store(folder, program.version)
+    run = {"runId": live_id(program, source, calls=calls), "calls": calls}
+    with (store.lock, patch("time.time", return_value=1775304000), patch("time.localtime", time.gmtime),
+          patch.dict(os.environ, CODEX_HOME=str(folder))):
+        Reporter(folder, run, None, program, source, sink, store=store, workflow="sample", raw=False, calls=calls).step()
     return sink.log
 
 
 @pytest.mark.parametrize("provider", ["claude", "codex"])
 @pytest.mark.parametrize("calls", [False, True])
-def test_reader_events(provider, calls):
+def test_reader_events(provider, calls, tmp_path):
     path = fixture(provider)
     expected = path.with_name("calls.json" if calls else "events.json")
-    events = replay(path, calls)
+    events = replay(path, calls, tmp_path)
     assert events == json.loads(expected.read_text())
     assert ("piece-marker" in str(events)) == calls
 
@@ -65,7 +75,9 @@ class Endpoint(BaseHTTPRequestHandler):
                 "nodes": {}, "edges": {}, "messages": [], "status": "running"}))
 
     def do_POST(self):
-        data = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        body = self.rfile.read(int(self.headers["Content-Length"]))
+        self.server.posts.append((self.path, body))
+        data = json.loads(body)
         self.server.requests.append(self.path)
         if self.path.endswith("/events"):
             self.server.attempts.append(data["ref"])
@@ -108,6 +120,7 @@ def endpoint():
     server.request_queue_size = 64
     server.socket.listen(64)
     server.requests, server.events, server.opens = [], [], []
+    server.posts = []
     server.snapshots, server.accepted = {}, set()
     server.attempts, server.failures = [], []
     server.code = server.snapshot_code = 200
@@ -567,3 +580,185 @@ def test_expired_login_resumes_once(client, endpoint, lost):
                 if e.get("set", {}).get("kind") == "request"]
     assert requests == ["Count the blocks", *(f"Check number {i}" for i in range(1, total + 2))]
     assert not list(client.root.rglob("pending.json"))
+
+
+@pytest.mark.parametrize("calls", [False, True])
+def test_exact_consent(client, calls):
+    flags = ["--calls"] if calls else []
+    last = ("The answers of the main agent and tool inputs and outputs are sent too, after secrets are hidden."
+            if calls else "The answers of the main agent and tool inputs and outputs are not sent.")
+    expected = ("Show this session in the namespace sample? People with access to the workflow can read it. "
+                "DreamLake gets your requests, the names of the agents, their steps, the messages between agents "
+                "and the results of subagents, after secrets are hidden on this computer. " + last)
+    for args in (("allow", *flags, "--", "sample"), (*ATTACH, *flags)):
+        assert client(*args, error="consent_required")["text"] == expected
+
+
+# This list deliberately does not import any schema from the implementation.
+EVENT_KEYS = {
+    "node": {"op", "id", "at", "set"}, "edge": {"op", "id", "at", "set"},
+    "message": {"op", "id", "at", "from", "to", "text"}, "beat": {"op", "ids", "at"},
+    "session": {"op", "at", "title", "status"}, "remove": {"op", "id", "at"},
+}
+NODE_KEYS = {
+    "request": {"kind", "title", "text", "start", "end"},
+    "agent": {"kind", "title", "status", "action", "error", "reason", "intent", "prompt",
+              "start", "end", "plan", "dash"},
+    "tool": {"kind", "title", "status", "start", "end", "tool", "of", "agent", "args",
+             "input", "name", "output", "exit", "reason"},
+    "output": {"kind", "title", "final", "view", "text", "summary"},
+}
+
+
+def check_fields(posts, calls):
+    kinds = {}
+    for path, body in posts:
+        data = json.loads(body)
+        if path.endswith("/live"):
+            assert set(data) == {"session"}
+            continue
+        assert path.endswith("/events") and set(data) == {"ref", "events"}
+        for event in data["events"]:
+            op = event["op"]
+            assert event.keys() <= EVENT_KEYS[op]
+            if op == "edge":
+                assert event["set"].keys() <= {"from", "to", "rel", "at"}
+            if op != "node":
+                continue
+            node = event["set"]
+            if "kind" in node:
+                kinds[event["id"]] = node["kind"]
+            kind = kinds[event["id"]]
+            assert calls or kind in ("agent", "request")
+            assert node.keys() <= NODE_KEYS[kind]
+            assert (node.get("action") or {}).keys() <= {"text", "at"}
+            assert (node.get("prompt") or {}).keys() <= {"summary", "detail", "ownWords"}
+            for step in node.get("plan") or []:
+                assert step.keys() <= {"text", "status", "start", "end"}
+            for value in (node.get("args") or {}).values():
+                assert isinstance(value, (str, int, float, type(None)))
+            if node.get("dash"):
+                assert set(node["dash"]) == {"charts"}
+                for chart in node["dash"]["charts"]:
+                    if chart["ctype"] == "table":
+                        assert set(chart) == {"ctype", "rows"}
+                        assert chart["rows"].keys() <= {"Tasks", "Finished work", "Works since", "Tool calls",
+                                                         "Messages", "Calls left out"}
+                    else:
+                        assert chart["ctype"] == "html" and chart["title"] == "Course"
+                        assert set(chart) == {"ctype", "title", "html"}
+    assert set(kinds.values()) == (set(NODE_KEYS) if calls else {"request", "agent"})
+
+
+def add_rows(path, *rows):
+    with path.open("a") as stream:
+        for row in rows:
+            stream.write(json.dumps({"timestamp": "2026-04-02T12:00:08Z", **row}) + "\n")
+
+
+def add_private_metadata(client, provider):
+    # Deliberately different markers for metadata, agent messages and tool I/O.
+    from PIL import Image
+
+    image = Path(client.env["HOME"]) / "approved-example.png"
+    Image.new("RGB", (2, 2), "blue").save(image)
+    approved = client.root.parent / provider / "pictures.txt"
+    approved.parent.mkdir(parents=True)
+    approved.write_text(hashlib.sha256(image.read_bytes()).hexdigest() + "\n")
+    if provider == "claude":
+        path = client.path
+        path.write_text(path.read_text().replace('"kind":"human"', '"kind":"human","name":"local-author"'))
+        helper = "a1234567890abcdef"
+        folder = path.with_suffix("") / "subagents"
+        folder.mkdir(parents=True)
+        (folder / f"agent-{helper}.meta.json").write_text(json.dumps({
+            "description": "Checker", "toolUseId": "delegate", "model": "local-model"}))
+        add_rows(path, {"type": "assistant", "message": {"content": [
+            {"type": "tool_use", "id": "delegate", "name": "Agent",
+             "input": {"description": "Checker", "prompt": "Check the count"}},
+            {"type": "tool_use", "id": "pic", "name": "Read", "input": {"file_path": str(image)}},
+            {"type": "tool_use", "id": "file", "name": "Read", "input": {"file_path": "/work/tool-file.py"}},
+        ]}}, {"type": "pr-link", "prUrl": "https://github.com/toys/local-repo/pull/9"},
+            {"type": "user", "timestamp": "2026-04-02T12:00:09Z", "message": {"content": f"<task-notification><task-id>{helper}</task-id>"
+             "<status>failed</status><result>Helper failed</result></task-notification>"}},
+            {"type": "ai-title", "aiTitle": "Superseded label"},
+            {"type": "custom-title", "customTitle": "Block check password=piece-marker " + "a" * 90})
+        return path
+    path = client.codex
+    index = path.parents[1] / "session_index.jsonl"
+    add_rows(index, {"id": "codex-example", "thread_name": "Cube check password=piece-marker " + "b" * 90})
+    add_rows(path, {"type": "event_msg", "payload": {"type": "item_completed", "item": {
+        "id": "change", "type": "FileChange", "changes": {"/work/tool-file.py": "new"}}}})
+    add_rows(path, {"type": "event_msg", "payload": {"type": "item_completed", "item": {
+        "id": "pic", "type": "ImageView", "path": str(image)}}})
+    add_rows(path.with_name("rollout-helper.jsonl"),
+             {"type": "session_meta", "payload": {"id": "helper", "cwd": "/local-directory",
+              "git": {"branch": "local-branch", "repository_url": "local-repo"},
+              "source": {"subagent": {"thread_spawn": {"agent_path": "/root/checker",
+                                                        "parent_thread_id": "codex-example"}}}}},
+             {"type": "turn_context", "payload": {"model": "local-model"}},
+             {"type": "event_msg", "payload": {"type": "task_started"}},
+             {"type": "event_msg", "payload": {"type": "turn_aborted", "last_agent_message": "Helper failed"}})
+    return path
+
+
+@pytest.mark.parametrize("provider", ["claude", "codex"])
+@pytest.mark.parametrize("calls", [False, True])
+def test_sent_fields_and_title(client, endpoint, provider, calls):
+    path = add_private_metadata(client, provider)
+    flags = ["--calls"] if calls else []
+    title = client("find", "--provider=" + provider, "--")["sessions"][0]["title"]
+    assert title.startswith(("Block check", "Cube check")) and len(title) == 80
+    args = (*ATTACH[:4], str(path), *flags)
+    client(*args, error="consent_required")
+    assert not endpoint.posts
+    client.allow(*flags)
+    rid = client(*args)["runId"]
+    client.wait(rid, "live")
+    snapshot = next(iter(endpoint.snapshots.values()))
+    assert snapshot["title"] == title
+    assert "Helper failed" in str(snapshot["messages"])
+    assert any(node.get("error") == "Helper failed" for node in snapshot["nodes"].values())
+    if provider == "claude":
+        add_rows(path, {"type": "custom-title", "customTitle": "Renamed"})
+    else:
+        add_rows(path.parents[1] / "session_index.jsonl", {"id": "codex-example", "thread_name": "Renamed"})
+    wait_for(lambda: snapshot["title"] == "Renamed")
+    client("detach", "--run", rid)
+    snapshot["title"] = "Workflow fallback"
+    # A pending batch from a previous preview predates the consent filter.
+    run = state.record(client.root, rid)
+    cache = client.root / state.key(run["owner"], run["workflow"], rid)
+    stale = {"op": "node", "at": 1775304000000, "id": "main", "set": {"intent": "local-repo"}}
+    state.write(cache / "pending.json", {"id": "old", "batches": [[stale]]})
+    assert client(*args)["runId"] == rid
+    client.wait(rid, "live")
+    assert snapshot["title"] == "Renamed"
+    client("detach", "--run", rid)
+    check_fields(endpoint.posts, calls)
+    sent = str(endpoint.posts)
+    assert all(marker not in sent for marker in ("local-author", "local-model", "local-branch",
+               "local-repo", "local-directory", "Superseded label", str(path)))
+    assert ("piece-marker" in sent) == calls
+    assert ("tool-file.py" in sent) == calls
+    assert ("approved-example.png" in sent) == calls
+    assert (("Six blocks." if provider == "claude" else "Three units.") in sent) == calls
+
+
+def test_title_excludes_tool_replies_and_injected_text(client, endpoint):
+    original = client.path.read_text()
+    client.path.write_text("")
+    add_rows(client.path,
+             {"type": "user", "rowSource": "harness", "message": {"content": "Injected context"}},
+             {"type": "user", "message": {"content": [
+                 {"type": "tool_result", "tool_use_id": "unknown", "content": "piece-marker"},
+                 {"type": "text", "text": "Mixed reply"}]}},
+             {"type": "user", "message": {"content": "<task-notification>Agent notice</task-notification>"}})
+    with client.path.open("a") as stream:
+        stream.write(original)
+    assert client("find", "--provider=claude", "--")["sessions"][0]["title"] == "Count the blocks"
+    client.allow()
+    rid = client(*ATTACH)["runId"]
+    client.wait(rid, "live")
+    assert next(iter(endpoint.snapshots.values()))["title"] == "Count the blocks"
+    assert not any(word in str(endpoint.posts) for word in ("Injected context", "Mixed reply", "Agent notice", "piece-marker"))
