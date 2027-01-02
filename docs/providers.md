@@ -68,6 +68,69 @@ Two connections can point to the same `default` queue. Membership counts
 include offline registrations. Check worker freshness and free capacity for
 each job's requirements. A missing `providerRef` leaves the provider unconfirmed.
 
+## Check waiting jobs and free resources
+
+Install `uv add "dreamlake>=0.85.2"` and sign in with `dl login`. Run
+`python capacity.py team production` with your namespace and connection.
+Add a queue name as the last argument to inspect a different queue.
+
+```python
+# capacity.py
+from argparse import ArgumentParser
+
+from dreamlake import DreamLakeClient
+
+parser = ArgumentParser()
+parser.add_argument("namespace")
+parser.add_argument("connection")
+parser.add_argument("queue", nargs="?", default="default")
+args = parser.parse_args()
+queues = DreamLakeClient().queues
+stats = queues.stats(args.namespace, args.connection, args.queue)[0]["stats"]
+print("Waiting across all submitters:", stats["pending_invocations"])
+
+for worker in queues.workers(args.namespace, args.connection)[0]["workers"]:
+    sandbox = worker.get("sandbox") or {}
+    if not (worker["state"] == "active" and worker.get("compute_node")
+            and worker.get("claimJobs") and sandbox.get("queue") == args.queue):
+        continue
+    free = sandbox.get("free") or {}
+    if not all(k in free for k in ("cpu_milli", "memory_mb", "gpu_count")):
+        print(worker["id"], "capacity unknown")
+        continue
+    cpu, ram, gpu = free["cpu_milli"] / 1000, free["memory_mb"], free["gpu_count"]
+    print(worker["id"], cpu, "CPUs,", ram, "MB RAM,", gpu, "GPUs free")
+    if cpu >= 1 and ram >= 4096 and gpu >= 1:
+        print("  Candidate for 1 CPU, 4096 MB RAM and 1 GPU")
+```
+
+The server counts waiting jobs across the queue, independent of your jobs
+page and visibility filter. Two connections can point to the same queue.
+Compare each worker separately. Capacity can change before scheduling, and
+the runtime, GPU type and queue rules can narrow the candidates.
+
+## Request a GPU
+
+Install `uv add dreamlake-lakeshore` and configure your target connection.
+Save this function in your project. Running `python gpu_task.py` submits a
+real job to the selected connection and requires a GPU runtime with PyTorch.
+
+```python
+# gpu_task.py
+import dreamlake.lakeshore as dls
+
+
+@dls.udf(queue="default", config=dls.RunConfig(resources={"gpu": 1}))
+def device_name():
+    import torch
+
+    return torch.cuda.get_device_name(0)
+
+
+if __name__ == "__main__":
+    print(device_name.remote())
+```
+
 ## Register and associate
 
 Replace the namespace, cluster, partition and paths with your values. Credential references name Vault entries; do not include credential contents in declarations.

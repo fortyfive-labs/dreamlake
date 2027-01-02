@@ -37,6 +37,10 @@ class Queues:
         """Fetch live queue policies and membership counts."""
         return self._read(namespace, connection, "queues")
 
+    def stats(self, namespace: str, connection: str | None = None, queue: str = "default") -> list[dict]:
+        """Get each queue's waiting count across all submitters from the server."""
+        return self._read(namespace, connection, "stats", queue=queue)
+
     def workers(self, namespace: str, connection: str | None = None) -> list[dict]:
         """Fetch worker reports including state, claimJobs and sandbox capacity."""
         return self._read(namespace, connection, "workers")
@@ -51,9 +55,11 @@ class Queues:
             raise ValueError("Expected a positive page limit and non-negative offset")
         return self._read(namespace, connection, "jobs", limit=limit, offset=offset, scope=scope)
 
-    def _read(self, namespace, connection, resource, **params):
+    def _read(self, namespace, connection, resource, *, queue=None, **params):
         base = "/namespaces/" + _segment(namespace) + "/lakeshores"
         endpoint = "invocations" if resource == "jobs" else resource
+        if resource == "stats":
+            endpoint = f"queues/{_segment(queue)}/stats"
         with self._client.http() as http:
             def read(path, **query):
                 return http.get(path, params=query, follow_redirects=False).raise_for_status().json()
@@ -64,6 +70,11 @@ class Queues:
                     prefix = _segment(slug if connection is None else connection)
                     ns = _segment(mount["lakeshoreNs"])
                     data = read(f"{base}/{prefix}/proxy/v1/namespaces/{ns}/{endpoint}", **params)
+                    if resource == "stats":
+                        pending = data.get("pending_invocations") if isinstance(data, dict) else None
+                        if type(pending) is not int or pending < 0:
+                            raise ValueError("Invalid Lakeshore stats response")
+                        return {"connection": slug, "stats": data}
                     if resource == "jobs":
                         marker = data.get("scope") if isinstance(data, dict) else None
                         scope = params["scope"]

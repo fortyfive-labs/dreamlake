@@ -623,7 +623,7 @@ wheels = [
 
 [[package]]
 name = "dreamlake"
-version = "0.85.1"
+version = "0.85.2"
 source = { editable = "." }
 dependencies = [
     { name = "blake3" },
