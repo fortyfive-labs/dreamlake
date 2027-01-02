@@ -208,3 +208,69 @@ def test_codex_explicit_interruption_is_distinct_from_a_command_error(tmp_path):
     assert stopped["status"] == "stopped" and stopped["reason"] == "Stopped by user"
     assert stopped["output"] == "First step" and stopped["end"] - stopped["start"] == 1000
     assert failed["status"] == "error"
+
+
+def foreground(tmp_path, result):
+    """Two helpers that the main agent waits for. Their results come back as the results of the calls."""
+    def spawn(key):
+        return {"type": "tool_use", "name": "Agent", "id": key, "input": {"description": key.title(), "prompt": f"Count with {key}"}}
+    rows = [prompt("Count twice"), {"type": "assistant", "message": {"stop_reason": "tool_use", "content": [spawn("pine"), spawn("oak")]}}]
+    rows += [{"type": "attachment"}] * 4 + [result("pine"), result("oak")]
+    folder = tmp_path / "main" / "subagents"
+    folder.mkdir(parents=True)
+    for key in ("pine", "oak"):
+        (folder / f"agent-{key}1.meta.json").write_text(json.dumps({"description": key.title(), "toolUseId": key}))
+        (folder / f"agent-{key}1.jsonl").write_text("".join(json.dumps(r) + "\n" for r in [
+            {"type": "user", "timestamp": "2026-01-01T00:00:02Z", "message": {"content": f"Count with {key}"}},
+            {"type": "assistant", "timestamp": "2026-01-01T00:00:05Z", "message": {"stop_reason": "end_turn", "content": [{"type": "text", "text": "46"}]}}]))
+    return play(transcript(tmp_path, ClaudeReader, rows))
+
+
+def test_foreground_helpers_end_with_the_result_of_their_call(tmp_path):
+    swarm = foreground(tmp_path, lambda key: {"type": "user", "toolUseResult": {
+        "status": "completed", "agentId": f"{key}1", "content": [{"type": "text", "text": f"46 primes, says {key}"}]},
+        "message": {"content": [{"type": "tool_result", "tool_use_id": key, "content": f"[Subagent hand-back] 46 primes, says {key}"}]}})
+    for key in ("pine", "oak"):
+        agent = swarm.agents[f"{key}1"]
+        assert agent["status"] == "done" and agent["error"] is None
+        assert len([m for m in swarm.messages.values() if m["from"] == swarm.key(f"{key}1") and key in m["text"]]) == 1
+    assert "2 agents" not in str(swarm.agents["main"]["action"])
+
+
+def test_failed_foreground_helper(tmp_path):
+    swarm = foreground(tmp_path, lambda key: {"type": "user", "toolUseResult": "Error: no model",
+        "message": {"content": [{"type": "tool_result", "tool_use_id": key, "is_error": True, "content": "No model"}]}})
+    assert [swarm.agents[f"{key}1"]["status"] for key in ("pine", "oak")] == ["error", "error"]
+
+
+def test_background_helper_goes_on_after_its_launch(tmp_path):
+    swarm = foreground(tmp_path, lambda key: {"type": "user", "toolUseResult": {"status": "async_launched", "agentId": f"{key}1"},
+        "message": {"content": [{"type": "tool_result", "tool_use_id": key, "content": "Async agent launched successfully."}]}})
+    assert all(swarm.agents[f"{key}1"]["status"] in ("working", "waiting") for key in ("pine", "oak"))
+
+
+def test_interrupted_foreground_helpers_are_stopped(tmp_path):
+    swarm = foreground(tmp_path, lambda key: {"type": "user", "toolUseResult": "Interrupted",
+        "message": {"content": [{"type": "tool_result", "tool_use_id": key, "is_error": True, "content": "[Request interrupted by user for tool use]"}]}})
+    assert [swarm.agents[f"{key}1"]["status"] for key in ("pine", "oak")] == ["stopped", "stopped"]
+
+
+def test_nested_foreground_helper_reports_to_its_parent(tmp_path):
+    spawn = {"type": "tool_use", "name": "Agent", "id": "pine", "input": {"description": "Pine", "prompt": "Count"}}
+    inner = {**spawn, "id": "oak", "input": {"description": "Oak", "prompt": "Check"}}
+    folder = tmp_path / "main" / "subagents"
+    folder.mkdir(parents=True)
+    for key, parent in (("pine", None), ("oak", "pine1")):
+        (folder / f"agent-{key}1.meta.json").write_text(json.dumps({"description": key.title(), "toolUseId": key, "parentAgentId": parent}))
+
+    def returned(key, second):
+        return {"type": "user", "timestamp": f"2026-01-01T00:00:{second:02d}Z", "toolUseResult": {"status": "completed", "content": [
+            {"type": "text", "text": f"Done by {key}"}]}, "message": {"content": [{"type": "tool_result", "tool_use_id": key, "content": "x"}]}}
+    rows = [{"type": "user", "timestamp": "2026-01-01T00:00:02Z", "message": {"content": "Count"}},
+            {"type": "assistant", "timestamp": "2026-01-01T00:00:03Z", "message": {"stop_reason": "tool_use", "content": [inner]}}, returned("oak", 6)]
+    (folder / "agent-pine1.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows))
+    (folder / "agent-oak1.jsonl").write_text(json.dumps({"type": "user", "timestamp": "2026-01-01T00:00:04Z", "message": {"content": "Check"}}) + "\n")
+    swarm = play(transcript(tmp_path, ClaudeReader, [prompt("Count"), {"type": "assistant", "message": {"stop_reason": "tool_use", "content": [spawn]}},
+                                                     *[{"type": "attachment"}] * 6, {k: v for k, v in returned("pine", 8).items() if k != "timestamp"}]))
+    assert [swarm.agents[id]["status"] for id in ("pine1", "oak1")] == ["done", "done"]
+    assert [m["to"] for m in swarm.messages.values() if m["from"] == swarm.key("oak1")] == [swarm.key("pine1")]
