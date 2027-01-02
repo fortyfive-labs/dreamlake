@@ -1,0 +1,72 @@
+[
+  {
+    "op": "node",
+    "id": "main",
+    "at": 1775044800000,
+    "set": {
+      "kind": "agent",
+      "title": "Main session",
+      "status": "waiting",
+      "intent": "",
+      "dash": {
+        "charts": [
+          {
+            "ctype": "table",
+            "rows": {
+              "Tasks": 0,
+              "Tool calls": 0
+            }
+          }
+        ]
+      }
+    }
+  },
+  {
+    "op": "node",
+    "id": "r-db80adcfffc2",
+    "at": 1775044800000,
+    "set": {
+      "kind": "request",
+      "title": "Count the blocks",
+      "text": "Count the blocks",
+      "who": "User",
+      "start": 1775044800000,
+      "end": 1775044800000
+    }
+  },
+  {
+    "op": "edge",
+    "id": "e-r-db80adcfffc2-main",
+    "at": 1775044800000,
+    "set": {
+      "from": "r-db80adcfffc2",
+      "to": "main",
+      "rel": "input",
+      "at": 1775044800000
+    }
+  },
+  {
+    "op": "node",
+    "id": "main",
+    "at": 1775044804000,
+    "set": {
+      "action": {
+        "text": "Waits for the next message",
+        "at": 1775044804000
+      },
+      "start": 1775044801000,
+      "dash": {
+        "charts": [
+          {
+            "ctype": "table",
+            "rows": {
+              "Tasks": 1,
+              "Works since": "12:00",
+              "Tool calls": 1
+            }
+          }
+        ]
+      }
+    }
+  }
+]

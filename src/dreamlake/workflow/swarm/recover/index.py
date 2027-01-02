@@ -121,7 +121,7 @@ def files():
             yield "codex", file, None
 
 
-def inventory(state, only=None):
+def inventory(state, only=None, *, timestamps=False):
     cache = state / "index-v11.json" if state else None
     old, new = {}, {}
     if cache and cache.exists():
@@ -173,13 +173,14 @@ def inventory(state, only=None):
                         group.append(child)
         start = info["start"]
         date = datetime.fromtimestamp(start / 1000, UTC).isoformat(timespec="seconds")
-        yield file, {'kind': kind, 'id': info["id"], 'date': date, 'length': (max(entries[p]["end"] for p in group) - start) // 1000,
+        yield file, {'kind': kind, 'id': info["id"], 'date': date,
+                         **({"startedAt": start} if timestamps else {}), 'length': (max(entries[p]["end"] for p in group) - start) // 1000,
                          'bytes': sum(entries[p]["stamp"][0] for p in group), 'agents': len(group),
                          'pictures': sum(entries[p]["pictures"] for p in group), 'title': info["title"]}, info["topics"]
 
 
-def find(state, words=(), since=None, kind=None):
-    for file, info, topics in inventory(state, kind):
+def find(state, words=(), since=None, kind=None, *, timestamps=False):
+    for file, info, topics in inventory(state, kind, timestamps=timestamps):
         if since and info["date"][:10] < since.isoformat():
             continue
         terms = " ".join([info["title"], *topics]).casefold()

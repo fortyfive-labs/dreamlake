@@ -1,0 +1,32 @@
+"""Private reporter protocol for the dl workflow commands."""
+
+MESSAGES = {
+    "not_signed_in": "Sign in with dl login.",
+    "session_not_found": "No matching recorded session was found.",
+    "session_ambiguous": "Choose a root session explicitly.",
+    "no_write_access": "You cannot write to this workflow.",
+    "consent_required": "Permission is required before sharing a session.",
+    "already_attached": "This session already has a reporter with different settings.",
+    "run_not_found": "No such local run.",
+    "record_unsupported": "This recording format is not supported.",
+    "session_too_large": "This recording is too large.",
+    "busy": "The reporter is busy. Try again.",
+    "reporter_stopped": "The reporter stopped unexpectedly.",
+    "unavailable": "Check the connection and private state directory, then try again.",
+}
+
+
+class Problem(Exception):
+    def __init__(self, code, **fields):
+        self.data = {"code": code, "message": MESSAGES[code], **fields}
+        super().__init__(code)
+
+
+def consent(namespace, calls):
+    last = ("Tool inputs and outputs are sent too, after secrets are hidden." if calls
+            else "Tool inputs and outputs are not sent.")
+    text = (f"Show this session in the namespace {namespace}? People with access to the workflow can read it. "
+            f"DreamLake gets the names of the agents, their steps, messages and results, "
+            f"after secrets are hidden on this computer. {last}")
+    return Problem("consent_required", namespace=namespace, text=text,
+                   command=f"dl workflow allow {namespace}" + (" --calls" if calls else ""))

@@ -243,6 +243,50 @@ session on idle exit. Otherwise the session stays open. You can also run
 `show` with the same destination and options to end it.
 Use `show --dry-run` for local counts.
 
+### Attach in the background (provisional)
+
+The Python 0.82.0 preview can follow a local Claude Code or Codex session
+after the command exits. Use Linux or macOS and Python 3.11 or later. Sign in
+with `dl login`. Check what will be shared with `recover show --output` first.
+
+```bash
+python -I -m dreamlake.workflow.swarm.attach find --provider codex -- blocks
+python -I -m dreamlake.workflow.swarm.attach allow acme
+python -I -m dreamlake.workflow.swarm.attach attach --namespace acme --session SESSION_ID
+python -I -m dreamlake.workflow.swarm.attach status --run RUN_ID
+python -I -m dreamlake.workflow.swarm.attach detach --run RUN_ID
+python -I -m dreamlake.workflow.swarm.attach disallow acme
+```
+
+Use the exact ID from `find` or the path to the root transcript. Search matches
+the local title and prompt. The list shows a generated title to keep the prompt
+private. Inside an agent command, omit `--session` to use the current session.
+The recorder checks `CLAUDE_CODE_SESSION_ID` or the Codex root
+`CODEX_SESSION_ID` and falls back to `CODEX_THREAD_ID` for a root thread.
+If it cannot identify one root, choose the session yourself.
+
+Permission covers the signed-in account, server and namespace on this computer.
+People with access to the workflow can read the recording. Only use `allow --yes`
+after the person has explicitly agreed in this conversation. To share tool
+inputs and outputs, ask separately and add `--calls` to **both** `allow` and
+`attach`. This uses a separate run. The same local redaction and picture
+approval rules as `recover follow` apply.
+
+The command returns JSON with the run ID and canvas URL. Use `--workflow`
+to choose the workflow name. The reporter sends history while the status is
+`starting`, then shows `live` or, after ten quiet minutes, `idle`. After an
+hour without new lines it completes the run and exits. A long step can be
+quiet for that long. Attach again to pick up later work.
+
+Only one reporter follows a session at a time. Detach before changing the
+target or calls setting. Detaching leaves the agent and the remote history
+alone. To stop all reporters for this account and namespace and revoke both
+permissions, run `disallow`. Use `status` without a run ID for local records.
+If a reporter dies, status shows `failed` and `reporter_stopped`. Attach again
+to resume. Keep the local state private. The recorder stores redacted facts,
+cursors and consent under `$XDG_STATE_HOME/dreamlake-workflow/attach`
+(default `~/.local/state/dreamlake-workflow/attach`).
+
 ### Add details
 
 Both commands accept `--config recorder.json`. Every entry is optional.
