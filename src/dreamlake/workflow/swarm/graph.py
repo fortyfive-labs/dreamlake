@@ -327,10 +327,13 @@ class Swarm:
         if f["state"] == "begin" and self.interrupted is not None:
             self._resume()
         if f["state"] == "end" and main["status"] == "working":
-            busy = sum(a["status"] in LIVE for id, a in self.agents.items() if id != MAIN)
             if f.get("sdk"):
                 self._end(MAIN, f["at"], "waiting", "")
-            main.update(status="waiting", action={"text": f"Waits for {_some(busy, 'agent')}" if busy else "Waits for the next message", "at": f["at"]})
+            self._rest(f["at"])
+
+    def _rest(self, at: int) -> None:
+        busy = sum(a["status"] in LIVE for id, a in self.agents.items() if id != MAIN)
+        self.agents[MAIN].update(status="waiting", action={"text": f"Waits for {_some(busy, 'agent')}" if busy else "Waits for the next message", "at": at})
 
     def chronological(self, facts: list[Event]) -> Swarm:
         """Reconcile late agent records against the canvas already sent."""
@@ -417,9 +420,12 @@ class Swarm:
         else:
             self._boundary(id)
         status = "stopped" if killed else "error" if failed else "done"
-        self._end(id, at, status, f["text"] or "Stopped")
+        self._end(id, at, status, f["text"] or ("" if status == "done" else "Stopped"))
         if id == MAIN:
             return
+        main = self.agents[MAIN]
+        if main["status"] == "waiting" and ((main["action"] or {}).get("text") or "").startswith("Waits for "):
+            self._rest(at)  # one agent less to wait for
         self.agents[id]["error"] = (f["text"] or f"Stopped: {f['status']}") if failed else None
         self.agents[id]["cut"] = killed
         self._reported(id, f)
