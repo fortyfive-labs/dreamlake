@@ -7,6 +7,8 @@ MESSAGES = {
     "no_write_access": "You cannot write to this workflow.",
     "consent_required": "Permission is required before sharing a session.",
     "already_attached": "This session already has a reporter with different settings.",
+    "path_unsupported": "Write the path as project:<namespace>/<project>.",
+    "path_not_found": "This project does not exist, or you cannot open it. Correct the path or ask the person.",
     "run_not_found": "No such local run.",
     "record_unsupported": "This recording format is not supported.",
     "session_too_large": "This session is too long for one run. A run holds about 500 requests, agents and results together.",
