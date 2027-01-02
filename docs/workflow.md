@@ -327,7 +327,7 @@ If the other nodes alone exceed the limit, attach returns `session_too_large`
 or a running reporter shows `failed` with that code.
 
 If the recording was cut or replaced, detach and attach again. A cut file
-is read from the start. A replacement file starts a new run and leaves the
+is read from the start. A changed first record or file number starts a new run and leaves the
 old run intact. Malformed rows are skipped and counted locally in
 `skippedRows` when nonzero. After damage to a pending batch, the reporter
 compares saved facts with the server’s last confirmed state and sends the
@@ -445,26 +445,50 @@ sink = workflow_sink(namespace="my-team", workflow="grasp-bowl")
 kernel.use(sink)
 kernel.use(Job("Grasp bowl", Job("Locate"), Job("Lift")))
 kernel.clock.advance_to(1.0)
+kernel.retire("Locate")
+kernel.retire("Lift")
 kernel.retire("Grasp bowl")
 kernel.retire(sink.name)
 sink.wait(5)  # Outside the control loop, give the last batch time to arrive.
 print(sink.url)
 ```
 
-Each new kernel gets a new run. A nested job links to its parent. A
-delegation without a recorded caller links to Kernel. The most recent
-12 steps show changes such as actions, adjustments, wakes and revocations.
-Retry means the same name became active after a failure. Use short,
-non-sensitive names. The observer never sends payloads, arguments,
-observations, prompts, messages, results or paths, even with calls enabled.
+Each kernel gets a run. A nested job links to its parent. Delegation
+without a known caller links to Kernel. A flat plugin also appears if it
+registers both a scheduled task with a default label and a trigger at
+activation, and provides no service. This shows a planner while leaving
+out clocks and service providers. A separate inner kernel needs its own
+observer.
 
-The observer queues up to 4,096 records and groups them about four times
-a second. It keeps up to 500 nodes including Kernel. The Kernel title and
-`sink.dropped` report omissions. Retire the observer last. An observed
-fault marks the run failed on retirement. Unfinished work or missing events
-mark it interrupted. A hard kill or loss of contact leaves the last
-heartbeat in place. There is no local replay. `wait` reports whether the
-worker exited, including after a delivery error.
+Use short, non-sensitive names. Names like `skill/pd` are allowed. The
+observer hides absolute and home paths, file extensions, URLs and names
+that look like secrets. It never shares task labels, payloads, arguments,
+observations, prompts, messages or results. There is no option to enable them.
+
+Retire each child explicitly when it finishes. Done requires activation and
+a clean retirement of that job. Children removed with their parent and jobs
+that never started show Stopped. A failure marks the run as failed on
+retirement. The observer uses up to 32 effect labels per activation to
+match tasks and triggers locally. If it cannot identify one owner, it
+avoids marking uncertain work Done. Retry means a name became active
+again after failure.
+
+The queue holds 4,096 records. The worker groups changes up to four times
+a second and keeps 500 nodes including Kernel and 12 recent steps per
+node. The Kernel title and `sink.dropped` report omissions. During an
+outage the observer merges changes in memory and retries with up to 15
+seconds between attempts. A notice marks gaps in history. A hard kill
+leaves the last heartbeat. Nothing is replayed from disk.
+
+Create the sink before the control loop so imports finish first. Python
+threads and garbage collection can still delay ticks. Measure timing in
+your own simulation. The observer leaves process-wide GC settings alone.
+Retire the observer last. Call `wait` outside the loop. It returns false
+on timeout or an incompatible kernel. A true result means the worker
+exited, including after a permanent delivery error.
+
+The observer, `attach` and `recover follow` tell the canvas that it cannot
+control these runs. Older servers may still show controls.
 
 ## Check delivery
 

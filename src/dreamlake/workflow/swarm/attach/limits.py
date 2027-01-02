@@ -119,9 +119,11 @@ def checkpoint(reader):
                     return hashlib.sha256(stream.read(length)).hexdigest()
 
                 identity = [info.st_dev, info.st_ino]
+                if previous and len(previous) > 4 and tail(min(512, previous[2])) != previous[4]:
+                    raise RecordingChanged()
                 if info.st_size < offset or previous and (
                         previous[:2] != identity or info.st_size < previous[2] or tail(previous[2]) != previous[3]):
                     raise RecordingChanged()
-                known[name] = [*identity, offset, tail(offset)]
+                known[name] = [*identity, offset, tail(offset), tail(min(512, offset))]
         except FileNotFoundError:
             raise RecordingChanged() from None

@@ -1,5 +1,6 @@
 """Local front end for dl workflow. All successful replies and runtime errors are JSON."""
 import argparse
+import hashlib
 import json
 import logging
 import os
@@ -159,15 +160,24 @@ def launch(root, run, path):
 def recording_id(root, owner, workflow, base, path):
     """A replacement at the same path must not overwrite the previous run."""
     marker = root / (key(owner, workflow, base) + ".source")
-    info = path.stat()
-    identity = [info.st_dev, info.st_ino]
+    with path.open("rb") as source:
+        info = os.fstat(source.fileno())
+        identity = [info.st_dev, info.st_ino]
+        prefix = source.readline(512)
+    header = [len(prefix), hashlib.sha256(prefix).hexdigest()]
     previous = identity
+    current = base
     if marker.exists():
         previous, current = load(marker)
-        if previous == identity:
-            if not re.fullmatch("live_[0-9a-f]{16}", current):
-                raise Problem("unavailable")
-            return current
+        if not re.fullmatch("live_[0-9a-f]{16}", current):
+            raise Problem("unavailable")
+        if len(previous) == 4:
+            size, digest = previous[2:]
+            # Later rows may be cut and replayed. A different first record
+            # belongs to a new run even when the file number was reused.
+            if prefix and hashlib.sha256(prefix[:size]).hexdigest() != digest:
+                current = "live_" + secrets.token_hex(8)
+            previous = previous[:2]
     else:
         # Earlier previews kept the file identity only in the reader cursor.
         cursor = root / key(owner, workflow, base) / "cursor.json"
@@ -175,8 +185,9 @@ def recording_id(root, owner, workflow, base, path):
             saved = load(cursor)["reader"].get("files", {}).get(path.name)
             if saved:
                 previous = saved[:2]
-    current = base if previous == identity else "live_" + secrets.token_hex(8)
-    write(marker, [identity, current])
+    if previous != identity:
+        current = "live_" + secrets.token_hex(8)
+    write(marker, [identity + header, current])
     return current
 
 

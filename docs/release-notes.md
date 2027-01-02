@@ -1,5 +1,17 @@
 # Release notes
 
+## 0.83.0 — Show a running kernel on the live canvas
+
+The provisional [Python observer](workflow.md#show-a-running-embr-kernel-provisional)
+shows agents, their work and links on the canvas. It uses the same permission
+as `attach`. It shares no payloads. A background worker merges frequent events
+and sends the current state when a connection returns.
+
+The observer, `attach` and `recover follow` mark runs as view-only on servers
+that support it. Both session reporters hide Teams webhook URLs. Attach
+checks the start of a recording for replacements, reports a null event time
+before the first event and omits action text from calls outside the window.
+
 ## 0.82.0 — Show a running session in the background
 
 The [background reporter](workflow.md#attach-in-the-background-provisional)
