@@ -311,6 +311,44 @@ def test_revoke_while_starting(client, endpoint):
     client(*ATTACH, error="consent_required")
 
 
+def test_slow_open_stays_starting(client, endpoint, monkeypatch):
+    client.allow()
+    for name, value in client.env.items():
+        monkeypatch.setenv(name, value)
+    monkeypatch.setattr(cli, "START_TIMEOUT", 1.5)
+    endpoint.open_gate.clear()
+    try:
+        result = cli.execute(cli.parse(ATTACH))
+        assert result["status"] == "starting"
+        assert state.held(client.root, state.record(client.root, result["runId"]))
+    finally:
+        endpoint.open_gate.set()
+    client.wait(result["runId"], "live")
+
+
+@pytest.mark.parametrize("calls", [False, True])
+def test_preflight_leaves_uncertain_rows_to_reporter(client, calls, monkeypatch):
+    from dreamlake.workflow.swarm.attach.limits import preflight
+    from dreamlake.workflow.swarm.claude import ClaudeReader
+    from dreamlake.workflow.swarm.codex import CodexReader
+    from dreamlake.workflow.swarm.redact import Redactor
+
+    def unexpected(*args, **kwargs):
+        pytest.fail("startup parsed tool history or redacted a row")
+
+    monkeypatch.setattr(Redactor, "__call__", unexpected)
+    for program, path in ((ClaudeReader, client.path), (CodexReader, client.codex)):
+        monkeypatch.setattr(program, "_news", unexpected)
+        with path.open("ab") as stream:
+            stream.write(path.read_bytes() * 510)
+            payload = b'{"type":"user","message":{"content":[{"type":"tool_result","content":"' + b"x" * 100000 + b'"}]}}\n'
+            for _ in range(500):
+                stream.write(payload)
+        start = time.process_time()
+        preflight(program, path, calls)
+        assert time.process_time() - start < 1
+
+
 def test_old_session_completes_and_big_history_is_async(client, endpoint):
     client.allow()
     with client.path.open("ab") as stream:

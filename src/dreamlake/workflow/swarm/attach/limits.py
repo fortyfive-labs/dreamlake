@@ -1,11 +1,11 @@
 """Fail explicitly before the graph or server would discard part of a run."""
 import hashlib
+import json
 import os
+import time
 
-from ..reader import MAIN
-from ..redact import Redactor
+from ..reader import MAIN, millis
 from . import Problem, RecordingChanged
-from .sharing import shared
 
 NODES = 500
 TOOLS = 300
@@ -43,24 +43,61 @@ def check_nodes(facts):
 
 
 def preflight(program, path, calls):
-    # Bound the number of non-tool nodes without parsing every tool payload.
-    # A child file can contribute one agent. Claude can also declare an
-    # agent through a sidecar alone. Only the root accepts typed requests.
-    reader = program(path, Redactor(), raw=False, calls=calls)
-    reader.tolerant = True
-    candidates = len(reader.files()) + int(calls)
-    if reader.kind == "claude":
-        candidates += sum(1 for _ in reader.folder.glob("agent-*.meta.json"))
+    """Reject only obvious overflow. Never run the reader before acknowledging.
+
+    A child file need not correspond to a visible agent. Leave agents, answers,
+    queued commands, long rows and uncertain prompt encodings to check_nodes.
+    """
+    deadline = time.monotonic() + 0.4
+    requests = set()
+    since = None
+    turn = 0
     with path.open("rb") as stream:
-        for row in stream:
-            if reader.kind == "claude":
-                if b'"queued_command"' in row or b'"user"' in row and b'"tool_result"' not in row:
-                    candidates += 1
-            elif any(tag in row for tag in (b'"user_message"', b'"UserMessage"', b'"user"')):
-                candidates += 1
-            if candidates > NODES:
-                check_nodes(shared(reader._news(), calls))
+        for raw in stream:
+            if time.monotonic() >= deadline:
                 return
+            if len(raw) > 16384 or not raw.endswith(b"\n"):
+                continue
+            try:
+                if program.kind == "claude":
+                    if b'"user"' not in raw[:512] or b'"tool_result"' in raw:
+                        continue
+                    row = json.loads(raw)
+                    if (row["type"] != "user" or row["origin"]["kind"] != "human"
+                            or row.get("rowSource") == "harness" or row.get("isSidechain")
+                            or row.get("sourceToolAssistantUUID") or row.get("toolUseResult")
+                            or row.get("isCompactSummary") or row.get("isMeta")):
+                        continue
+                    identity = row["uuid"]
+                    if not isinstance(identity, str) or not identity:
+                        continue
+                    text = row["message"]["content"]
+                else:
+                    # Count at most one plain request per confirmed root turn.
+                    if not any(t in raw[:260] for t in (b'"session_meta"', b'"task_started"', b'"user_message"')):
+                        continue
+                    row = json.loads(raw)
+                    item = row["payload"]
+                    if row["type"] == "session_meta":
+                        if since is not None:
+                            return  # multiple headers can include copied history
+                        since = millis(item.get("timestamp")) // 1000
+                        continue
+                    if item["type"] == "task_started" and since is not None and item["started_at"] >= since:
+                        turn += 1
+                    if not turn or item["type"] != "user_message":
+                        continue
+                    identity, text = turn, item["message"]
+                if not isinstance(text, str) or not text.strip() or text.lstrip().startswith(("/", "<", "[", "#")):
+                    continue
+                if "<" in text or not millis(row["timestamp"]):
+                    continue
+                text.encode()
+                requests.add(identity)
+            except (ValueError, TypeError, LookupError, AttributeError, OverflowError, RecursionError):
+                continue
+            if len(requests) >= NODES:  # plus the main agent
+                raise Problem("session_too_large")
 
 
 def checkpoint(reader):

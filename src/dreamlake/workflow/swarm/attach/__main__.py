@@ -40,6 +40,9 @@ from .state import (
 )
 
 
+START_TIMEOUT = 7
+
+
 class Parser(argparse.ArgumentParser):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, allow_abbrev=False, add_help=False, **kwargs)
@@ -123,7 +126,7 @@ def launch(root, run, path):
                 cwd=root, env=env, start_new_session=True, close_fds=True, pass_fds=(credential.fileno(),),
                 stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
             )
-        deadline = time.monotonic() + 7
+        deadline = time.monotonic() + START_TIMEOUT
         while time.monotonic() < deadline:
             ended = child.poll() is not None
             saved = root / (run["runId"] + ".json")
@@ -144,7 +147,11 @@ def launch(root, run, path):
                     raise consent(run["namespace"], run["calls"])
                 break
             time.sleep(0.03)
-        raise Problem("unavailable")
+        # Slow local startup is not a transport failure. The worker already
+        # holds the generation lease and will publish its own result.
+        if intent.exists() and held(root, run):
+            return run
+        raise Problem("busy" if child.poll() is None else "unavailable")
     except BaseException:
         intent.unlink(missing_ok=True)
         raise
