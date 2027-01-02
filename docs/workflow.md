@@ -473,7 +473,9 @@ observations, prompts, messages or results. There is no option to enable them.
 
 Retire a child explicitly to mark it Done after a clean end. Retiring
 a parent stops its remaining children. A planned shutdown or revocation
-can still complete the run. Jobs that never started show Stopped.
+can still complete the run. A child removed when its parent fails to start
+shows Stopped. A successful retry of the parent also resolves that stop.
+A revised job waits for its dependencies. Only a clean retirement marks it Done.
 
 A failed request, task, trigger or effect marks the run failed. The
 observer uses the callback owner when the kernel supplies one. Older

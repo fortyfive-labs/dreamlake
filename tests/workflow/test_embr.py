@@ -193,7 +193,13 @@ def test_projection(server):
     graph = nodes(events)
     assert [n["title"] for n in graph.values()] == ["Kernel", "Pick", "Find", "Lift", "Agent", "Agent 2"]
     assert graph["a3"]["status"] == "stopped"
-    assert [p["text"] for p in graph["a3"]["plan"]] == ["Delegated", "Started", "Adjust", "Action", "Revoked"]
+    assert [p["text"] for p in graph["a3"]["plan"]] == [
+        "Delegated",
+        "Started",
+        "Adjusted",
+        "Action",
+        "Revoked",
+    ]
     assert "Wake" in [p["text"] for p in graph["a0"]["plan"]]
     seen = set()
     for e in events:
@@ -689,6 +695,99 @@ def test_unqueued_fault_cannot_be_recovered(server):
     assert wire(server)[-1]["status"] == "error"
 
 
+@pytest.mark.parametrize(
+    "reason, result", [("apply", "completed"), ("parent", "completed"), ("own", "killed")]
+)
+def test_child_removed_before_start(reason, result):
+    graph = embr._Graph()
+    graph.apply("agent/delegate", "Parent", None, 0)
+    if reason != "apply":
+        graph.apply("fiber/active", "Parent", (), 0)
+    graph.apply("fiber/insert", "Child", "Parent", 1)
+    if reason == "own":
+        graph.apply("fiber/retire", "Child", None, 2)
+    elif reason == "parent":
+        graph.apply("fiber/retire", "Parent", None, 2)
+    graph.apply("fiber/remove", "Child", None, 2)
+    if reason == "apply":
+        for kind in ("failed", "retire", "remove", "insert", "active"):
+            graph.apply("fiber/" + kind, "Parent", None, 3)
+    if reason != "parent":
+        graph.apply("fiber/retire", "Parent", None, 4)
+    graph.apply("fiber/remove", "Parent", None, 5)
+    events = graph.events(0, closing=True)
+    assert nodes(events)["a2"]["status"] == "stopped"
+    assert events[-1]["status"] == result
+
+
+@pytest.mark.parametrize("activates", [True, False])
+def test_revision_waits_for_its_own_end(activates):
+    graph = embr._Graph()
+    for kind in (
+        "agent/delegate",
+        "fiber/active",
+        "agent/adjust",
+        "fiber/revise",
+        "fiber/inactive",
+        "fiber/remove",
+        "fiber/insert",
+    ):
+        graph.apply(kind, "Job", None, 0)
+    job = nodes(graph.events(0))["a1"]
+    assert job["status"] == "waiting" and job["end"] is None
+    steps = [step["text"] for step in job["plan"]]
+    assert "Adjusted" in steps and "Revised" in steps and "Finished" not in steps
+    if activates:
+        for kind in ("active", "retire", "remove"):
+            graph.apply("fiber/" + kind, "Job", None, 1)
+    events = graph.events(0, closing=True)
+    assert nodes(events)["a1"]["status"] == ("done" if activates else "stopped")
+    assert events[-1]["status"] == ("completed" if activates else "killed")
+
+
+def test_random_callback_owners():
+    """A second registration can be missing from the second job's activation labels."""
+    import random
+
+    rng = random.Random(412)
+    for case in range(1000):
+        graph = embr._Graph()
+        kind = rng.choice(["request/error", "trigger/error", "trigger/action_error"])
+        key = "callback:error" if kind == "request/error" else "callback"
+        label = ("requester:" if kind == "request/error" else "trigger:") + "callback"
+        owner = rng.choice(["First", "Second", None])
+        late = rng.choice([True, False])
+        removed = rng.choice([True, False])
+        if removed:
+            owner = rng.choice(["First", None])
+        for name in ("First", "Second"):
+            graph.apply("agent/delegate", name, None, 0)
+            dynamic = late and name == "Second"
+            if not dynamic:
+                graph.apply("trigger/register", key, None, 1)
+            graph.apply("fiber/active", name, () if dynamic else (label,), 2)
+            if dynamic:
+                graph.apply("trigger/register", key, None, 3)
+        if removed:
+            graph.apply("trigger/deregister", key, None, 4)
+            for op in ("retire", "remove"):
+                graph.apply("fiber/" + op, "Second", None, 4)
+        graph.apply(kind, "callback", owner, 5)
+        for name in ["First"] if removed else ["Second", "First"]:
+            for op in ("retire", "remove"):
+                graph.apply("fiber/" + op, name, None, 6)
+        events = graph.events(0, closing=True)
+        expected = {"First": "done", "Second": "done"}
+        if owner or removed:
+            expected[owner or "First"] = "error"
+        else:
+            expected = dict.fromkeys(expected, "stopped")
+        assert {
+            n["title"]: n["status"] for n in nodes(events).values() if n["title"] != "Kernel"
+        } == expected, case
+        assert events[-1]["status"] == "error" and "callback" not in str(events)
+
+
 def test_random_fiber_trees():
     """Compare the projection with outcomes computed from tree operations, independent of log order."""
     import random
@@ -709,6 +808,14 @@ def _check_tree(rng, case):
     def emit(kind, name, data=None):
         graph.apply(kind, name, data, 1)
 
+    def failed_apply(name):
+        child = f"Waiting{len(expected)}"
+        emit("fiber/insert", child, name)
+        emit("fiber/remove", child)
+        expected[child] = "stopped"
+        emit("fiber/failed", name)
+        outcomes[jobs[name]] = "error"
+
     def end(name, op):
         job = jobs[name]
         if op == "fault":
@@ -724,15 +831,17 @@ def _check_tree(rng, case):
         emit("fiber/inactive", name)
         emit("fiber/remove", name)
         del parents[name]
-        if op == "retire" or replacing:
+        if op == "retire":
             outcomes[job] = "done"
         if replacing:
             parents[name] = None
             if op == "rollback":
-                outcomes[job] = "error"
-                for kind in ("insert", "failed", "rollback", "remove"):
-                    emit("fiber/" + kind, name)
+                emit("fiber/insert", name)
+                failed_apply(name)
+                emit("fiber/rollback", name)
+                emit("fiber/remove", name)
             emit("fiber/insert", name)
+            assert graph.nodes[name][1]["status"] == "waiting", case
             emit("fiber/active", name, ("tick",))
         else:
             expected[name] = {
@@ -755,6 +864,11 @@ def _check_tree(rng, case):
         jobs[child] = (parent, child)
         parents[child] = parent
         emit("fiber/insert", child, parent)
+        if rng.random() < 0.2:
+            failed_apply(child)
+            emit("fiber/retire", child)
+            emit("fiber/remove", child)
+            emit("fiber/insert", child, parent)
         emit("fiber/active", child, ("tick",))
         if rng.random() < 0.65:
             name = child if rng.random() < 0.5 else rng.choice(list(parents))

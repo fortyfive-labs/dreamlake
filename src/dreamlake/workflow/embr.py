@@ -38,6 +38,8 @@ _KINDS = frozenset(
         "act/command",
         "act/actuate",
         "trigger/fired",
+        "trigger/register",
+        "trigger/deregister",
         "trigger/action_error",
         "trigger/error",
         "effect/error",
@@ -54,9 +56,8 @@ _GLOBAL = {
 _LABEL_ERRORS = {"task/error", "request/error", "trigger/action_error", "trigger/error"}
 _FAULTS = _LABEL_ERRORS | {"effect/error", "fiber/error", "fiber/failed"}
 _CHANGES = {
-    "agent/adjust": "Adjust",
-    "fiber/update": "Update",
-    "fiber/revise": "Revise",
+    "agent/adjust": "Adjusted",
+    "fiber/update": "Adjusted",
     "fiber/rollback": "Roll back",
     "act/command": "Action",
 }
@@ -143,6 +144,7 @@ class _Life:
     ending: str | None = None
     failed: bool = False
     uncertain: bool = False
+    child_stopped: bool = False
 
 
 class _Graph:
@@ -158,6 +160,8 @@ class _Graph:
         self.unresolved: set[tuple[str, str]] = set()
         self.live: dict[str, _Life] = {}
         self.titles = set()
+        self.registrations: dict[str, int] = {}
+        self.registration_overflow = False
         self.interrupted = self.uncertain = self.outage = False
         self.dropped = 0
         self.loss = 0
@@ -233,10 +237,19 @@ class _Graph:
                 prefix = {"task/error": "", "request/error": "requester:"}.get(kind, "trigger:")
                 current = [n for n, f in self.live.items() if f.ran]
                 matches = [n for n in current if prefix + name in self.live[n].labels]
-                if len(matches) != 1 or (kind == "task/error" and len(current) > 1):
+                # A requester installs a trigger for its error replies. Count
+                # live registrations, including those made after activation.
+                key = name + ":error" if kind == "request/error" else name
+                ambiguous = (
+                    len(current) > 1
+                    if kind == "task/error"
+                    else self.registration_overflow or self.registrations.get(key, 0) > 1
+                )
+                if len(matches) != 1 or ambiguous:
                     self.unknown_fault = True
-                    for n in current:
-                        self.live[n].uncertain = True
+                    for candidate in self.live.values():
+                        if candidate.ran or ambiguous:
+                            candidate.uncertain = True
                     return
                 name = matches[0]
         life = self.live.get(name)
@@ -259,10 +272,16 @@ class _Graph:
 
     def _end(self, name, life):
         self.live.pop(name, None)
+        if life.child_stopped and not life.failed:
+            self.interrupted = True
         # Revisions and rollbacks reinsert at the top level. The job still
         # belongs to the original parent, even if apply fails before activation.
         if life.ending in ("revise", "rollback"):
             self.live[name] = _Life(life.parent)
+            if name in self.nodes:
+                step = "Revised" if life.ending == "revise" else "Roll back"
+                self.agent(name, "waiting", step)
+            return
         job = (life.parent, name)
         if life.failed or (name not in self.nodes and job not in self.unresolved):
             return
@@ -276,7 +295,7 @@ class _Graph:
         inherited = ancestor.ending if ancestor else None
         revoked = (life.ending or inherited) == "revoke"
         clean = life.ran and (not life.paused or inherited) and not (life.uncertain or self.uncertain)
-        if clean and life.ending in ("retire", "revise"):
+        if clean and life.ending == "retire":
             if job in self.unresolved:
                 self.unresolved.remove(job)
                 if not self.failed:
@@ -287,7 +306,12 @@ class _Graph:
             return
         elif not revoked:
             self.agent(name, "stopped", "Stopped")
-            if not (clean and inherited):
+            parent = self.live.get(life.parent)
+            if not life.ran and not life.ending and parent and not parent.ran:
+                # Apply unwinds children before reporting the parent's fault.
+                # Defer the interruption until we know how that attempt ended.
+                parent.child_stopped = True
+            elif not (inherited and (clean or not life.ran)):
                 self.interrupted = True
         else:
             self.agent(name, "stopped", "Revoked")
@@ -296,6 +320,18 @@ class _Graph:
         if self.origin is None:
             self.origin = self.at - int(stamp * 1000)
         self.at = max(self.at, self.origin + int(stamp * 1000))
+        if kind == "trigger/register":
+            if name in self.registrations or len(self.registrations) < _CAPACITY:
+                self.registrations[name] = self.registrations.get(name, 0) + 1
+            else:
+                self.registration_overflow = True
+            return
+        if kind == "trigger/deregister":
+            if self.registrations.get(name, 0) > 1:
+                self.registrations[name] -= 1
+            else:
+                self.registrations.pop(name, None)
+            return
         if kind in _FAULTS:
             self._fault(kind, name, parent)
             return
@@ -305,7 +341,9 @@ class _Graph:
         if kind == "fiber/insert" and parent is None:
             # A top-level job may fail before activation. Keep its identity
             # locally without drawing infrastructure or replacing a revision.
-            if len(self.live) < 1000:
+            if name in self.nodes and name not in self.live:
+                self.agent(name, "waiting", "Waiting")
+            if len(self.live) < 1000 or name in self.nodes:
                 self.live.setdefault(name, _Life())
             return
         if kind in ("agent/delegate", "fiber/insert"):
@@ -343,6 +381,9 @@ class _Graph:
                 self.dropped += 1
                 return
             life = self.live.setdefault(name, _Life())
+            if life.child_stopped:
+                self.interrupted = True
+                life.child_stopped = False
             retry = not life.ran and (life.parent, name) in self.unresolved
             life.ran = True
             life.paused = False
@@ -385,7 +426,7 @@ class _Graph:
             self.agent(name, "stopped", "Revoked")
         elif kind in _CHANGES:
             self.agent(name, status, _CHANGES[kind])
-        elif status != "stopped" and kind in ("fiber/retire", "fiber/inactive"):
+        elif life.ending != "revise" and status != "stopped" and kind in ("fiber/retire", "fiber/inactive"):
             self.agent(name, "waiting", "Retiring" if kind == "fiber/retire" else "Inactive")
 
     def events(self, dropped, *, closing=False, beat=False):

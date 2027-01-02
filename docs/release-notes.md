@@ -1,5 +1,12 @@
 # Release notes
 
+## 0.84.0 — Show a running embr kernel on the live canvas
+
+The provisional [Python observer](workflow.md#show-a-running-embr-kernel-provisional)
+shows agents, their work and links on the canvas. It uses the same permission
+as `attach`. It shares no payloads. A background worker merges frequent events
+and sends the current state when a connection returns.
+
 ## 0.83.0 — Attached sessions are marked as view-only
 
 `attach` and `recover follow` now tell the server that the canvas only shows
