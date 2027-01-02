@@ -410,6 +410,62 @@ with `sha256sum chart.png >> pictures.txt`. When the list changes, the
 recorder checks the current bytes at up to 1,024 recent paths. After a
 restart it reads the paths again from the local record.
 
+## Show a running embr kernel (provisional)
+
+Install the observer once, before the kernel starts work. This example
+uses two child agents and a simulated clock. It needs the Python kernel,
+no hardware or model. Replace `my-team` with your namespace.
+
+**Proposed consent wording** — Share redacted agent names, event kinds,
+times, status and links between agents with people who can read this workflow?
+
+The observer uses the same basic permission as `attach` for this account,
+server and namespace. Without it the observer sends nothing and prints
+one line. After signing in, run
+`python -I -m dreamlake.workflow.swarm.attach allow my-team` if you agree.
+That command also grants the broader sharing described in its prompt for
+future session attachments. A new login may need another `allow`.
+Use `disallow` in place of `allow` to revoke the grant. The observer checks
+it before each send. Data already sent or in flight cannot be recalled.
+
+```python
+from embr import Kernel, Plugin
+from dreamlake.workflow.embr import workflow_sink
+
+class Job(Plugin):
+    def __init__(self, name, *children):
+        self.name, self.children = name, children
+
+    def apply(self, ctx):
+        for child in self.children:
+            ctx.use(child)
+
+kernel = Kernel()
+sink = workflow_sink(namespace="my-team", workflow="grasp-bowl")
+kernel.use(sink)
+kernel.use(Job("Grasp bowl", Job("Locate"), Job("Lift")))
+kernel.clock.advance_to(1.0)
+kernel.retire("Grasp bowl")
+kernel.retire(sink.name)
+sink.wait(5)  # Outside the control loop, give the last batch time to arrive.
+print(sink.url)
+```
+
+Each new kernel gets a new run. A nested job links to its parent. A
+delegation without a recorded caller links to Kernel. The most recent
+12 steps show changes such as actions, adjustments, wakes and revocations.
+Retry means the same name became active after a failure. Use short,
+non-sensitive names. The observer never sends payloads, arguments,
+observations, prompts, messages, results or paths, even with calls enabled.
+
+The observer queues up to 4,096 records and groups them about four times
+a second. It keeps up to 500 nodes including Kernel. The Kernel title and
+`sink.dropped` report omissions. Retire the observer last. An observed
+fault marks the run failed on retirement. Unfinished work or missing events
+mark it interrupted. A hard kill or loss of contact leaves the last
+heartbeat in place. There is no local replay. `wait` reports whether the
+worker exited, including after a delivery error.
+
 ## Check delivery
 
 The SDK sends events in the background. A network failure can leave
