@@ -151,8 +151,11 @@ class CodexReader(Reader):
         with open(file, "rb") as stream:
             raw = stream.readline()
         try:
-            return json.loads(raw).get("payload") or {} if raw.endswith(b"\n") else None
-        except (ValueError, AttributeError):
+            if not raw.endswith(b"\n"):
+                return None
+            payload = json.loads(raw).get("payload")
+            return payload if isinstance(payload, dict) else {}
+        except (ValueError, AttributeError, RecursionError):
             return {}
 
     def _look(self) -> None:
@@ -180,7 +183,8 @@ class CodexReader(Reader):
                 source = head.get("source")
                 spawn = source.get("subagent") if isinstance(source, dict) else None
                 spawn = spawn.get("thread_spawn") if isinstance(spawn, dict) else None
-                if spawn and head.get("id"):
+                if (isinstance(spawn, dict) and isinstance(spawn.get("parent_thread_id"), str)
+                        and isinstance(head.get("id"), str) and head["id"]):
                     fresh[head["id"]] = (file, head, spawn)
         self._others |= fresh
         if "id" not in self.state:
@@ -223,7 +227,8 @@ class CodexReader(Reader):
             if self._new("agent", id):
                 yield {"t": "agent", "at": agent["at"], "id": id, "parent": agent["parent"], "name": agent["name"], "uses": []}
         for agent, at, kind, row in self._records():
-            yield from self._facts(agent, at, kind, row)
+            with self.row_errors():
+                yield from self._facts(agent, at, kind, row)
 
     def _records(self, until: dict[str, int] | None = None) -> Iterator[tuple[str, int, str, Fact]]:
         for agent, file in [(MAIN, self.session), *self.paths.items()]:
@@ -231,9 +236,12 @@ class CodexReader(Reader):
                 self._cwd[agent] = (self._head(file) or {}).get("cwd") or ""
             rows = self._rows(file) if until is None else self._rows(file, until=until.get(file.name, 0))
             for row in rows:
-                payload = row.get("payload")
-                if isinstance(payload, dict) and self._own(agent, file, row.get("ordinal"), payload):
-                    yield agent, millis(row.get("timestamp")), row["type"], payload
+                with self.row_errors():
+                    payload = row.get("payload")
+                    if self.tolerant and not isinstance(payload, dict):
+                        raise ValueError
+                    if isinstance(payload, dict) and self._own(agent, file, row.get("ordinal"), payload):
+                        yield agent, millis(row.get("timestamp")), row["type"], payload
 
     def restore_pictures(self, remember: Callable[[Fact, int], Iterator[Fact]]) -> None:
         """Recover local names only up to the saved cursor. Never replay calls."""

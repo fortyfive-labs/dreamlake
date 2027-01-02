@@ -1,5 +1,14 @@
 # Release notes
 
+## 0.82.0 — Unreleased
+
+The [background reporter](workflow.md#attach-in-the-background-provisional)
+can follow Claude Code and Codex sessions after the command exits.
+
+Attach and `recover follow` now hide additional bare credentials, including
+keys with unfamiliar prefixes. The same filter protects session titles.
+This change does not remove text already sent to a workflow.
+
 ## 0.81.0 — Run a function and record it
 
 [`agent.record(function)`](workflow.md#run-a-function-and-record-it) gives you

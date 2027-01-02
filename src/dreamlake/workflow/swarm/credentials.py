@@ -47,7 +47,42 @@ _HEADERS = frozenset({"authorization", "proxy-authorization", "cookie", "set-coo
 # searches and overlapping alternatives with ambiguous repetition.
 KNOWN = re.compile(r"""(?x)
     (?<![A-Za-z0-9])(?:
-        sk-[\w-]{12,} | [sr]k_(?:live|test)_[\w-]{12,}
+        sk-[\w-]{12,} | [sr]k_(?:live|test|prod)_[\w-]{10,}
+      # Match standalone service formats, without classifying unprefixed
+      # hashes or ordinary names by length. See gitleaks/config/gitleaks.toml.
+      | (?:
+            (?:sbp_(?:v0_)?|(?:sk_)?e2b_|pul-)[a-f0-9]{40}
+          | (?:pub)?key-[a-f0-9]{32}
+          | fw_(?:[A-Za-z0-9]{22}|[A-Za-z0-9]{24})
+          | vc[par]_(?:[A-Za-z0-9]{24}|[A-Za-z0-9]{56})
+          | figd_[\w-]{40} | pplx-[A-Za-z0-9]{48} | api_org_[a-zA-Z]{34}
+          | (?:ico-|p8e-)[A-Za-z0-9]{32} | pnu_[A-Za-z0-9]{36}
+          | (?:EZAK|EZTK)[A-Za-z0-9]{54} | LTAI[A-Za-z0-9]{20}
+          | SK[a-fA-F0-9]{32} | AKCp[A-Za-z0-9]{69} | cmVmd[A-Za-z0-9]{59}
+          | (?:CLOJARS|clojars)_[a-zA-Z0-9]{60} | 4b1d[A-Za-z0-9]{38}
+          | sm_(?:aat|pat|sat)_[a-zA-Z0-9]{16} | shippo_(?:test|live)_[a-fA-F0-9]{40}
+          | NRJS-[a-f0-9]{19} | NRII-[a-zA-Z0-9-]{32} | NRAK-[a-zA-Z0-9]{27}
+          | pat[A-Za-z0-9]{14}\.[a-f0-9]{64} | PMAK-[a-fA-F0-9]{24}-[a-fA-F0-9]{34}
+          | sgp_(?:(?:local|[a-fA-F0-9]{16})_)?[a-fA-F0-9]{40} | sntryu_[a-f0-9]{64}
+          | xkeysib-[a-f0-9]{64}-[a-zA-Z0-9]{16} | s-s4t2(?:ud|af)-[a-f0-9]{64}
+          | dp\.pt\.[a-zA-Z0-9]{43} | dt0c01\.[a-zA-Z0-9]{24}\.[a-zA-Z0-9]{64}
+          | s\.[A-Za-z0-9]{24} | hvb\.[\w-]{138,300} | hvs\.[\w-]{90,120}
+          | HRKU-AA[\w-]{58} | fo1_[\w-]{43} | (?:fm1[ar]|fm2)_[A-Za-z0-9+/]{100,}={0,3}
+          | (?:FLWSECK|FLWPUBK)_TEST-[a-hA-H0-9]{32}-X | FLWSECK_TEST-[a-hA-H0-9]{12}
+          | tfp_[\w.=-]{59} | ATATT3[\w=-]{186} | fio-u-[\w=-]{64}
+          | pscale_(?:tkn|oauth|pw)_[\w.=-]{32,64} | duffel_(?:test|live)_[\w=-]{43}
+          | A3-[A-Z0-9]{6}-[A-Z0-9]{6}-?[A-Z0-9]{5}(?:-[A-Z0-9]{5}){3}
+          | ops_eyJ[A-Za-z0-9+/]{250,}={0,3} | ABSK[A-Za-z0-9+/]{109,269}={0,2}
+          | v1\.0-[a-f0-9]{24}-[a-f0-9]{146} | AQVN[\w-]{35,38} | YC[\w-]{38}
+          | dnkey-[\w=-]{26}-[\w=-]{52} | [A-Za-z0-9]{6}_[A-Za-z0-9]{29}_mmk
+          | [A-Za-z0-9]{14}\.atlasv1\.[\w=-]{60,70} | [0-9]{5,16}:A[\w-]{34}
+          | (?:sc|ext|scauth|authress)_[a-zA-Z0-9]{5,30}\.[a-zA-Z0-9]{4,6}\.acc[_-][a-zA-Z0-9-]{10,32}\.[\w+/=-]{30,120}
+          | [a-zA-Z0-9_~.]{3}[0-9]Q~[\w~.-]{31,34}
+          | sntrys_[a-zA-Z0-9+/]{10,400}={0,2}_[a-zA-Z0-9+/]{43}
+          | eyJrIjoi[A-Za-z0-9]{70,400}={0,3}
+        )(?![\w-])
+      | (?:dckr_pat_|gsk_|xai-|lin_api_|ntn_|tskey-)[\w-]{12,}
+      | dapi[a-fA-F0-9]{16,}(?:-\d)? | AGE-SECRET-KEY-1[A-Z0-9]{12,}
       | gh[pousr]_\w{16,} | github_pat_\w{16,}
       | gl(?:cbt|dt|ffct|ft|imt|agent|oas|pat|ptt|rt|rtr|soat|wt)-[\w-]{12,}(?:\.[a-z0-9]{9})?
       | glc_[\w+/]{32,}={0,3} | glsa_\w{32}_[a-fA-F0-9]{8}

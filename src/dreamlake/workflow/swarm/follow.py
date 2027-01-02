@@ -220,7 +220,7 @@ class Follower:
                  raw: bool = True, hide: Iterable[str] = (), calls: bool = False, question: str | None = None, about: dict[str, str] | None = None,
                  tasks: dict[str, str] | None = None, udfs: list[dict[str, Any]] | None = None, phases: list[dict[str, Any]] | None = None) -> None:
         self.session, self.sink, self.workflow, self.store = session, sink, workflow, store
-        self.options: dict[str, Any] = {"raw": raw, "hide": sorted(hide), "full_requests": True}
+        self.options: dict[str, Any] = {"raw": raw, "hide": sorted(hide), "full_requests": True, "redaction": 3}
         if calls:
             self.options.update(calls=True, udfs=[{k: v for k, v in u.items() if k != "results"} for u in udfs or []])
         if store and calls:
@@ -254,6 +254,14 @@ class Follower:
         self._uploads.poll(self.pictures.blobs)
         if not self._uploads.live:
             self._uploads.drain()
+        self._deliver(self._batches(events))
+        self.sent += len(events)
+
+    def _deliver(self, batches: Iterable[list[dict[str, Any]]]) -> None:
+        for batch in batches:
+            self._post(batch)
+
+    def _batches(self, events: list[dict[str, Any]]) -> Iterator[list[dict[str, Any]]]:
         batch: list[dict[str, Any]] = []
         size = 0
         for event in self._uploads.ready(events):
@@ -261,13 +269,12 @@ class Follower:
                 continue
             n = len(json.dumps(event).encode())
             if batch and (len(batch) >= MAX_BATCH or size + n > MAX_BYTES):
-                self._post(batch)
+                yield batch
                 batch, size = [], 0
             batch.append(event)
             size += n
         if batch:
-            self._post(batch)
-        self.sent += len(events)
+            yield batch
 
     def _post(self, batch: list[dict[str, Any]]) -> None:
         if self._missing:
@@ -333,7 +340,9 @@ class Follower:
         self.sink.open({"workflow": self.workflow, "session": live_id(type(self.reader), self.session, calls=bool(self.reader.calls)), "title": self.swarm.title or f"{self.reader.program} session",
                         "description": f"A {self.reader.program} session and its agents"})
         snapshot = self.sink.snapshot() if hasattr(self.sink, "snapshot") else {"nodes": {}, "edges": {}, "messages": []}
+        window = self.swarm.call_window
         self.swarm = Swarm(self.pictures, phases=self.phases, tasks=self.tasks, question=self.question, about=self.about)
+        self.swarm.call_window = window
         self._missing.clear()
         self._uploads.live = restart
         self._uploads.deferred.clear()  # resume rebuilds the difference from the server
@@ -360,8 +369,19 @@ class Follower:
     def play(self, facts: list[dict[str, Any]]) -> None:
         """In steps, with the times of the transcript: the history of the session then shows how it grew."""
         events: list[dict[str, Any]] = []
+        requests_only = not self.swarm.begun and not self.phases
         for i, fact in enumerate(facts):
+            requests_only = requests_only and not fact.get("sdk") and (
+                fact["t"] == "turn" or fact["t"] == "person" and fact["place"] == "typed")
             self.swarm.apply(fact)
+            if (requests_only and self.swarm.begun and len(self.swarm.rounds) >= 2
+                    and (fact["t"] == "turn" or self.swarm.rounds[-2]["id"] in self.swarm._sent_nodes)):
+                if fact["t"] == "person":
+                    events.extend(self.swarm.append_request())
+                continue
+            if (self.swarm.call_window is not None and fact["t"] in ("call", "call_result", "preview", "discard")
+                    and fact["id"] not in self.swarm.call_window and i != len(facts) - 1):
+                continue  # keep aggregate counts without redrawing for omitted details
             if fact["t"] != "step" or i == len(facts) - 1:
                 # The last picture in a turn may belong on the answer itself.
                 events += self.swarm.flush(defer_picture=i < len(facts) - 1)
@@ -464,6 +484,7 @@ class Follower:
         """One look at the files. Returns the number of new facts."""
         if not self.codex_pictures and self.reader.calls and self.pictures.allowed:
             self.reader.capture = self._capture
+        skipped = self.reader.state.get("skipped", 0)
         previous = self.reader.state.get("picture_stamp")
         offsets = self.reader.state["offsets"].copy() if self.store and self.codex_pictures else None
         facts = self.read()
@@ -471,7 +492,7 @@ class Follower:
         # A wrapper or an approval change can advance the cursor without
         # producing a public fact. A restart must still respect that boundary.
         advanced = offsets is not None and (offsets != self.reader.state["offsets"] or previous != self.reader.state.get("picture_stamp"))
-        if self.store and (facts or advanced):
+        if self.store and (facts or advanced or self.reader.state.get("skipped", 0) != skipped):
             self.store.save(facts, self.reader.saved(), self.options)
         self.facts += facts
         known = self.connected

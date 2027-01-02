@@ -110,6 +110,7 @@ class Reader:
     version = 0  # of the facts: a new one reads the transcripts again
 
     def __init__(self, session: Path, redact: Redactor, *, raw: bool = True, calls: bool = False, udfs: list[Fact] | None = None, state: dict[str, Any] | None = None) -> None:
+        self.tolerant = False
         self.session, self.redact, self.raw = session, redact, raw
         self.state: dict[str, Any] = state or {"offsets": {}, "seen": [], "calls": {}, "agents": {}, "waiting": {}, "threads": [],
                                                "own": [], "people": [], "late": [], "begun": 0, "title": ""}
@@ -177,6 +178,15 @@ class Reader:
         """A quick look at a line before it is parsed."""
         return True
 
+    @contextlib.contextmanager
+    def row_errors(self) -> Iterator[None]:
+        try:
+            yield
+        except (ValueError, TypeError, LookupError, AttributeError, OverflowError, RecursionError, OSError) as error:
+            if not self.tolerant or isinstance(error, OSError) and error.errno is not None:
+                raise
+            self.state["skipped"] = self.state.get("skipped", 0) + 1
+
     def _rows(self, file: Path, *, until: int | None = None) -> Iterator[dict[str, Any]]:
         """The complete new lines of a file. It is only read."""
         offset = self.state["offsets"].get(file.name, 0)
@@ -191,13 +201,22 @@ class Reader:
                     if not raw.endswith(b"\n"):  # the program still writes this line
                         break
                     offset += len(raw)
-                    if not self._wanted(raw):
+                    wanted = self._wanted(raw)
+                    if not wanted and not self.tolerant:
                         continue
                     try:
                         row = json.loads(raw)
-                    except ValueError:
+                        if self.tolerant:
+                            if not isinstance(row, dict):
+                                raise ValueError
+                            if b"\\u" in raw:
+                                # JSON accepts isolated surrogate escapes, UTF-8 does not.
+                                json.dumps(row, ensure_ascii=False).encode()
+                    except (ValueError, RecursionError):
+                        if self.tolerant:
+                            self.state["skipped"] = self.state.get("skipped", 0) + 1
                         continue
-                    if isinstance(row, dict):
+                    if wanted and isinstance(row, dict):
                         yield row
         except FileNotFoundError:
             return

@@ -1,0 +1,52 @@
+[
+  {
+    "op": "node",
+    "id": "main",
+    "at": 1775131201000,
+    "set": {
+      "kind": "agent",
+      "title": "Main session",
+      "status": "waiting",
+      "intent": "",
+      "dash": {
+        "charts": [
+          {
+            "ctype": "table",
+            "rows": {
+              "Tasks": 0,
+              "Tool calls": 0
+            }
+          }
+        ]
+      }
+    }
+  },
+  {
+    "op": "node",
+    "id": "r-bfc2636965bd",
+    "at": 1775131202000,
+    "set": {
+      "kind": "request",
+      "title": "Measure the cube",
+      "text": "Measure the cube",
+      "start": 1775131202000,
+      "end": 1775131202000
+    }
+  },
+  {
+    "op": "edge",
+    "id": "e-r-bfc2636965bd-main",
+    "at": 1775131202000,
+    "set": {
+      "from": "r-bfc2636965bd",
+      "to": "main",
+      "rel": "input",
+      "at": 1775131202000
+    }
+  },
+  {
+    "op": "session",
+    "at": 1775304000000,
+    "title": "Measure the cube"
+  }
+]

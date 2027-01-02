@@ -243,6 +243,101 @@ session on idle exit. Otherwise the session stays open. You can also run
 `show` with the same destination and options to end it.
 Use `show --dry-run` for local counts.
 
+### Attach in the background (provisional)
+
+The Python 0.82.0 preview can follow a local Claude Code or Codex session
+after the command exits. Use Linux or macOS and Python 3.11 or later. Sign in
+with `dl login`. Check what will be shared with `recover show --output` first.
+
+```bash
+python -I -m dreamlake.workflow.swarm.attach find --provider codex -- blocks
+python -I -m dreamlake.workflow.swarm.attach allow acme
+python -I -m dreamlake.workflow.swarm.attach attach --namespace acme --session SESSION_ID
+python -I -m dreamlake.workflow.swarm.attach status --run RUN_ID
+python -I -m dreamlake.workflow.swarm.attach detach --run RUN_ID
+python -I -m dreamlake.workflow.swarm.attach disallow acme
+```
+
+Use the exact ID from `find` or the path to the root transcript. **Find prints
+a title from your session.** It uses the Claude custom title, then the AI title,
+or the Codex thread name. Without a name it prints the first words of the first
+request. The local redactor runs before the 80-character limit. Search stays
+on this computer. Treat its output as private.
+
+Inside an agent command, omit `--session` to use the current session.
+The recorder checks `CLAUDE_CODE_SESSION_ID` or the Codex root
+`CODEX_SESSION_ID` and falls back to `CODEX_THREAD_ID` for a root thread.
+If the IDs disagree, the reporter needs proof in the child record that
+the thread belongs to that root. If both providers are set or the root is
+unclear, choose the session yourself.
+
+Permission covers the signed-in account, server and namespace on this computer.
+People with access to the workflow can read the recording. Only use `allow --yes`
+after the person has explicitly agreed in this conversation. To share the main agent’s
+answers and tool inputs and outputs, ask separately and add `--calls` to **both** `allow` and
+`attach`. This uses a separate run.
+
+After permission and a successful write check, the reporter sends the same
+redacted title that `find` prints. It also sends your requests, agent names, steps, times,
+messages between agents and subagent results, including failure reports.
+It omits author and model metadata, pictures (even ones approved for recovery),
+commit details and links extracted from the recording. The redactor hides
+known secrets. File names, relative paths, branches and repository names can
+still appear in shared text, including tool arguments and output with `--calls`.
+
+The command returns JSON with the run ID and canvas URL. Use `--workflow`
+to choose the workflow name. The reporter sends history while the status is
+`starting`, then shows `live` or, after ten quiet minutes, `idle`. An idle
+reporter wakes on new lines. After 24 hours without a new line it completes
+the run and exits. Attach again with the same settings to continue that run.
+
+During a network outage the reporter retries automatically. If the server
+rejects an expired login, `status` shows `failed` with `not_signed_in`.
+Sign in again with `dl login` and repeat the same attach command. Keep the
+transcript and local state so the reporter can retry unacknowledged changes
+and read any new lines.
+
+Only one reporter follows a session at a time. Detach before changing the
+target or calls setting. Detaching leaves the agent and the remote history
+alone. To stop all reporters for this account and namespace and revoke both
+permissions, run `disallow`. Both commands work offline. If the current login
+cannot be matched locally, including after logout, `disallow` revokes every
+account for this namespace on this server. Earlier preview grants must be renewed
+because the prompt now includes the title. Stop resets the reporter’s connections
+and discards unsent data. **Bytes the server already has cannot be recalled**,
+even if the server application reads them later. Data already in transit may
+also arrive. The reporter passes an API key through a private, unnamed file
+descriptor and keeps it out of command arguments and the worker environment.
+The idle worker closes that descriptor and holds the key in memory.
+
+Attach requires a direct connection and ignores `HTTP_PROXY` and `HTTPS_PROXY`.
+Resetting the connection to a proxy cannot stop it from forwarding data
+it has already buffered. If you need a proxy, use `recover follow`.
+
+Use `status` without a run ID for local records.
+If a reporter dies, status shows `failed` and `reporter_stopped`. Attach again
+to resume. Keep the local state private. The recorder stores redacted facts,
+cursors, pending batches and consent under `$XDG_STATE_HOME/dreamlake-workflow/attach`
+(default `~/.local/state/dreamlake-workflow/attach`).
+
+A run holds 500 nodes. Requests, agents and results take priority. With
+`--calls`, the newest 300 tool calls are shown, or fewer if space is tight.
+When older calls are left out, `status` gives their count in `callsDropped`.
+If the other nodes alone exceed the limit, attach returns `session_too_large`
+or a running reporter shows `failed` with that code.
+
+If the recording was cut or replaced, detach and attach again. A cut file
+is read from the start. A replacement file starts a new run and leaves the
+old run intact. Malformed rows are skipped and counted locally in
+`skippedRows` when nonzero. After damage to a pending batch, the reporter
+compares saved facts with the server’s last confirmed state and sends the
+missing changes. Intermediate updates in that batch may be lost.
+
+Interrupting the Python command with Ctrl-C or SIGTERM can leave stdout empty.
+The shell reports 130 or 143 respectively. During import, the process can
+terminate directly on the signal. A reporter that has already started runs
+independently. Use `status` and `detach` to check and stop it.
+
 ### Add details
 
 Both commands accept `--config recorder.json`. Every entry is optional.

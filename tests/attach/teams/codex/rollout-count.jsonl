@@ -1,0 +1,4 @@
+{"timestamp":"2026-04-02T12:00:03Z","type":"session_meta","payload":{"id":"count","session_id":"group","timestamp":"2026-04-02T12:00:03Z","source":{"subagent":{"thread_spawn":{"parent_thread_id":"group","agent_path":"/root/count"}}}}}
+{"timestamp":"2026-04-02T12:00:04Z","type":"event_msg","payload":{"type":"task_started","started_at":1775131204}}
+{"timestamp":"2026-04-02T12:00:05Z","type":"response_item","payload":{"type":"function_call","name":"send_message","arguments":{"target":"/root/paint","message":"Encrypted message, text unavailable"},"call_id":"mail"}}
+{"timestamp":"2026-04-02T12:00:06Z","type":"event_msg","payload":{"type":"turn_aborted","last_agent_message":"No blocks found"}}

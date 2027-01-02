@@ -1,0 +1,10 @@
+{"timestamp":"2026-04-02T12:00:01Z","sessionId":"team","uuid":"row-1","type":"user","origin":{"kind":"human"},"message":{"role":"user","content":"Check the tower gsk_MadeUp123MadeUp123MadeUp123MadeUp123"}}
+{"timestamp":"2026-04-02T12:00:02Z","sessionId":"team","uuid":"row-2","type":"assistant","message":{"content":[{"type":"tool_use","id":"t1","name":"Agent","input":{"description":"Count","prompt":"Count the blocks"}}]}}
+{"timestamp":"2026-04-02T12:00:03Z","sessionId":"team","uuid":"row-3","type":"assistant","message":{"content":[{"type":"tool_use","id":"t2","name":"Agent","input":{"description":"Paint","prompt":"Color the blocks"}}]}}
+{"timestamp":"2026-04-02T12:00:06Z","sessionId":"team","uuid":"row-6","type":"user","origin":{"kind":"human"},"message":{"role":"user","content":"<task-notification><task-id>a1111111111111111</task-id><status>failed</status><result>No blocks found</result></task-notification>"}}
+{"timestamp":"2026-04-02T12:00:07Z","sessionId":"team","uuid":"row-7","type":"user","origin":{"kind":"human"},"message":{"role":"user","content":"<task-notification><task-id>a2222222222222222</task-id><status>stopped</status><result>Painting cancelled</result></task-notification>"}}
+{"timestamp":"2026-04-02T12:00:08Z","sessionId":"team","uuid":"row-8","type":"assistant","message":{"content":[{"type":"text","text":"Try again"}],"stop_reason":"end_turn"}}
+{"timestamp":"2026-04-02T12:00:09Z","sessionId":"team","uuid":"row-9","type":"system","subtype":"turn_duration"}
+{"timestamp":"2026-04-02T12:00:15Z","sessionId":"team","uuid":"row-15","type":"user","origin":{"kind":"human"},"message":{"role":"user","content":"Resume with cubes"}}
+{"timestamp":"2026-04-02T12:00:16Z","sessionId":"team","uuid":"row-16","type":"assistant","message":{"content":[{"type":"text","text":"Two cubes"}],"stop_reason":"end_turn"}}
+{"timestamp":"2026-04-02T12:00:17Z","sessionId":"team","uuid":"row-17","type":"system","subtype":"turn_duration"}

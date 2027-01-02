@@ -1,0 +1,141 @@
+[
+  {
+    "op": "node",
+    "id": "main",
+    "at": 1775131201000,
+    "set": {
+      "kind": "agent",
+      "title": "Main session",
+      "status": "waiting",
+      "intent": "",
+      "dash": {
+        "charts": [
+          {
+            "ctype": "table",
+            "rows": {
+              "Tasks": 0,
+              "Tool calls": 0
+            }
+          }
+        ]
+      }
+    }
+  },
+  {
+    "op": "node",
+    "id": "r-bfc2636965bd",
+    "at": 1775131202000,
+    "set": {
+      "kind": "request",
+      "title": "Measure the cube",
+      "text": "Measure the cube",
+      "start": 1775131202000,
+      "end": 1775131202000
+    }
+  },
+  {
+    "op": "edge",
+    "id": "e-r-bfc2636965bd-main",
+    "at": 1775131202000,
+    "set": {
+      "from": "r-bfc2636965bd",
+      "to": "main",
+      "rel": "input",
+      "at": 1775131202000
+    }
+  },
+  {
+    "op": "node",
+    "id": "main",
+    "at": 1775131203000,
+    "set": {
+      "status": "working",
+      "action": {
+        "text": "Runs echo",
+        "at": 1775131203000
+      },
+      "start": 1775131203000,
+      "dash": {
+        "charts": [
+          {
+            "ctype": "table",
+            "rows": {
+              "Tasks": 1,
+              "Works since": "12:00",
+              "Tool calls": 1
+            }
+          }
+        ]
+      }
+    }
+  },
+  {
+    "op": "node",
+    "id": "c-eb35bce417dd",
+    "at": 1775131203000,
+    "set": {
+      "start": 1775131203000,
+      "tool": "command",
+      "title": "Runs echo",
+      "status": "working",
+      "args": {},
+      "input": "echo piece-marker",
+      "kind": "tool",
+      "of": "main"
+    }
+  },
+  {
+    "op": "node",
+    "id": "c-eb35bce417dd",
+    "at": 1775131203000,
+    "set": {
+      "status": "done",
+      "end": 1775131203000,
+      "output": "",
+      "exit": 0
+    }
+  },
+  {
+    "op": "node",
+    "id": "o-answer",
+    "at": 1775131204000,
+    "set": {
+      "kind": "output",
+      "title": "Answer",
+      "final": true,
+      "view": "data",
+      "text": "Three units.",
+      "summary": [
+        "Three units."
+      ]
+    }
+  },
+  {
+    "op": "edge",
+    "id": "e-main-o-answer",
+    "at": 1775131204000,
+    "set": {
+      "from": "main",
+      "to": "o-answer",
+      "rel": "output",
+      "at": 1775131204000
+    }
+  },
+  {
+    "op": "node",
+    "id": "main",
+    "at": 1775131204000,
+    "set": {
+      "status": "waiting",
+      "action": {
+        "text": "Waits for the next message",
+        "at": 1775131204000
+      }
+    }
+  },
+  {
+    "op": "session",
+    "at": 1775304000000,
+    "title": "Measure the cube"
+  }
+]

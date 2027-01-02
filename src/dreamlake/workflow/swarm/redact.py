@@ -53,7 +53,13 @@ _PLAIN = re.compile(r"[A-Za-z]+|[0-9]+|[0-9]{8}T[0-9]{6}Z?|[a-fA-F0-9]{7,64}")
 def _random(text: str) -> bool:
     if len(text) < 32 or not all(re.search(p, text) for p in ("[A-Z]", "[a-z]", "[0-9]")):
         return False
-    return not any(_PLAIN.fullmatch(p) for p in re.split(r"[-_/=+]", text) if p)
+    parts = [p for p in re.split(r"[-_/=+]", text) if p]
+    if not any(_PLAIN.fullmatch(p) for p in parts):
+        return True
+    # Ordinary words can be a provider prefix. Test the payload independently
+    # without classifying separated words, counters or commit IDs as a key.
+    payload = "".join(p for p in parts if not _PLAIN.fullmatch(p))
+    return len(payload) >= 24 and all(re.search(pattern, payload) for pattern in ("[A-Z]", "[a-z]", "[0-9]"))
 
 
 def _tokens(text: str) -> str:
