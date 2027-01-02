@@ -91,14 +91,14 @@ class _Run:
                     name = event.payload.get("subscriber") if type(event.payload) is dict else None
                 else:
                     name = event.key
-                if type(name) is not str or name == _NAME:
-                    return
                 if kind in _LABEL_ERRORS:
                     owner = getattr(event, "owner", None)
                     if type(owner) is str and 0 < len(owner) <= 128:
                         parent = owner
-                    if not name or len(name) > 128:
+                    if type(name) is not str or not name or len(name) > 128:
                         name = "?"
+                elif type(name) is not str or name == _NAME:
+                    return
                 if kind == "fiber/insert":
                     parent = event.payload.get("parent") if type(event.payload) is dict else None
                     if type(parent) is not str:
@@ -273,7 +273,9 @@ class _Graph:
                 return
             if parent not in self.nodes:
                 prior = self.live.get(parent)
-                if prior and prior.ran:
+                if prior and prior.failed:
+                    self.agent(parent, "error", "Failed")
+                elif prior and prior.ran:
                     self.agent(parent, "working", "Started")
                 else:
                     self.agent(parent, "waiting", "Delegating")

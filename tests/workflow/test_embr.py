@@ -609,3 +609,18 @@ def _check_tree(rng, case):
     actual = {n["title"]: n["status"] for n in nodes(events).values() if n["title"] != "Kernel"}
     assert actual == expected, case
     assert events[-1]["status"] == ("error" if failed else "completed"), case
+
+
+def test_late_parent_keeps_earlier_fault():
+    graph = embr._Graph()
+    graph.apply("fiber/active", "Parent", (), 0)
+    graph.apply("request/error", "callback", "Parent", 1)
+    graph.apply("fiber/insert", "Job", "Parent", 2)
+    graph.apply("fiber/active", "Job", (), 3)
+    for name in ("Job", "Parent"):
+        graph.apply("fiber/retire", name, None, 4)
+        graph.apply("fiber/remove", name, None, 5)
+    events = graph.events(0, closing=True)
+    assert nodes(events)["a1"]["status"] == "error"
+    assert nodes(events)["a2"]["status"] == "done"
+    assert events[-1]["status"] == "error"
